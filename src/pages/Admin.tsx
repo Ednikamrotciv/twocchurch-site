@@ -7,6 +7,7 @@ import { resolvePath } from "../lib/routes";
 import { Header, Footer, ScrollTop, SkipLink } from "../components/layout";
 import { Btn, Card, Icon, Input, Modal, Select, Toaster } from "../components/ui";
 import { ErrorBoundary } from "../components/ErrorBoundary";
+import { LivestreamConfig } from "../components/LivestreamConfig";
 import {
   ConfirmIcon,
   CurrentEventPanel,
@@ -1501,6 +1502,7 @@ function SectionBlock({
             <ListBlock def={def} list={Array.isArray(value) ? value : []} draft={draft} patch={patch} focusKey={focusEntry} />
           )}
 
+          {def.id === "live" && <LivestreamConfig />}
           {def.id === "live" && <RecentServicesPanel />}
           {def.id === "live" && (
             <LiveEndingPanel onOpen={onOpenSection}>

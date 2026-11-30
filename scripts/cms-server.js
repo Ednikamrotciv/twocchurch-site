@@ -1058,16 +1058,20 @@ try {
   if (OVERRIDE_CLEAN !== OVERRIDE_NO_414) {
     OVERRIDE_CLEAN = OVERRIDE_NO_414;
     try {
+      // PINNED-PRESERVATION (reliable-livestream fix): the stored livestream
+      // configuration survives sleep/restart/redeploy untouched. Fill the
+      // channel default only when missing/empty; never overwrite an admin
+      // value, never clear youtubeId/pinned/guest/hiddenReplays. The admin's
+      // published selection is changed ONLY by an explicit Publish.
       var live414 = JSON.parse(SECTIONS.live || "null");
       if (live414 && typeof live414 === "object" && !Array.isArray(live414)) {
-        var ch414 = String(live414.youtubeChannel || "").trim().replace(/@@+/g, "@").replace(/\s+/g, "");
         var touched414 = false;
-        if (ch414 && ch414.toLowerCase() !== "@twocorg") { live414.youtubeChannel = "@twocorg"; touched414 = true; }
-        if (typeof live414.youtubeId === "string" && live414.youtubeId) { live414.youtubeId = ""; touched414 = true; }
-        if (typeof live414.externalYoutubeChannel === "string" && live414.externalYoutubeChannel) { live414.externalYoutubeChannel = ""; touched414 = true; }
-        if (live414.guestIsLive) { live414.guestIsLive = false; touched414 = true; }
-        if (Array.isArray(live414.hiddenReplays) && live414.hiddenReplays.length) { live414.hiddenReplays = []; touched414 = true; }
+        var ch414raw = String(live414.youtubeChannel || "").trim().replace(/@@+/g, "@").replace(/\s+/g, "");
+        if (!ch414raw) { live414.youtubeChannel = "@twocorg"; touched414 = true; }
+        else if (ch414raw !== String(live414.youtubeChannel || "")) { live414.youtubeChannel = ch414raw; touched414 = true; }
         if (touched414) setSection("live", JSON.stringify(live414));
+      } else if (SECTIONS.live === undefined) {
+        try { setSection("live", JSON.stringify({ youtubeChannel: "@twocorg" })); } catch (e2) {}
       }
     } catch (e) {
       /* a broken live section is the restore's work, not ours */

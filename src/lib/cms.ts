@@ -1760,6 +1760,10 @@ function objectPending(def: SectionDef, before: any, after: any): PendingLine[] 
       { key: "guestCommandAt", label: "Guest press" },
       { key: "hiddenReplays", label: "Taken-off services" },
       { key: "youtubeId", label: "Stream link" },
+      { key: "pinnedVideoId", label: "Selected video ID (exact)" },
+      { key: "pinnedUrl", label: "Selected livestream URL" },
+      { key: "pinnedTitle", label: "Selected livestream title" },
+      { key: "pinnedRev", label: "Selected stream revision" },
       { key: "externalYoutubeChannel", label: "Guest channel" },
     ];
     const fieldPaths = new Set((def.fields || []).map((f: any) => String(f.path || "").split(".")[0]));
@@ -2075,7 +2079,24 @@ export function gateLiveCommand(live: any, publishedLive: any): any {
   const pub = Number((publishedLive as any)?.liveCommandAt) || 0;
   const gat = Number((live as any).guestCommandAt) || 0;
   const gpub = Number((publishedLive as any)?.guestCommandAt) || 0;
-  if (at > pub && gat > gpub) return live;
+  if (at > pub && gat > gpub) {
+    // Pinned selection still only travels when explicitly published: a pin
+    // whose rev is not newer than published stays on the published pin, so a
+    // draft preview or stale edit can never silently switch the public stream.
+    // (Absolute rule: only an explicit Save/Publish changes the played ID.)
+    try {
+      const draftRev = Number((live as any).pinnedRev) || 0;
+      const pubRev = Number((publishedLive as any)?.pinnedRev) || 0;
+      if (!(draftRev > pubRev)) {
+        const out2 = { ...(live as any) };
+        for (const k of ["pinnedVideoId", "pinnedUrl", "pinnedTitle", "pinnedAt", "pinnedRev", "pinnedBy", "pinnedStatus", "pinnedLastValidatedAt", "pinnedLastPlaybackAt", "pinnedLastError", "pinnedRecovery"]) {
+          if (publishedLive && typeof publishedLive === "object" && k in (publishedLive as any)) (out2 as any)[k] = (publishedLive as any)[k];
+        }
+        return out2;
+      }
+    } catch {}
+    return live;
+  }
   const out = { ...(live as any) };
   /* The Reload repair stamp travels only on a newer row press — an unclicked
      Publish never remounts visitors. Either row's press carries it (the fix
@@ -5940,11 +5961,47 @@ export function isAuthed() {
    answers ride the joined server's authed socket to every other copy. Only a
    signed-in office tab reports — visitors and signed-out tabs only read —
    and only while joined (standalone copies keep the answer to themselves).
-   The sink is fire-and-forget: the next poll reports again. */
+   An idle/expired session never reports (it clears itself instead of
+   pressing the admin door), a refusal ends the session so retries stop, and
+   a success re-stamps the 15-minute activity — otherwise an office tab left
+   open overnight reports once with an expired session (idle-expired, silent),
+   then again as a stranger (denied) and mints a HIGH privilege-escalation
+   red alert from loopback for nothing. */
 setLiveReportSink((rep) => {
   try {
     if (!authed || !socket || status !== "online") return;
-    socket.rpc.liveReport(JSON.stringify(rep))?.catch?.(() => {});
+    try {
+      if (sessionIdle()) {
+        clearSession("idle");
+        return;
+      }
+    } catch {}
+    let p: any = null;
+    try {
+      p = socket.rpc.liveReport(JSON.stringify(rep));
+    } catch {
+      return;
+    }
+    try {
+      p?.then?.((raw: any) => {
+        try {
+          const out = JSON.parse(String(raw));
+          if (out && out.ok) {
+            try {
+              touchAdminActivity();
+            } catch {}
+          } else if (out?.err === "idle-expired") {
+            try {
+              clearSession("idle");
+            } catch {}
+          } else if (out?.err === "denied" || out?.err === "unauthorized") {
+            try {
+              clearSession();
+            } catch {}
+          }
+        } catch {}
+      })?.catch?.(() => {});
+    } catch {}
   } catch {
     /* the next poll reports again */
   }
@@ -6364,13 +6421,25 @@ function healDraftGuest() {
     always win (dirty.live returns early). Runs on read, persists only when
     something actually moved, never notifies. */
 function healDraftStreamLink() {
+  // PINNED-PRESERVATION: never wipe an admin's explicit selection. A draft
+  // carrying a valid pinnedVideoId/pinnedUrl/youtubeId is work worth keeping
+  // (it becomes the pin on Publish) — only an empty/invalid draft id follows
+  // published words home. This keeps "previously published stands until the
+  // office explicitly publishes the new selection".
   try {
     if (!draft || dirty.live) return;
-    const pubId = String((applied as any)?.live?.youtubeId || "");
-    if (pubId) return;
     const dLive = (draft as any).live;
     if (!dLive || typeof dLive !== "object" || Array.isArray(dLive)) return;
+    const hasPin = !!(String((dLive as any).pinnedVideoId || "").trim() || String((dLive as any).pinnedUrl || "").trim());
+    if (hasPin) return;
+    const pubId = String((applied as any)?.live?.youtubeId || "");
+    if (pubId) return;
     if (!String(dLive.youtubeId || "")) return;
+    // A valid typed id is a pending selection, not stray text — keep it.
+    try {
+      const v = String(dLive.youtubeId || "").trim();
+      if (/^[\w-]{11}$/.test(v) || /[?&]v=([\w-]{11})/.test(v) || /youtu\.be\/([\w-]{11})/.test(v) || /youtube\.com\/(live|embed|shorts|watch|v)\/([\w-]{11})/.test(v)) return;
+    } catch {}
     (draft as any).live = { ...dLive, youtubeId: "" };
     persistDraft();
   } catch {

@@ -168,6 +168,29 @@ export function createSessionAnomaly({ log } = {}) {
       if (ADMIN_WRITE.has(rpc) && (String(connId) === "anon" || String(connId).startsWith("livefollow") || String(connId).startsWith("officefollow") || String(connId) === "bake")) {
         // service accounts — not escalation
       } else if (!ok && PRIVILEGED_RPCS.has(rpc) && (e === "denied" || e === "unauthorized")) {
+        // liveReport is dual-purpose (public read, authed write) with an
+        // automated office reporter: an expired office tab on loopback
+        // retrying its write is an expired tab, not an attacker. Log LOW as
+        // file-deny (expired-tab bucket, never red/PDF) so a tab left open
+        // overnight cannot mint a HIGH privilege-escalation red alert from
+        // 127.0.0.1. Remote liveReport probes keep the HIGH below.
+        if (rpc === "liveReport" && isLoopback(ip)) {
+          c.denied.push(now);
+          prune(c.denied, now, TEN_MIN);
+          if (now - c.escLoggedAt > TEN_MIN) {
+            c.escLoggedAt = now;
+            emit({
+              level: "low",
+              kind: "file-deny",
+              ip,
+              route: `/__cms/${rpc}`,
+              detail: `expired office tab attempted liveReport write (${c.denied.length} denied in 10 min) — likely a signed-out tab still polling`,
+              hint: "sign in again on the office copy; no action — remote liveReport probes still alert HIGH.",
+              source: "local",
+            });
+          }
+          return;
+        }
         c.denied.push(now);
         prune(c.denied, now, TEN_MIN);
         if (now - c.escLoggedAt > TEN_MIN) {

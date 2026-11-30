@@ -7,6 +7,10 @@ services:
     startCommand: node scripts/serve.mjs
     healthCheckPath: /healthz
     autoDeploy: true
+    # Livestream persistence: the pinned selection lives in durable CMS state
+    # (data/cms-state.bin) + baked seed.json + feed mirror. Works on Free
+    # (ephemeral disk restores from the bake/mirror) and on a Persistent Disk
+    # (mount it at /opt/render/project/src/data — no code change needed).
     envVars:
       - key: NODE_VERSION
         value: 24

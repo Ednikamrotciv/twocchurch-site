@@ -236,3 +236,19 @@ export function platformLabel(platform?: VideoPlatform): string {
   if (platform === "upload") return "Uploaded video";
   return "YouTube";
 }
+
+/* Pinned-selection error causes (additive): YouTube IFrame onError codes.
+ * 2 = invalid id/param (permanent) · 5 = HTML5 fault (temporary) ·
+ * 100 = unavailable/deleted/private (permanent) · 101/150 = embedding
+ * disabled (permanent) · 153 = missing Referer/client id (temporary).
+ * Never treated as generic "connection problem" — the cause is named. */
+export function describePlayerErrorCode(code: number | string): { permanent: boolean; reason: string } {
+  const n = typeof code === "string" ? code : Number(code);
+  if (n === 2) return { permanent: true, reason: "invalid video ID or player parameter" };
+  if (n === 5) return { permanent: false, reason: "temporary HTML5 playback fault" };
+  if (n === 100) return { permanent: true, reason: "video unavailable, deleted or private" };
+  if (n === 101 || n === 150) return { permanent: true, reason: "embedding not allowed by the video owner" };
+  if (n === 153 || n === "153") return { permanent: false, reason: "missing HTTP Referer / client identification" };
+  if (n === "watchdog" || n === "network" || n === "verify") return { permanent: false, reason: "temporary playback failure" };
+  return { permanent: false, reason: "temporary playback failure (" + String(code) + ")" };
+}

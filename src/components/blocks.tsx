@@ -282,6 +282,8 @@ export function VideoPlayer({
   hideEscape,
   hideDeadText,
   reloadSignal,
+  fixedId,
+  disableAutoFollow,
 }: {
   source: VideoSource;
   title: string;
@@ -295,6 +297,12 @@ export function VideoPlayer({
   autoPlay?: boolean;
   /** Hide the "Can't see the video?" escape link — the live screen drops it. */
   hideEscape?: boolean;
+  /** PINNED MODE (absolute rule): when set, this exact video ID is the only
+      thing that may play. Auto-follow/substitution is disabled: recovery
+      retries this same ID and never switches to a detected/fresh broadcast. */
+  fixedId?: string;
+  /** Disable the automatic "ask what's live now" follow (pinned path sets it). */
+  disableAutoFollow?: boolean;
   /** Kept so existing callers still type-check: the dead fallback no longer
       renders the dead-text line on any screen — poster, reload arrow and a
       way out are the whole fallback now. */
@@ -713,6 +721,10 @@ export function VideoPlayer({
   useEffect(() => {
     if (!live || !dead) return;
     if (platform !== "youtube") return;
+    // PINNED MODE: never auto-follow to another broadcast. The pinned player
+    // retries the same ID only (repair()); a different broadcast must never
+    // be substituted. Legacy (non-pinned) behavior below is unchanged.
+    if (fixedId || disableAutoFollow) return;
     if (autoFollowTriedRef.current === sourceKey) return;
     autoFollowTriedRef.current = sourceKey;
     /* Drop the fallback first (mirrors repair): a fresh verified broadcast
@@ -834,6 +846,9 @@ export function VideoPlayer({
      ended broadcast never loops. */
   useEffect(() => {
     if (!live || !dead) return;
+    // PINNED MODE: no background re-resolve to a different broadcast. The
+    // pinned session stands on its exact ID until the office publishes anew.
+    if (fixedId || disableAutoFollow) return;
     let cancelled = false;
     const t = window.setInterval(() => {
       (async () => {
