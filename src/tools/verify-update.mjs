@@ -1195,7 +1195,7 @@ export async function runAll(fs) {
   const applyY = text["APPLY_UPDATE.txt"];
   ok("ready flag declared", has(srvY, "var CH_READY = false;"), "the one-shot needs memory");
   ok("ready flag persists", has(srvY, "chReady: CH_READY") && has(srvY, "CH_READY = parsed.chReady === true;"), "a later edit must never be re-moved");
-  ok("boot clears the handle", has(srvY, 'readyObj.youtubeChannel = ""') && has(srvY, "if (!CH_READY)"), "stored handles must clear to empty (empty watches the church)");
+  ok("boot moves the channel", has(srvY, 'readyObj.youtubeChannel = "@twocorg"') && has(srvY, "if (!CH_READY)"), "stored debugging handles must land on the church's");
   ok("empty stays empty", has(srvY, "stays empty (fresh copies read"), "fresh copies read the code default, not an invented section");
   ok("draft heals on read", has(cmsY, "healDraftChannel()") && has(cmsY, "if (!draft || dirty.live) return;"), "an untouched Live section follows the published words; office edits win");
   ok("apply needs no reset", has(applyY, "no reset tap") && has(applyY, "Only if it offers"), "the checklist must verify readiness, not tap the button");
@@ -1228,7 +1228,7 @@ export async function runAll(fs) {
     const rY1 = loadVm(stubAuth(srvY), stY);
     const afterY = getY(rY1);
     const liveY = JSON.parse(afterY.sections).live;
-    ok("boot clears the stored handle", liveY.youtubeChannel === "" && liveY.recentLimit === 6, "got " + liveY.youtubeChannel);
+    ok("boot moves the stored channel", liveY.youtubeChannel === "@twocorg" && liveY.recentLimit === 6, "got " + liveY.youtubeChannel);
     ok("boot stamps nothing", afterY.rev === beforeY.rev && afterY.notes === beforeY.notes && JSON.stringify(afterY.log) === JSON.stringify(beforeY.log), "a move is not a publish");
     /* a later intentional edit survives every later boot. */
     const p1 = pubY(rY1, { live: JSON.stringify({ ...liveY, youtubeChannel: "@otherhandle" }) });
@@ -1252,10 +1252,10 @@ export async function runAll(fs) {
   const edZ = text["src/components/editor.tsx"];
   const brZ = text["scripts/bake-recent.mjs"];
   const applyZ = text["APPLY_UPDATE.txt"];
-  ok("restore clears the handle", has(cmsZ, "channelMoved") && has(cmsZ, '{ ...rl, youtubeChannel: "" }'), "an old backup must not re-put a handle in the field");
+  ok("restore heals the channel", has(cmsZ, "channelMoved") && has(cmsZ, '{ ...rl, youtubeChannel: "@twocorg" }'), "an old backup must not re-put the debugging handle");
   ok("restore stays visible", has(cmsZ, "restoring it must not re-put") && has(cmsZ, "channelMoved: channelMoved || undefined"), "the move must ride Review, not slip in silent");
-  ok("empty channel untouched", has(cmsZ, "if (rc && !parseYoutubeId(rc))"), "an unset channel reads the code default, never an invented one");
-  ok("toast names the clear", has(edZ, "res.channelMoved") && has(edZ, "cleared (empty watches the church"), "the office must see what cleared, with the way back");
+  ok("empty channel untouched", has(cmsZ, "if (rc && rc.toLowerCase()"), "an unset channel reads the code default, never an invented one");
+  ok("toast names the move", has(edZ, "res.channelMoved") && has(edZ, "set to @twocorg (change it back"), "the office must see what moved, with the way back");
   ok("twocorg needs no page read", has(brZ, "/^@?twocorg$/i") && has(brZ, 'return "UCQ0KIUXUV7gTZmDDlvd3ZcQ"'), "the bake must work exactly where the wall eats channel pages");
   ok("failed bake never wipes", has(brZ, "Never wipes"), "a walled read keeps the previous list, never blanks it");
   ok("apply restores without reset", has(applyZ, "also heals the channel"), "the checklist must end with @twocorg from any backup");
@@ -1426,7 +1426,7 @@ export async function runAll(fs) {
     const afterCC = getCC(rCC1);
     const secCC = JSON.parse(afterCC.sections);
     const liveCC = secCC.live;
-    ok("take-offs cleared", Array.isArray(liveCC.hiddenReplays) && liveCC.hiddenReplays.length === 0 && liveCC.youtubeChannel === "@twocorg", "every take-off goes, an explicit publish still stands");
+    ok("take-offs cleared", Array.isArray(liveCC.hiddenReplays) && liveCC.hiddenReplays.length === 0 && liveCC.youtubeChannel === "@twocorg", "every take-off goes, the channel stays");
     ok("welcome replanted", Array.isArray(secCC.slides) && secCC.slides.length === 1 && secCC.slides[0].id === "welcome-home" && secCC.slides[0].headline === "Welcome home", "the uploads go, the welcome card stays");
     ok("clear stamps nothing", afterCC.notes === 360, "notes=" + afterCC.notes);
     /* a later take-off and a new slide survive every later boot. */
@@ -1451,7 +1451,7 @@ export async function runAll(fs) {
   const lsDD = text["src/lib/livestatus.ts"];
   const applyDD = text["APPLY_UPDATE.txt"];
   ok("override stamp per-update", has(srvDD, "var OVERRIDE_CLEAN = 0;") && has(srvDD, "overrideClean: OVERRIDE_CLEAN") && has(srvDD, "OVERRIDE_NO_414 = 414") && has(srvDD, "OVERRIDE_CLEAN !== OVERRIDE_NO_414"), "the clear must re-run on every new update, not once ever");
-  ok("override clears everything old", has(srvDD, "live414.youtubeChannel = \"\"") && has(srvDD, "live414.youtubeId = \"\"") && has(srvDD, "live414.hiddenReplays = []") && has(srvDD, "live414.externalYoutubeChannel = \"\"") && has(srvDD, "live414.guestIsLive = false") && has(srvDD, "WELCOME_SLIDE_360") && has(srvDD, "String(slides414[0].id || \"\") === \"welcome-home\""), "channel, stray link, guest, guest switch, take-offs and slides must all go");
+  ok("override clears everything old", has(srvDD, "live414.youtubeChannel = \"@twocorg\"") && has(srvDD, "live414.youtubeId = \"\"") && has(srvDD, "live414.hiddenReplays = []") && has(srvDD, "live414.externalYoutubeChannel = \"\"") && has(srvDD, "live414.guestIsLive = false") && has(srvDD, "WELCOME_SLIDE_360") && has(srvDD, "String(slides414[0].id || \"\") === \"welcome-home\""), "channel, stray link, guest, guest switch, take-offs and slides must all go");
   ok("override never blesses", has(srvDD, "no rev bump") && has(srvDD, "later office work is never touched"), "the clear must not publish");
   ok("draft stray link heals", has(cmsDD, "healDraftStreamLink()") && has(cmsDD, "(draft as any).live = { ...dLive, youtubeId: \"\" }"), "an untouched draft must follow the words");
   ok("browser caches drop on new update", has(rsDD, "export function clearRecentCaches()") && has(cmsDD, "if (freshEyes) clearRecentCaches();"), "old cards must not ride into the new update");
@@ -1489,7 +1489,7 @@ export async function runAll(fs) {
     const afterDD = getDD(rDD1);
     const secDD = JSON.parse(afterDD.sections);
     const liveDD = secDD.live;
-    ok("override clears the handle", liveDD.youtubeChannel === "", "got " + liveDD.youtubeChannel);
+    ok("override moves channel", liveDD.youtubeChannel === "@twocorg", "got " + liveDD.youtubeChannel);
     ok("override drops stray link", liveDD.youtubeId === "", "got " + liveDD.youtubeId);
     ok("override clears the guest", liveDD.externalYoutubeChannel === "", "got " + liveDD.externalYoutubeChannel);
     ok("override clears take-offs", Array.isArray(liveDD.hiddenReplays) && liveDD.hiddenReplays.length === 0, "got " + JSON.stringify(liveDD.hiddenReplays));

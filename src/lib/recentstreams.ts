@@ -22,8 +22,6 @@ export type RecentService = {
   thumb: string;
   /** Seeded from a just-ended broadcast (replaced by the real read; expires). */
   seeded?: number;
-  /** The channel the seeded broadcast belonged to — only the church's own seeds paint. */
-  channelId?: string;
 };
 
 export type RecentServices = {
@@ -80,10 +78,7 @@ function channelPageUrl(): string {
     the feed exactly like the church's. */
 export function publishedChannelId(): string {
   const pasted = cleanChannelInput(LIVE.youtubeChannel);
-  /* Link-only fields: empty watches the church, so no handle published still
-     designates @twocorg — the note-418 feed-proof gate stays on in the
-     default state, exactly as when the handle was typed. */
-  if (!pasted) return designatedChannelId("@twocorg") || "";
+  if (!pasted) return "";
   const direct = channelIdIn(pasted);
   if (direct) return direct;
   try {
@@ -382,13 +377,6 @@ export function parseFeed(xml: string): { dates: Record<string, number>; titles:
   return { dates, titles, channel };
 }
 
-/** The church channel's own id — the only owner that may enter Recent
-    services. Link-only fields carry no handle, so the baked @twocorg answer
-    leads; the field's own designation trails for old stored words. */
-function churchChannelId(): string {
-  return designatedChannelId("@twocorg") || designatedChannelId();
-}
-
 /* ------------------------------------------------------- when, and how many */
 
 /** A rough date from YouTube's own words ("3 weeks ago") — 0 when we cannot tell. */
@@ -642,15 +630,17 @@ const DESIGNATED_FALLBACK_ITEMS: Array<{ videoId: string; title: string; at: num
   { videoId: "eyGDEZplxJw", title: "FAMILY ESSENTIALS AFRICA {BUILDING STRONG MEN OF GOD, FAMILIES AND CHURCHES} SEPT 8TH 2026.", at: 1788904484000 },
   { videoId: "akE7Klt3a8w", title: "FAMILY ESSENTIALS AFRICA {BUILDING STRONG MEN OF GOD, FAMILIES AND CHURCHES} SEPT 7TH 2026.", at: 1788822563000 },
 ];
-/** The fallback list — only the church's, whatever the fields hold. The baked
-    items are @twocorg's own previous services (read off the channel feed):
-    with link-only fields the live read below always names the church, so the
-    fallback answers the church by itself instead of judging the field. */
+/** The fallback list — only for the designated channel, [] anywhere else. A
+    published @channel takes the designation, but the baked items stay
+    @twocorg's own: nothing else's lives can ship in the code, so anywhere
+    but @twocorg the live read and the shipped bake fill the card instead. */
 export function designatedFallback(): RecentServices {
-  const church = churchChannelId();
-  /* The baked items are @twocorg's own: serve them under that church id —
-     anywhere without it answers empty as before. */
-  if (!church) return { ...EMPTY };
+  const designated = designatedChannelId();
+  /* The baked items are @twocorg's own: serve them only under that
+     designation — anywhere else (including a published @channel, whose own
+     lives no code can ship) the live read and the shipped bake fill the
+     card instead. */
+  if (!designated || designated !== designatedChannelId("@twocorg")) return { ...EMPTY };
   return {
     items: DESIGNATED_FALLBACK_ITEMS.map((it) => ({
       videoId: it.videoId,
@@ -660,7 +650,7 @@ export function designatedFallback(): RecentServices {
       thumb: `https://i.ytimg.com/vi/${it.videoId}/hqdefault.jpg`,
     })),
     at: DESIGNATED_FALLBACK_AT,
-    channelId: church,
+    channelId: designated,
   };
 }
 
@@ -678,10 +668,6 @@ export function readRecentServices(): RecentServices {
      other channel's list falls to the fallback. */
   const designated = publishedChannelId();
   if (designated && cachedChannelId && cachedChannelId !== designated) return designatedFallback();
-  /* Link-only fields: only the church's list ever stands — a cache saved for
-     any other channel (a foreign link's list) falls back, never paints. */
-  const church = churchChannelId();
-  if (church && cachedChannelId && cachedChannelId !== church) return designatedFallback();
   const now = Date.now();
   const items = cached.items
     .filter((it) => it && parseYoutubeId(String(it.videoId || "")))
@@ -692,7 +678,6 @@ export function readRecentServices(): RecentServices {
       ago: String(it.ago || ""),
       thumb: String(it.thumb || `https://i.ytimg.com/vi/${it.videoId}/hqdefault.jpg`),
       seeded: Number(it.seeded) || 0,
-      channelId: String((it as any).channelId || ""),
     }))
     /* A seeded card is a promise that YouTube will publish the service in a
        moment; past a night it is no longer worth showing, and the read would
@@ -747,11 +732,6 @@ export function applyBakedRecent(seed: unknown) {
       if (fresh.length >= KEEP) break;
     }
     if (!fresh.length) return;
-    /* Link-only fields: a bake stamped for another channel never paints —
-       only @twocorg's links stay in Recent services, whatever played. */
-    const stampedFor = String(raw.channelId || "");
-    const churchBake = churchChannelId();
-    if (churchBake && stampedFor && stampedFor !== churchBake) return;
     /* Only the published channel's own bake paints: a bake stamped for another
        channel (built while the field named a guest or a debugging handle)
        never reaches the card. Unstamped older bakes cannot be judged and
@@ -775,11 +755,10 @@ export function applyBakedRecent(seed: unknown) {
 const listeners = new Set<() => void>();
 
 /** Re-read the channel now (service started/ended); optional just-ended seed. */
-export function askForRecentServices(seed?: { videoId: string; title?: string; channelId?: string } | string) {
+export function askForRecentServices(seed?: { videoId: string; title?: string } | string) {
   const videoId = parseYoutubeId(typeof seed === "string" ? seed : String(seed?.videoId || ""));
   const title = typeof seed === "string" ? "" : String(seed?.title || "");
-  const channelId = typeof seed === "string" ? "" : String(seed?.channelId || "");
-  if (videoId) seedRecentService(videoId, title, channelId);
+  if (videoId) seedRecentService(videoId, title);
   for (const listener of listeners) {
     try {
       listener();
@@ -789,14 +768,10 @@ export function askForRecentServices(seed?: { videoId: string; title?: string; c
   }
 }
 
-/** Put a just-finished service at the top of the cached list, before any read.
-    Only the church's own services seed: a foreign link playing in the main
-    field must never file into Recent services — only @twocorg's links stay. */
-export function seedRecentService(videoId: string, title = "", channelId = "") {
+/** Put a just-finished service at the top of the cached list, before any read. */
+export function seedRecentService(videoId: string, title = "") {
   const id = parseYoutubeId(videoId);
   if (!id) return;
-  const church = churchChannelId();
-  if (!channelId || (church && channelId !== church)) return;
   const current = readRecentServices();
   if (current.items.some((it) => it.videoId === id)) return;
   const item: RecentService = {
@@ -806,7 +781,6 @@ export function seedRecentService(videoId: string, title = "", channelId = "") {
     ago: "",
     thumb: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
     seeded: Date.now(),
-    channelId: church || channelId,
   };
   saveRecentServices({ items: [item, ...current.items].slice(0, KEEP), at: current.at, channelId: current.channelId });
 }

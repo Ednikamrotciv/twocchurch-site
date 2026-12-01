@@ -803,6 +803,13 @@ export function WatchLive() {
                 </div>
               </>
             )}
+
+            {available.length > 0 && (
+              <p className="live-panel__where">
+                <Icon name={platform === "facebook" ? "facebook" : "youtube"} size={15} />
+                {ct("live.where.text", { platforms: tx(available.map((p) => platformLabel(p)).join(" and ")) })}
+              </p>
+            )}
           </div>
           <aside className="live-panel__side">
             <h3>{ct("live.side.title")}</h3>

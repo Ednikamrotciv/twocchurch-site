@@ -22,7 +22,7 @@ import { PageHead } from "../components/layout";
 import { SearchBox, eventDate } from "../components/blocks";
 import { parseYoutubeId } from "../lib/embed";
 import { fireToast, useNow } from "../lib/hooks";
-import { readLiveStatus, recheckLiveNow, guestTarget, isGuestTargetUrl, useLiveStream, liveTarget, isStatusForTarget, clearGuestOnStop, designatedChannelId } from "../lib/livestatus";
+import { readLiveStatus, recheckLiveNow, guestTarget, isGuestTargetUrl, useLiveStream, liveTarget, isStatusForTarget, clearGuestOnStop, designatedChannelIdForTarget } from "../lib/livestatus";
 import { checkLiveStream, forgetVerified, forgetAllVerified } from "../lib/livestatus";
 import { SITE, SERVICES, img } from "../data/site";
 import { recentLimit } from "../data/live";
@@ -943,21 +943,23 @@ export function LiveTransportButtons() {
   const airNow = useLiveStream();
   const mainUrl = liveTarget()?.url || "";
   const mainLive = (!!mainUrl && airNow.state === "live" && isStatusForTarget(airNow, mainUrl)) || isOn;
-  /* Automatic main link: while @twocorg is live the detected link lands in
-     the field by itself (never overwrites a different link the office
-     pasted). The Watch screen already autoplays the detected broadcast, so
-     visitors play at once; Publish carries the filled link on. */
-  useEffect(() => {
+  /** Manual Play stamps the channel id at press time so Publish carries it
+      even when the read is walled (unknown): a UC id in the field, or the
+      baked id for a known handle (e.g. @twocorg). A pasted link stamps the
+      video id instead (see play() below). */
+  const draftChannelId = (() => {
     try {
-      if (!mainUrl || airNow.state !== "live" || !airNow.videoId) return;
-      if (!isStatusForTarget(airNow, mainUrl)) return;
-      const id = String(airNow.videoId);
-      const cur = String((cms.getDraft().live as any)?.youtubeChannel || "");
-      if (parseYoutubeId(cur) === id) return;
-      if (parseYoutubeId(cur) && parseYoutubeId(cur) !== id) return;
-      cms.setSectionValue("live", { ...(cms.getDraft().live || {}), youtubeChannel: `https://www.youtube.com/watch?v=${id}` });
-    } catch {}
-  }, [airNow.state, (airNow as any).videoId, mainUrl]);
+      const raw = String((cms.getDraft().live as any)?.youtubeChannel || "").trim();
+      if (!raw) return "";
+      const uc = /(UC[\w-]{20,24})/.exec(raw);
+      if (uc) return uc[1];
+      const at = /youtube\.com\/@([\w.-]+)/i.exec(raw) || /^@([\w.-]+)$/.exec(raw);
+      if (at) return designatedChannelIdForTarget(`https://www.youtube.com/@${at[1]}/live`);
+      return "";
+    } catch {
+      return "";
+    }
+  })();
   /** Write the newest draft, so two presses in a row never fight each other. */
   const write = (patch: Record<string, any>) => {
     const latest = cms.getDraft().live || {};
@@ -967,9 +969,24 @@ export function LiveTransportButtons() {
      one at the current time — either way the click stamps the command, and
      Publish sends it. */
   const play = () => {
-    /* Link-only: stamp the pasted link straight in — no detection wait —
-       so Publish carries that exact video. An empty field with @twocorg
-       live fills by itself above; Play then just opens it. */
+    /* Manual: stamp the channel id fresh from the field at press time (not
+       the render's copy, so type-then-Play in one breath still carries it).
+       A pasted link stamps the video id below instead. */
+    let freshChannelId = "";
+    try {
+      const raw = String((cms.getDraft().live as any)?.youtubeChannel || "").trim();
+      if (raw && !parseYoutubeId(raw)) {
+        const uc = /(UC[\w-]{20,24})/.exec(raw);
+        if (uc) freshChannelId = uc[1];
+        else {
+          const at = /youtube\.com\/@([\w.-]+)/i.exec(raw) || /^@([\w.-]+)$/.exec(raw);
+          if (at) freshChannelId = designatedChannelIdForTarget(`https://www.youtube.com/@${at[1]}/live`);
+        }
+      }
+    } catch {}
+    const channelId = freshChannelId || draftChannelId;
+    /* A pasted livestream link in the main field stamps itself straight in —
+       no detection wait — so Publish carries that exact video. */
     try {
       const pasted = parseYoutubeId(String((cms.getDraft().live as any)?.youtubeChannel || ""));
       if (pasted) {
@@ -1004,13 +1021,13 @@ export function LiveTransportButtons() {
       } catch {}
     };
     if (heldSession) {
-      write({ isLive: true, liveCut: 0, liveEndedBy: "office", liveCommandAt: Date.now() });
+      write({ isLive: true, liveCut: 0, liveEndedBy: "office", liveCommandAt: Date.now(), ...(channelId ? { liveVideoChannelId: channelId } : {}) });
       stampKnown();
       refineInBackground();
       recheckLiveNow();
       return;
     }
-    write({ isLive: true, liveSince: Date.now(), liveCut: 0, liveEndedBy: "office", liveCommandAt: Date.now() });
+    write({ isLive: true, liveSince: Date.now(), liveCut: 0, liveEndedBy: "office", liveCommandAt: Date.now(), ...(channelId ? { liveVideoChannelId: channelId } : {}) });
     stampKnown();
     refineInBackground();
     /* A new session: read the channel now, so a service that has just been
@@ -1037,15 +1054,11 @@ export function LiveTransportButtons() {
     write(clearGuestOnStop({ ...cms.getDraft().live, isLive: false, liveSince: 0, liveCut: at, liveEndedBy: "office", liveCommandAt: at, liveVideoId: "", liveVideoTitle: "", liveVideoChannelId: "", liveVideoAt: 0 }));
     recheckLiveNow();
     /* An ended service seeds Recent services now; every open page re-reads the channel.
-       Only the church's own services file: a foreign link playing in the main
-       field never seeds (only @twocorg's links stay). A temporary guest never
-       seeds (note 379): its ending leaves the main channel's list — and the
-       last-service still — alone. */
+       A temporary guest never seeds (note 379): its ending leaves the main
+       channel's list — and the last-service still — alone. */
     const aired = readLiveStatus();
     const airedGuest = isGuestTargetUrl(aired.target || "", guestTarget()?.url || "");
-    const churchStop = designatedChannelId("@twocorg") || designatedChannelId();
-    const churchOwned = !!churchStop && aired.channelId === churchStop;
-    askForRecentServices(!airedGuest && churchOwned && aired.videoId ? { videoId: aired.videoId, title: aired.title, channelId: aired.channelId } : undefined);
+    askForRecentServices(!airedGuest && aired.videoId ? { videoId: aired.videoId, title: aired.title } : undefined);
   };
   /* Reload repairs both slots at once (the general fix, same manual press as
      play/pause/stop): drops every poisoned verdict, stamps a reload press so
@@ -1155,16 +1168,31 @@ export function GuestTransportButtons() {
     const latest = cms.getDraft().live || {};
     cms.setSectionValue("live", { ...latest, ...patch });
   };
-  /* Guest play arms the guest override — main untouched. Link-only: stamp
-     the pasted link at once, then Play + Publish plays it while the switch
-     is on. */
+  /* Guest play arms the guest override — main untouched. Manual: a pasted
+     link stamps exactly that video at once; a handle stamps its channel id
+     (UC in the field, or the baked id for a known handle) so Publish carries
+     it even when the read is walled — Play + Publish plays it while the
+     switch is on. */
   const play = () => {
     const latest = cms.getDraft().live || {};
-    if (!parseYoutubeId(String((latest as any).externalYoutubeChannel || ""))) {
-      fireToast("Paste the guest livestream link first — there is no guest to play.", "info");
+    if (!String((latest as any).externalYoutubeChannel || "").trim()) {
+      fireToast("Type the guest channel or paste its link first — there is no guest to play.", "info");
       return;
     }
-    write({ guestIsLive: true, guestCommandAt: Date.now() });
+    const draftGuestChannelId = (() => {
+      try {
+        const raw = String((cms.getDraft().live as any)?.externalYoutubeChannel || "").trim();
+        if (!raw || parseYoutubeId(raw)) return "";
+        const uc = /(UC[\w-]{20,24})/.exec(raw);
+        if (uc) return uc[1];
+        const at = /youtube\.com\/@([\w.-]+)/i.exec(raw) || /^@([\w.-]+)$/.exec(raw);
+        if (at) return designatedChannelIdForTarget(`https://www.youtube.com/@${at[1]}/live`);
+        return "";
+      } catch {
+        return "";
+      }
+    })();
+    write({ guestIsLive: true, guestCommandAt: Date.now(), ...(draftGuestChannelId ? { guestVideoChannelId: draftGuestChannelId } : {}) });
     try {
       const pasted = parseYoutubeId(String((cms.getDraft().live as any)?.externalYoutubeChannel || ""));
       if (pasted) {
@@ -1338,8 +1366,10 @@ export function RecentServicesPanel() {
      the page in the same breath (the applied content follows). */
   const hiddenIds: string[] = Array.isArray(live.hiddenReplays) ? live.hiddenReplays.map((id: any) => String(id)) : [];
   const hidden = new Set(hiddenIds);
-  /* Recents always follow the church channel, whatever the fields hold. */
-  const recentsChannel = "@twocorg";
+  const channelSet = !!String(live.youtubeChannel || "").trim();
+  const cleanedChannel = String(live.youtubeChannel || "").trim().replace(/@@+/g, "@").replace(/\s+/g, "");
+  /* A link in the field names no channel — recents still follow the church. */
+  const recentsChannel = parseYoutubeId(cleanedChannel) ? "@twocorg" : cleanedChannel || "@twocorg";
   /* Any channel in the field takes the last previous lives: the panel follows
      the draft channel above — its last previous live broadcasts — with a
      just-ended service seeded on top while YouTube publishes it. */
@@ -1368,6 +1398,14 @@ export function RecentServicesPanel() {
   };
   const putBack = (id: string) => writeHidden(hiddenIds.filter((x) => x !== id));
 
+  /* One tap back to the church's channel (note 346): restores carry
+     debugging channels otherwise, and the recents follow the published
+     channel — so the wrong list stays until a @twocorg publish moves it. */
+  const resetChannel = () => {
+    const latest = cms.getDraft().live || {};
+    cms.setSectionValue("live", { ...latest, youtubeChannel: "@twocorg" });
+    fireToast("Channel reset to @twocorg — Review and publish to put it live. The old list clears out as @twocorg's services arrive.", "success");
+  };
   const when = (it: any) => (it.at ? fmtDate(new Date(it.at), "long") : it.ago || "Recently");
 
   return (
@@ -1380,6 +1418,16 @@ export function RecentServicesPanel() {
           <h3>Recent services</h3>
         </div>
       </div>
+
+      {!parseYoutubeId(cleanedChannel) && cleanedChannel.toLowerCase() !== "@twocorg" && cleanedChannel !== "" && (
+        <Notice icon="alert" tone="gold">
+          This list follows {live.youtubeChannel ? live.youtubeChannel : "no channel"} — not the church's channel.{" "}
+          <button type="button" className="admin__linkbtn" onClick={resetChannel}>
+            Reset to @twocorg
+          </button>{" "}
+          — then Review and publish to move every copy.
+        </Notice>
+      )}
 
       {shown.length > 0 ? (
         <ul className="admin__recent-list">
@@ -1404,9 +1452,11 @@ export function RecentServicesPanel() {
         </ul>
       ) : (
         <p className="muted">
-          {reading
-            ? "Reading @twocorg's previous lives…"
-            : "No previous lives yet — they appear here as services finish."}
+          {!channelSet
+            ? "Paste the channel above (the YouTube channel the page watches) and the finished services appear here by themselves."
+            : reading
+            ? `Reading ${cleanedChannel}'s previous lives…`
+            : "No previous lives on this channel yet — they appear here as services finish."}
         </p>
       )}
 
@@ -2780,7 +2830,7 @@ export function ToolsPage() {
           ? ` ${poisonedList.length} uploaded ${poisonedList.length === 1 ? "file was" : "files were"} blank pages inside the backup itself (taken while those uploads were missing), so they were skipped and your current photos were kept — re-upload them to fill the blanks (${poisonedList.slice(0, 3).join(", ")}${poisonedList.length > 3 ? "…" : ""}).`
           : "";
         const chanBit = res.channelMoved
-          ? ` Channel in the backup was ${res.channelMoved} — cleared (empty watches the church; paste a livestream link back in the Live stream console if that was intentional).`
+          ? ` Channel in the backup was ${res.channelMoved} — set to @twocorg (change it back in the Live stream console if that was intentional).`
           : "";
         const guestBit = res.guestCleared
           ? ` Guest channel in the backup was ${res.guestCleared} — cleared, since every update arrives with an empty guest slot (paste it back in the Live stream console if that event is still on).`

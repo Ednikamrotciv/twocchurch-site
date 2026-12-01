@@ -209,6 +209,12 @@ const HAND_PAGES: CopyPage[] = [
       { id: "live.live.prefix", label: "Live badge — text", value: "Live now" },
       { id: "live.player.badge", label: "Player — badge while on air", value: "Live" },
       {
+        id: "live.where.text",
+        locked: true,
+        label: "Streaming note under the player",
+        value: "We stream on {{platforms}} — the player opens here by itself whenever we are live.",
+      },
+      {
         id: "live.preview.note",
         locked: true,
         label: "Live — notice under the player",

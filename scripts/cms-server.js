@@ -627,11 +627,11 @@ function gatedReport() {
    change was needed. */
 var PREV = null;
 var UNDO_MS = 15 * 60 * 1000;
-/* Link-only fields (update 8): stored words keep whatever the office last
-   published — handles included — across every update. The first boot of
-   this update clears a stored handle to empty once (see below); the flag
-   rides the meta blob so a later intentional edit is never touched — the
-   field stays editable. */
+/* @twocorg arrives ready (note 352): stored words keep whatever channel the
+   office last published — debugging handles included — across every update.
+   The first boot of this update moves a non-@twocorg channel to @twocorg
+   once (see below); the flag rides the meta blob so a later intentional edit
+   is never touched — the field stays editable. */
 var CH_READY = false;
 /* Recents + slides arrive clean (note 360): take-offs from a debugging
    channel and slide uploads from it are cleared once (see below); the flag
@@ -980,14 +980,13 @@ function setSection(id, value) {
 
 loadState();
 
-/* Link-only fields (update 8): a stored live section holding a handle is
-   cleared once, on the first boot of this update, on every copy that runs
-   it — no reset tap, no retype, and restoring it must not re-put a handle in
-   the field. A pasted livestream link is kept exactly as it was. Empty stays empty (fresh copies read
-   the church fallback by themselves), and the
-   CH_READY flag above means a later intentional edit is never touched. No
-   stamp, no rev bump, no publish: the office still publishes to bless the
-   update, and that publish refreshes the recents from @twocorg. */
+/* @twocorg arrives ready (note 352): a stored live section naming anything
+   but the church's handle is moved to @twocorg once, on the first boot of
+   this update, on every copy that runs it — no reset tap, no retype. Empty
+   stays empty (fresh copies read the @twocorg code default), and the CH_READY
+   flag above means a later intentional edit is never touched. No stamp, no
+   rev bump, no publish: the office still publishes to bless the update and
+   lift the notice, and that publish refreshes the recents from @twocorg. */
 try {
   if (!CH_READY) {
     CH_READY = true;
@@ -995,9 +994,8 @@ try {
     try { readyObj = JSON.parse(SECTIONS.live || ""); } catch (e) { readyObj = null; }
     if (readyObj && typeof readyObj === "object" && !Array.isArray(readyObj)) {
       var readyCh = String(readyObj.youtubeChannel || "").trim().replace(/@@+/g, "@").replace(/\s+/g, "");
-      var readyIsLink = /(?:[?&]v=|youtu\.be\/|youtube\.com\/(?:live|embed|shorts|watch|v)\/)[\w-]{11}/.test(readyCh) || /^[\w-]{11}$/.test(readyCh);
-      if (readyCh && !readyIsLink) {
-        readyObj.youtubeChannel = "";
+      if (readyCh && readyCh.toLowerCase() !== "@twocorg") {
+        readyObj.youtubeChannel = "@twocorg";
         setSection("live", JSON.stringify(readyObj));
       }
     }
@@ -1005,7 +1003,7 @@ try {
     writeHeader();
   }
 } catch (e) {
-  /* a failed clear must never break boot — the console still stands */
+  /* a failed move must never break boot — the reset button still stands */
 }
 
 /* Recents + slides arrive clean (note 360): the office asked for every
@@ -1047,12 +1045,11 @@ try {
 
 /* This update overrides the last one (notes 362, 386): one-shot flags from older
    updates (351/352's channel move, 360's media clear) can never run again, so
-   anything that drifted since — a restored handle, a stray stream
+   anything that drifted since — a restored debugging channel, a stray stream
    link, re-hidden take-offs, re-added slides — would ride along forever. The
    stamp carries the update number itself, so the first boot of THIS update (and
    every future one) re-runs the whole clear once, on every copy that runs it:
-   stored handles cleared (link-only fields — empty watches the church), stray
-   youtubeId dropped, take-offs cleared,
+   stored channel back to @twocorg, stray youtubeId dropped, take-offs cleared,
    any slides but the lone welcome card replanted — and since note 386 the
    temporary guest channel too, so every fix arrives fresh, new and clean. No
    stamp, no rev bump, no publish — later office work is never touched. */
@@ -1070,13 +1067,11 @@ try {
       if (live414 && typeof live414 === "object" && !Array.isArray(live414)) {
         var touched414 = false;
         var ch414raw = String(live414.youtubeChannel || "").trim().replace(/@@+/g, "@").replace(/\s+/g, "");
-        var ch414IsLink = /(?:[?&]v=|youtu\.be\/|youtube\.com\/(?:live|embed|shorts|watch|v)\/)[\w-]{11}/.test(ch414raw) || /^[\w-]{11}$/.test(ch414raw);
-        if (!ch414raw) { /* empty watches the church — stays empty */ }
-        else if (!ch414IsLink) { live414.youtubeChannel = ""; touched414 = true; }
+        if (!ch414raw) { live414.youtubeChannel = "@twocorg"; touched414 = true; }
         else if (ch414raw !== String(live414.youtubeChannel || "")) { live414.youtubeChannel = ch414raw; touched414 = true; }
         if (touched414) setSection("live", JSON.stringify(live414));
       } else if (SECTIONS.live === undefined) {
-        try { setSection("live", JSON.stringify({ youtubeChannel: "" })); } catch (e2) {}
+        try { setSection("live", JSON.stringify({ youtubeChannel: "@twocorg" })); } catch (e2) {}
       }
     } catch (e) {
       /* a broken live section is the restore's work, not ours */
