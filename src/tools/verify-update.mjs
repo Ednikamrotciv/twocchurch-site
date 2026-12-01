@@ -1888,6 +1888,7 @@ export async function runAll(fs) {
   ok("player drops the silent path", !has(blocksQQ, "userOpened") && has(blocksQQ, ": sourceKey;"), "every opening must play with its audio");
   ok("watch passes the off reading", has(watchQQ, "screenAir.state === \"off\""), "guest, main or office stop — any end must close");
   ok("ended screen stands on the main still", has(watchQQ, "airForTarget.endedAt && airForTarget.videoId && airForTarget.platform !== \"facebook\" ? youtubeThumb(airForTarget.videoId)") && has(watchQQ, "designatedFallback().items[0]?.thumb"), "just-ended frame, else newest recent, else the last previous service");
+  ok("ended still is the first recent card", has(watchQQ, "recentItems[0]?.thumb") && watchQQ.indexOf("recentItems[0]?.thumb") !== -1 && watchQQ.indexOf("recentItems[0]?.thumb") < watchQQ.indexOf("airForTarget.endedAt && airForTarget.videoId"), "the ended still must be the first Recent services card — the ended-broadcast frame must never shadow the list");
   ok("apply leads with sound and the close", has(applyQQ, "EVER MUTED") && has(applyQQ, "closes immediately"), "the office must meet the sound and the closed screen first");
   /* RR. transport buttons by the channels, publish only sends a clicked
      command (note 390): the stopped card is gone, play/pause/stop sit under
