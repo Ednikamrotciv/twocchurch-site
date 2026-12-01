@@ -395,18 +395,20 @@ export function WatchLive() {
   const platformLinks = platformWatchLinks();
 
   /* The still behind the waiting and ended screens (note 133): the ended
-     broadcast's frame, else the newest recent service's own thumbnail, else
-     a sermon still, else the hero — else the designated channel's last
-     previous service standing in by itself (note 372 — @twocorg's latest
-     thumbnail even before any read settles). Never blank: the chain always
-     ends on the latest baked previous thumbnail.
-     Order fix: the baked thumbnail used to sit third and shadow the sermon
-     and hero stills whenever no recent had loaded yet — it now closes the
-     chain, so every still above it is reachable. */
+     screen shows the exact last ended livestream in Recent services — the
+     first card in the list below — so the still and the list always agree.
+     Only when that list holds nothing does the chain fall back: the ended
+     broadcast's own frame, else a sermon still, else the hero — else the
+     designated channel's last previous service standing in by itself
+     (note 372 — @twocorg's latest thumbnail even before any read settles).
+     Never blank: the chain always ends on the latest baked previous
+     thumbnail. */
   const bakedLatestThumb = designatedFallback().items[0]?.thumb || "https://i.ytimg.com/vi/dcCt75FMm6o/hqdefault.jpg";
+  const endedRecentThumb = recentItems[0]?.thumb || recentStreams.items[0]?.thumb || "";
+  const endedFrame = (airForTarget.endedAt && airForTarget.videoId && airForTarget.platform !== "facebook" ? youtubeThumb(airForTarget.videoId) : "");
   const cover =
-    (airForTarget.endedAt && airForTarget.videoId && airForTarget.platform !== "facebook" ? youtubeThumb(airForTarget.videoId) : "") ||
-    recentStreams.items[0]?.thumb ||
+    endedRecentThumb ||
+    endedFrame ||
     (latest && sermonThumb(latest)) ||
     img("watch-live") ||
     bakedLatestThumb;
