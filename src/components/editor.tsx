@@ -22,7 +22,7 @@ import { PageHead } from "../components/layout";
 import { SearchBox, eventDate } from "../components/blocks";
 import { parseYoutubeId } from "../lib/embed";
 import { fireToast, useNow } from "../lib/hooks";
-import { readLiveStatus, recheckLiveNow, guestTarget, isGuestTargetUrl, useLiveStream, liveTarget, isStatusForTarget, clearGuestOnStop } from "../lib/livestatus";
+import { readLiveStatus, recheckLiveNow, guestTarget, isGuestTargetUrl, useLiveStream, liveTarget, isStatusForTarget, clearGuestOnStop, designatedChannelIdForTarget } from "../lib/livestatus";
 import { checkLiveStream, forgetVerified, forgetAllVerified } from "../lib/livestatus";
 import { SITE, SERVICES, img } from "../data/site";
 import { recentLimit } from "../data/live";
@@ -943,18 +943,18 @@ export function LiveTransportButtons() {
   const airNow = useLiveStream();
   const mainUrl = liveTarget()?.url || "";
   const mainLive = (!!mainUrl && airNow.state === "live" && isStatusForTarget(airNow, mainUrl)) || isOn;
-  const ready = !!(
-    String(live.youtubeChannel || "").trim() ||
-    String(live.facebookUrl || "").trim()
-  );
-  /* The link works by itself (office request): the handle stays in the field
-     and the livestream link it resolves to shows here the moment it is live —
-     press Publish and Watch Live plays it at once. Nothing is ever typed over. */
-  const liveLinkNow = (() => {
+  /** Manual Play stamps the channel id at press time so Publish carries it
+      even when the read is walled (unknown): a UC id in the field, or the
+      baked id for a known handle (e.g. @twocorg). A pasted link stamps the
+      video id instead (see play() below). */
+  const draftChannelId = (() => {
     try {
-      const mUrl = liveTarget()?.url || "";
-      if (mUrl && airNow.state === "live" && airNow.videoId && isStatusForTarget(airNow, mUrl))
-        return "https://www.youtube.com/watch?v=" + airNow.videoId;
+      const raw = String((cms.getDraft().live as any)?.youtubeChannel || "").trim();
+      if (!raw) return "";
+      const uc = /(UC[\w-]{20,24})/.exec(raw);
+      if (uc) return uc[1];
+      const at = /youtube\.com\/@([\w.-]+)/i.exec(raw) || /^@([\w.-]+)$/.exec(raw);
+      if (at) return designatedChannelIdForTarget(`https://www.youtube.com/@${at[1]}/live`);
       return "";
     } catch {
       return "";
@@ -969,6 +969,22 @@ export function LiveTransportButtons() {
      one at the current time — either way the click stamps the command, and
      Publish sends it. */
   const play = () => {
+    /* Manual: stamp the channel id fresh from the field at press time (not
+       the render's copy, so type-then-Play in one breath still carries it).
+       A pasted link stamps the video id below instead. */
+    let freshChannelId = "";
+    try {
+      const raw = String((cms.getDraft().live as any)?.youtubeChannel || "").trim();
+      if (raw && !parseYoutubeId(raw)) {
+        const uc = /(UC[\w-]{20,24})/.exec(raw);
+        if (uc) freshChannelId = uc[1];
+        else {
+          const at = /youtube\.com\/@([\w.-]+)/i.exec(raw) || /^@([\w.-]+)$/.exec(raw);
+          if (at) freshChannelId = designatedChannelIdForTarget(`https://www.youtube.com/@${at[1]}/live`);
+        }
+      }
+    } catch {}
+    const channelId = freshChannelId || draftChannelId;
     /* A pasted livestream link in the main field stamps itself straight in —
        no detection wait — so Publish carries that exact video. */
     try {
@@ -1005,13 +1021,13 @@ export function LiveTransportButtons() {
       } catch {}
     };
     if (heldSession) {
-      write({ isLive: true, liveCut: 0, liveEndedBy: "office", liveCommandAt: Date.now() });
+      write({ isLive: true, liveCut: 0, liveEndedBy: "office", liveCommandAt: Date.now(), ...(channelId ? { liveVideoChannelId: channelId } : {}) });
       stampKnown();
       refineInBackground();
       recheckLiveNow();
       return;
     }
-    write({ isLive: true, liveSince: Date.now(), liveCut: 0, liveEndedBy: "office", liveCommandAt: Date.now() });
+    write({ isLive: true, liveSince: Date.now(), liveCut: 0, liveEndedBy: "office", liveCommandAt: Date.now(), ...(channelId ? { liveVideoChannelId: channelId } : {}) });
     stampKnown();
     refineInBackground();
     /* A new session: read the channel now, so a service that has just been
@@ -1123,19 +1139,6 @@ export function LiveTransportButtons() {
           )}
         </div>
       </div>
-      {liveLinkNow ? (
-        <p className="admin__live-now">
-          On air now: {liveLinkNow} — press Publish to put it live for everyone.
-        </p>
-      ) : null}
-      {onNow && !ready && (
-        <p className="admin__live-warn">
-          <Icon name="alert" size={14} />
-          <span>
-            Nothing is set to play yet. Type the channel handle in the field above — the moment it is live, its link is picked up by itself and the Watch live screen plays it — no press needed, Play is only a manual override.
-          </span>
-        </p>
-      )}
     </div>
   );
 }
@@ -1165,16 +1168,31 @@ export function GuestTransportButtons() {
     const latest = cms.getDraft().live || {};
     cms.setSectionValue("live", { ...latest, ...patch });
   };
-  /* Guest play arms the guest override — main untouched. A pasted link stamps
-     exactly that video at once; a handle is verified like before. Play + Publish
-     plays it while the switch is on. */
+  /* Guest play arms the guest override — main untouched. Manual: a pasted
+     link stamps exactly that video at once; a handle stamps its channel id
+     (UC in the field, or the baked id for a known handle) so Publish carries
+     it even when the read is walled — Play + Publish plays it while the
+     switch is on. */
   const play = () => {
     const latest = cms.getDraft().live || {};
     if (!String((latest as any).externalYoutubeChannel || "").trim()) {
       fireToast("Type the guest channel or paste its link first — there is no guest to play.", "info");
       return;
     }
-    write({ guestIsLive: true, guestCommandAt: Date.now() });
+    const draftGuestChannelId = (() => {
+      try {
+        const raw = String((cms.getDraft().live as any)?.externalYoutubeChannel || "").trim();
+        if (!raw || parseYoutubeId(raw)) return "";
+        const uc = /(UC[\w-]{20,24})/.exec(raw);
+        if (uc) return uc[1];
+        const at = /youtube\.com\/@([\w.-]+)/i.exec(raw) || /^@([\w.-]+)$/.exec(raw);
+        if (at) return designatedChannelIdForTarget(`https://www.youtube.com/@${at[1]}/live`);
+        return "";
+      } catch {
+        return "";
+      }
+    })();
+    write({ guestIsLive: true, guestCommandAt: Date.now(), ...(draftGuestChannelId ? { guestVideoChannelId: draftGuestChannelId } : {}) });
     try {
       const pasted = parseYoutubeId(String((cms.getDraft().live as any)?.externalYoutubeChannel || ""));
       if (pasted) {
