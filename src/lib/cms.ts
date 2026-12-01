@@ -6321,19 +6321,37 @@ function clearPhantomDirty() {
 /** The update itself moves stored words to @twocorg (note 352) — a draft the
     office saved before that still names the old handle. An untouched live
     section follows the published words here; the office's own edits always
-    win (dirty.live returns early), so the channel stays editable. Runs on
-    read, persists only when something actually moved, never notifies. */
+    win (dirty.live returns early), so the channel stays editable. Link-only
+    fields (update 8): a bare handle in an untouched draft clears to empty —
+    empty watches the church, so no handle ever sits in the field. A pasted
+    link is kept exactly as the office left it. Runs on read, persists only
+    when something actually moved, never notifies. */
 function healDraftChannel() {
   try {
     if (!draft || dirty.live) return;
     const pubLive = (applied as any)?.live;
     const pubCh = String(pubLive?.youtubeChannel || "").trim();
-    if (!pubCh) return;
-    const dLive = (draft as any).live;
-    if (!dLive || typeof dLive !== "object" || Array.isArray(dLive)) return;
-    if (String(dLive.youtubeChannel || "") === pubCh) return;
-    (draft as any).live = { ...dLive, youtubeChannel: pubCh };
-    persistDraft();
+    if (pubCh) {
+      const dLive = (draft as any).live;
+      if (dLive && typeof dLive === "object" && !Array.isArray(dLive)) {
+        if (String(dLive.youtubeChannel || "") !== pubCh) {
+          (draft as any).live = { ...dLive, youtubeChannel: pubCh };
+          persistDraft();
+        }
+      }
+    }
+    try {
+      const dLive = (draft as any)?.live;
+      if (dLive && typeof dLive === "object" && !Array.isArray(dLive)) {
+        const cur = String(dLive.youtubeChannel || "");
+        if (cur && !parseYoutubeId(cur)) {
+          (draft as any).live = { ...dLive, youtubeChannel: "" };
+          persistDraft();
+        }
+      }
+    } catch {
+      /* never break the drawer */
+    }
   } catch {
     /* never break the drawer */
   }
@@ -7265,12 +7283,10 @@ export async function importBackup(text: string): Promise<ImportResult> {
   try {
     if (draft) linkedPhotos = healRestoredRecordSlots(draft);
   } catch {}
-  /* @twocorg arrives ready, restore half (note 354): a backup saved before
-     the move still names the old handle — restoring it must not re-put the
-     debugging channel (the boot move only runs on stored words, never on a
-     draft). A restored non-@twocorg channel becomes @twocorg here, kept
-     dirty so Review shows it and Publish carries it; the result names the
-     move, and the field stays editable afterwards. */
+  /* Link-only fields (update 8): a backup holding a handle must not re-put one in the field — restoring it must not re-put
+     a handle (empty watches the church), kept dirty so Review shows it and Publish carries it; the
+     result names the clear, and the field stays editable afterwards. A
+     restored pasted link is kept exactly as it was. */
   let channelMoved = "";
   /* Every fix arrives fresh (note 386): a backup saved while a guest event
      was set must not re-put it — the guest slot clears on every update, so a
@@ -7282,9 +7298,9 @@ export async function importBackup(text: string): Promise<ImportResult> {
     const rl = (draft as any)?.live;
     if (rl && typeof rl === "object" && !Array.isArray(rl)) {
       const rc = String(rl.youtubeChannel || "").trim().replace(/@@+/g, "@").replace(/\s+/g, "");
-      if (rc && rc.toLowerCase() !== "@twocorg") {
+      if (rc && !parseYoutubeId(rc)) {
         channelMoved = String(rl.youtubeChannel || "");
-        (draft as any).live = { ...rl, youtubeChannel: "@twocorg" };
+        (draft as any).live = { ...rl, youtubeChannel: "" };
       }
       const rg = String((draft as any)?.live?.externalYoutubeChannel || "");
       if (rg) {

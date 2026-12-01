@@ -395,29 +395,30 @@ export function WatchLive() {
   const platformLinks = platformWatchLinks();
 
   /* The still behind the waiting and ended screens (note 133): the ended
-     screen shows exactly what Recent services shows — the first visible
-     card in the list below (take-offs and curated messages excluded, same
-     as the list), or the first fallback message the section itself renders
-     when the read list is empty — so the still and the list always agree.
-     Nothing else may stand in: no ended-broadcast frame (a just-ended
-     video YouTube has not published yet is not in Recent services), no raw
-     read item the list hides, no sermon or hero while the section has
-     cards. Only when the section itself is empty does the chain fall back:
-     the latest message still, else the hero — else the ended broadcast's
-     own frame as a last resort before the designated channel's last
-     previous service standing in by itself (note 372 — @twocorg's latest
-     thumbnail even before any read settles). Never blank: the chain always
-     ends on the latest baked previous thumbnail. */
+     screen uses the thumbnail straight from Recent services — the recent
+     entry carrying the ended broadcast's video id when it is in the read
+     (seeded or fetched), else the first visible card in the list below
+     (take-offs and curated messages excluded, same as the list), or the
+     first fallback message the section itself renders when the read list
+     is empty — so the still and the list always agree. No reconstructed
+     frame: it is always the thumb stored on the recent entry itself. Only
+     when there is no ended video and no recent does the chain fall back:
+     the latest message still, else the hero — before the designated
+     channel's last previous service standing in by itself (note 372 —
+     @twocorg's latest thumbnail even before any read settles). Never
+     blank: the chain always ends on the latest baked previous thumbnail. */
   const bakedLatestThumb = designatedFallback().items[0]?.thumb || "https://i.ytimg.com/vi/dcCt75FMm6o/hqdefault.jpg";
-  const endedRecentThumb = recentItems[0]?.thumb || "";
+  const endedVideoIdForCover = (airForTarget.videoId || "").trim();
+  const endedInRecentThumb = endedVideoIdForCover
+    ? (recentStreams.items.find((it) => it.videoId === endedVideoIdForCover)?.thumb || "")
+    : "";
+  const endedRecentThumb = endedInRecentThumb || recentItems[0]?.thumb || "";
   const endedFallbackThumb = (recentFallback[0] && sermonThumb(recentFallback[0])) || "";
-  const endedFrame = (airForTarget.endedAt && airForTarget.videoId && airForTarget.platform !== "facebook" ? youtubeThumb(airForTarget.videoId) : "");
   const cover =
     endedRecentThumb ||
     endedFallbackThumb ||
     (latest && sermonThumb(latest)) ||
     img("watch-live") ||
-    endedFrame ||
     bakedLatestThumb;
 
   /* which platforms the office has actually configured (the stream that is on
@@ -802,13 +803,6 @@ export function WatchLive() {
                     {ct("auto.live.119262a1855436a8")}</Btn>
                 </div>
               </>
-            )}
-
-            {available.length > 0 && (
-              <p className="live-panel__where">
-                <Icon name={platform === "facebook" ? "facebook" : "youtube"} size={15} />
-                {ct("live.where.text", { platforms: tx(available.map((p) => platformLabel(p)).join(" and ")) })}
-              </p>
             )}
           </div>
           <aside className="live-panel__side">
