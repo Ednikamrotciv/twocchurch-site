@@ -20,6 +20,7 @@ import {
 } from "../components/ui";
 import { PageHead } from "../components/layout";
 import { SearchBox, eventDate } from "../components/blocks";
+import { parseYoutubeId } from "../lib/embed";
 import { fireToast, useNow } from "../lib/hooks";
 import { readLiveStatus, recheckLiveNow, guestTarget, isGuestTargetUrl, useLiveStream, liveTarget, isStatusForTarget, clearGuestOnStop } from "../lib/livestatus";
 import { checkLiveStream, forgetVerified, forgetAllVerified } from "../lib/livestatus";
@@ -944,9 +945,25 @@ export function LiveTransportButtons() {
   const mainLive = (!!mainUrl && airNow.state === "live" && isStatusForTarget(airNow, mainUrl)) || isOn;
   const ready = !!(
     String(live.youtubeChannel || "").trim() ||
-    String(live.youtubeId || "").trim() ||
     String(live.facebookUrl || "").trim()
   );
+  /* The link fills itself (office request): the moment the watched broadcast
+     is live, its watch link lands in the draft field — no handle, no typing.
+     Never clobbers a handle the office typed or a tap in progress. */
+  useEffect(() => {
+    try {
+      const st = readLiveStatus();
+      if (!st || st.state !== "live" || !st.videoId) return;
+      const mUrl = liveTarget()?.url || "";
+      if (!mUrl || !isStatusForTarget(st, mUrl)) return;
+      if (document.activeElement && /^(INPUT|TEXTAREA)$/.test(String(document.activeElement.tagName || ""))) return;
+      const cur = String((cms.getDraft().live as any)?.youtubeChannel || "");
+      if (parseYoutubeId(cur) === st.videoId) return;
+      if (cur.trim() !== "" && !parseYoutubeId(cur)) return;
+      const latest = cms.getDraft().live || {};
+      cms.setSectionValue("live", { ...latest, youtubeChannel: "https://www.youtube.com/watch?v=" + st.videoId });
+    } catch {}
+  }, [airNow.state, airNow.videoId]);
   /** Write the newest draft, so two presses in a row never fight each other. */
   const write = (patch: Record<string, any>) => {
     const latest = cms.getDraft().live || {};
@@ -956,6 +973,15 @@ export function LiveTransportButtons() {
      one at the current time — either way the click stamps the command, and
      Publish sends it. */
   const play = () => {
+    /* A pasted livestream link in the main field stamps itself straight in —
+       no detection wait — so Publish carries that exact video. */
+    try {
+      const pasted = parseYoutubeId(String((cms.getDraft().live as any)?.youtubeChannel || ""));
+      if (pasted) {
+        const cur = cms.getDraft().live || {};
+        cms.setSectionValue("live", { ...cur, liveVideoId: pasted, liveVideoTitle: (cur as any).liveTitle || "", liveVideoChannelId: "", liveVideoAt: Date.now() });
+      }
+    } catch {}
     /* Stamp the verified broadcast into the draft at press time so Publish
        carries the real video + real headline — visitors open them at once
        with sound, no scrape wait, no reload. */
@@ -1105,7 +1131,7 @@ export function LiveTransportButtons() {
         <p className="admin__live-warn">
           <Icon name="alert" size={14} />
           <span>
-            Nothing is set to play yet. Paste the stream link, or the channel to watch, in the fields above — until then
+            Nothing is set to play yet. Type the channel, or paste a livestream link, in the field above — until then
             the Watch live screen stays on the countdown until the channel is live — no press needed, Play is only a manual override.
           </span>
         </p>
@@ -1139,14 +1165,21 @@ export function GuestTransportButtons() {
     const latest = cms.getDraft().live || {};
     cms.setSectionValue("live", { ...latest, ...patch });
   };
-  /* Guest play arms the guest override — main untouched. */
+  /* Guest play arms the guest override — main untouched. Link only: the guest
+     field holds a livestream link, so Play stamps exactly that video and
+     Publish plays it. */
   const play = () => {
     const latest = cms.getDraft().live || {};
-    if (!String((latest as any).externalYoutubeChannel || "").trim()) {
-      fireToast("Type the guest channel first — there is no guest to override.", "info");
+    const linkFirst = parseYoutubeId(String((latest as any).externalYoutubeChannel || ""));
+    if (!linkFirst) {
+      fireToast("Paste the guest livestream link first — there is no guest to play.", "info");
       return;
     }
     write({ guestIsLive: true, guestCommandAt: Date.now() });
+    try {
+      const cur = cms.getDraft().live || {};
+      cms.setSectionValue("live", { ...cur, guestVideoId: linkFirst, guestVideoTitle: (cur as any).liveTitle || "", guestVideoChannelId: "", guestVideoAt: Date.now() });
+    } catch {}
     try {
       const s = readLiveStatus();
       const gUrl = guestTarget(String((cms.getDraft().live as any)?.externalYoutubeChannel || ""))?.url || "";
@@ -1315,10 +1348,12 @@ export function RecentServicesPanel() {
   const hidden = new Set(hiddenIds);
   const channelSet = !!String(live.youtubeChannel || "").trim();
   const cleanedChannel = String(live.youtubeChannel || "").trim().replace(/@@+/g, "@").replace(/\s+/g, "");
+  /* A link in the field names no channel — recents still follow the church. */
+  const recentsChannel = parseYoutubeId(cleanedChannel) ? "@twocorg" : cleanedChannel || "@twocorg";
   /* Any channel in the field takes the last previous lives: the panel follows
      the draft channel above — its last previous live broadcasts — with a
      just-ended service seeded on top while YouTube publishes it. */
-  const { lives, reading } = usePreviousLives(cleanedChannel);
+  const { lives, reading } = usePreviousLives(recentsChannel);
   const seeds = readRecentServices().items.filter((it) => it.seeded && !lives.some((l) => l.videoId === it.videoId));
   const items = [...seeds, ...lives];
   const shown = items.filter((it) => !hidden.has(it.videoId)).slice(0, limit);
@@ -1364,7 +1399,7 @@ export function RecentServicesPanel() {
         </div>
       </div>
 
-      {cleanedChannel.toLowerCase() !== "@twocorg" && (
+      {!parseYoutubeId(cleanedChannel) && cleanedChannel.toLowerCase() !== "@twocorg" && cleanedChannel !== "" && (
         <Notice icon="alert" tone="gold">
           This list follows {live.youtubeChannel ? live.youtubeChannel : "no channel"} — not the church's channel.{" "}
           <button type="button" className="admin__linkbtn" onClick={resetChannel}>

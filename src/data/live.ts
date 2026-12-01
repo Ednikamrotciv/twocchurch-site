@@ -54,7 +54,8 @@ export type WatchOption = { label: string; value: string; icon: string; platform
 export const LIVE = {
   /** Which player opens first. The visitor can switch if both are set. */
   provider: "youtube" as VideoPlatform,
-  /** A YouTube video id, or any YouTube link — the id is pulled out of it. */
+  /** Deprecated fallback (hidden from the drawer): older publishes stored the
+      livestream link here. The main/guest channel fields take links now. */
   youtubeId: "",
   /** The church's YouTube channel (handle, id or link); the office types it in the console (note 112).
       Shipped as the church's own address (note 329) so every fresh copy, every fallback bake and every
@@ -64,6 +65,7 @@ export const LIVE = {
       address. Empty unless the office sets it. It plays while IT is live,
       never reaches Recent services, and the site returns to youtubeChannel
       by itself when it ends. */
+  /** Guest livestream link (link only — Play + Publish plays exactly it). */
   externalYoutubeChannel: "",
   /** A public Facebook video / live-video link. */
   facebookUrl: "",

@@ -275,10 +275,16 @@ export function WatchLive() {
   const publishedPin = readPinnedFromLiveSection(LIVE);
   const pinnedId = publishedPin.videoId;
   const hasPin = !!pinnedId;
-  /* Single livestream URL (the only thing the office edits now): the published
-     Livestream URL field wins; older pinned selections migrate through it, so
-     Publish always reaches visitors with no extra card, Save or Validate step. */
-  const simpleId = parseYoutubeId(String((LIVE as any).youtubeId || "")) || pinnedId;
+  /* Channel-held links: a pasted link in the main field (or the older hidden
+     Livestream URL / pin) plays by itself the moment it is published; a pasted
+     link in the guest field plays only after its row\u2019s Play is published —
+     exactly the manual rule the guest row already keeps. */
+  const mainFieldVideo = parseYoutubeId(String((LIVE as any).youtubeChannel || ""));
+  const guestFieldVideo = parseYoutubeId(String((LIVE as any).externalYoutubeChannel || ""));
+  const legacyVideo = parseYoutubeId(String((LIVE as any).youtubeId || "")) || pinnedId;
+  const mainDirect = mainFieldVideo || legacyVideo;
+  const guestDirect = guestFieldVideo && guestSwitchOn ? guestFieldVideo : "";
+  const simpleId = guestDirect || mainDirect;
   const hasSimple = !!simpleId;
   useEffect(() => {
     try {

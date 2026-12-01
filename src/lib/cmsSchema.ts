@@ -1008,9 +1008,8 @@ const CONTENT_SECTIONS: SectionDef[] = [
     kind: "object",
     fields: [
       { path: "provider", label: "Plays by default", type: "select", options: STREAM_PLATFORMS, optionLabels: VIDEO_PLATFORM_LABELS },
-      { path: "youtubeId", label: "Livestream URL", type: "text", placeholder: "https://www.youtube.com/watch?v=…", hint: "Paste the livestream link here, then press Publish. It plays on Watch Live right after Publish. Clear it + Publish to stop." },
-      { path: "youtubeChannel", label: "YouTube channel to watch for live", type: "text", placeholder: "@yourchurch" },
-      { path: "externalYoutubeChannel", label: "Guest channel", type: "text", placeholder: "@guestchannel" },
+      { path: "youtubeChannel", label: "Main livestream link (automatic)", type: "text", placeholder: "Appears by itself when live…", hint: "No typing needed — the moment the broadcast is live, its link lands here by itself. Press Publish and Watch Live plays it at once. You can also paste a livestream link yourself." },
+      { path: "externalYoutubeChannel", label: "Guest livestream link", type: "text", placeholder: "https://www.youtube.com/watch?v=…", hint: "Paste the guest livestream link here, then press Play in its row below, then Publish. The guest plays only while its switch is on." },
       { path: "facebookUrl", label: "Facebook stream link", type: "text", placeholder: "https://www.facebook.com/…/videos/…" },
       { path: "recentLimit", label: "How many recent services to show", type: "number", min: 1, max: 24 },
       { path: "turnaroundHours", label: "Hours until a service is written up", type: "number", min: 1, max: 72 },

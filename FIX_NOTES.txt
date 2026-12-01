@@ -31,3 +31,21 @@ AFTER npm install (local):
 Open the office drawer (Live stream): one "Livestream URL" field. Paste link, Publish, open /watch-live in another window — it plays at once.
 
 UPDATE: removed the "Tap for sound" button + helper text + Open-on-YouTube row under the player. Any first interaction anywhere on the page (hover, touch, click, key, scroll) now unmutes the stream in place via the player bridge — no button, no reload.
+
+UPDATE 2 — Livestream URL field removed; links live in the channel fields:
+- Drawer now has "Main channel or livestream link" and "Guest channel or livestream link" (Play/Stop/Reload buttons retained under each). The standalone Livestream URL field is gone.
+- Main field: type @handle to auto-play whenever live, or paste one livestream link to play exactly that video — Publish alone puts it on Watch Live.
+- Guest field: same, but only plays after Play in its row + Publish (manual rule unchanged).
+- Old published links (hidden youtubeId / pins) keep playing via fallback; Play stamps a pasted link directly so no detection wait.
+
+UPDATE 3 — main field is automatic, no handle:
+- Drawer field is now "Main livestream link (automatic)". No handle to type.
+- The moment the church channel is live, its link lands in the field by itself (never overwrites a handle you typed or a tap in progress). Press Publish and Watch Live plays it at once.
+- Empty field still watches the church channel, so it fills in with nothing typed. You may also paste a link yourself.
+- Recent services keeps following the church channel even when the field holds a link.
+- Guest field unchanged: channel or link, plays only after Play + Publish.
+
+UPDATE 4 — guest is link-only too:
+- Guest drawer field is now "Guest livestream link". No handle.
+- Paste the guest link, press Play in its row, then Publish — it plays exactly that video while its switch is on. Play with no link shows "Paste the guest livestream link first."
+- Stop still clears the guest slot.

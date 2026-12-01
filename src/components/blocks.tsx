@@ -1513,7 +1513,7 @@ export function platformWatchLinks(): Record<VideoPlatform, string> {
   const social = (icon: string) => SITE.socials.find((s) => s.icon === icon)?.url || "";
   return {
     youtube:
-      watchUrl({ platform: "youtube", youtubeId: LIVE.youtubeId }) ||
+      watchUrl({ platform: "youtube", youtubeId: parseYoutubeId(LIVE.youtubeChannel) || LIVE.youtubeId }) ||
       youtubeChannelUrl(LIVE.youtubeChannel) ||
       social("youtube"),
     facebook: LIVE.facebookUrl || social("facebook"),

@@ -70,6 +70,9 @@ export function liveTarget(): { url: string; kind: "channel" | "video" } | null 
      whole site silently watched nothing. */
   const raw = cleanChannelInput(LIVE.youtubeChannel);
   if (raw) {
+    /* A pasted livestream link plays exactly that video (Publish = play). */
+    const pasted = parseYoutubeId(raw);
+    if (pasted) return { url: `https://www.youtube.com/watch?v=${pasted}`, kind: "video" };
     /* Handle, id or link — each becomes the channel's /live page. */
     const id = /(UC[\w-]{20,24})/.exec(raw);
     if (id) return { url: `https://www.youtube.com/channel/${id[1]}/live`, kind: "channel" };
@@ -82,7 +85,9 @@ export function liveTarget(): { url: string; kind: "channel" | "video" } | null 
   }
   const video = parseYoutubeId(LIVE.youtubeId || "");
   if (video) return { url: `https://www.youtube.com/watch?v=${video}`, kind: "video" };
-  return null;
+  /* Nothing typed: keep watching the church channel by itself, so the link
+     fills in and plays the moment it is live with nothing typed. */
+  return { url: "https://www.youtube.com/@twocorg/live", kind: "channel" };
 }
 
 /** Where to ask the temporary guest (note 380): a one-off livestream from
@@ -91,16 +96,11 @@ export function liveTarget(): { url: string; kind: "channel" | "video" } | null 
     the shipped rule runs without the store. */
 export function guestTarget(channelInput?: string): { url: string; kind: "channel" | "video" } | null {
   const raw = cleanChannelInput(channelInput === undefined ? String(LIVE.externalYoutubeChannel || "") : channelInput);
-  if (raw) {
-    const id = /(UC[\w-]{20,24})/.exec(raw);
-    if (id) return { url: `https://www.youtube.com/channel/${id[1]}/live`, kind: "channel" };
-    const at = /youtube\.com\/@([\w.-]+)/i.exec(raw) || /^@([\w.-]+)$/.exec(raw);
-    if (at) return { url: `https://www.youtube.com/@${at[1]}/live`, kind: "channel" };
-    const legacy = /youtube\.com\/(?:c|user)\/([\w.-]+)/i.exec(raw);
-    if (legacy) return { url: `https://www.youtube.com/${/\/user\//i.test(raw) ? "user" : "c"}/${legacy[1]}/live`, kind: "channel" };
-    if (/^[\w.-]+$/.test(raw)) return { url: `https://www.youtube.com/@${raw}/live`, kind: "channel" };
-    return null;
-  }
+  if (!raw) return null;
+  /* Link only (office request): the guest field holds a livestream link, never
+     a handle — a pasted link plays exactly that video (after Play + Publish). */
+  const pasted = parseYoutubeId(raw);
+  if (pasted) return { url: `https://www.youtube.com/watch?v=${pasted}`, kind: "video" };
   return null;
 }
 

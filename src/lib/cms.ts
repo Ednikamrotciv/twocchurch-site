@@ -1759,8 +1759,7 @@ function objectPending(def: SectionDef, before: any, after: any): PendingLine[] 
       { key: "guestIsLive", label: "Guest on-air switch" },
       { key: "guestCommandAt", label: "Guest press" },
       { key: "hiddenReplays", label: "Taken-off services" },
-      { key: "youtubeId", label: "Livestream link" },
-      { key: "externalYoutubeChannel", label: "Guest channel" },
+      { key: "externalYoutubeChannel", label: "Guest livestream link" },
     ];
     const fieldPaths = new Set((def.fields || []).map((f: any) => String(f.path || "").split(".")[0]));
     const gatedOnAir = new Set(["isLive", "liveSince", "liveCut", "liveCommandAt", "liveEndedBy"]);
@@ -2072,8 +2071,8 @@ export function dropAddedAndRevertedEdits(sectionId: string): {
 export function gateLiveCommand(live: any, publishedLive: any): any {
   if (!live || typeof live !== "object") return live;
   // Migration (never wipes): older publishes may carry pinnedVideoId/pinnedUrl.
-  // Fold them into youtubeId once so the single Livestream URL field stays the
-  // only thing the office edits. youtubeId itself always travels (never gated),
+  // Fold them into youtubeId once (hidden fallback — the channel fields take
+  // links now). youtubeId itself always travels (never gated),
   // so Publish always reaches visitors.
   try {
     const lv: any = live as any;
