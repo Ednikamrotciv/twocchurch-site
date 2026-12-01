@@ -22,7 +22,7 @@ import { PageHead } from "../components/layout";
 import { SearchBox, eventDate } from "../components/blocks";
 import { parseYoutubeId } from "../lib/embed";
 import { fireToast, useNow } from "../lib/hooks";
-import { readLiveStatus, recheckLiveNow, guestTarget, isGuestTargetUrl, useLiveStream, liveTarget, isStatusForTarget, clearGuestOnStop } from "../lib/livestatus";
+import { readLiveStatus, recheckLiveNow, guestTarget, isGuestTargetUrl, useLiveStream, liveTarget, isStatusForTarget, clearGuestOnStop, designatedChannelId } from "../lib/livestatus";
 import { checkLiveStream, forgetVerified, forgetAllVerified } from "../lib/livestatus";
 import { SITE, SERVICES, img } from "../data/site";
 import { recentLimit } from "../data/live";
@@ -1037,11 +1037,15 @@ export function LiveTransportButtons() {
     write(clearGuestOnStop({ ...cms.getDraft().live, isLive: false, liveSince: 0, liveCut: at, liveEndedBy: "office", liveCommandAt: at, liveVideoId: "", liveVideoTitle: "", liveVideoChannelId: "", liveVideoAt: 0 }));
     recheckLiveNow();
     /* An ended service seeds Recent services now; every open page re-reads the channel.
-       A temporary guest never seeds (note 379): its ending leaves the main
-       channel's list — and the last-service still — alone. */
+       Only the church's own services file: a foreign link playing in the main
+       field never seeds (only @twocorg's links stay). A temporary guest never
+       seeds (note 379): its ending leaves the main channel's list — and the
+       last-service still — alone. */
     const aired = readLiveStatus();
     const airedGuest = isGuestTargetUrl(aired.target || "", guestTarget()?.url || "");
-    askForRecentServices(!airedGuest && aired.videoId ? { videoId: aired.videoId, title: aired.title } : undefined);
+    const churchStop = designatedChannelId("@twocorg") || designatedChannelId();
+    const churchOwned = !!churchStop && aired.channelId === churchStop;
+    askForRecentServices(!airedGuest && churchOwned && aired.videoId ? { videoId: aired.videoId, title: aired.title, channelId: aired.channelId } : undefined);
   };
   /* Reload repairs both slots at once (the general fix, same manual press as
      play/pause/stop): drops every poisoned verdict, stamps a reload press so

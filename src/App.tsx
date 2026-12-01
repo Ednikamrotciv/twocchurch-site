@@ -9,7 +9,7 @@ import {
   PreviewBanner,
 } from "./components/layout";
 import { Toaster } from "./components/ui";
-import { SafeFrame } from "./components/SafeFrame";
+import { SafeFrame as SafeFrameBoundary } from "./components/SafeFrame";
 import {
   startCms,
   useCmsVersion,
@@ -52,11 +52,8 @@ const Admin = React.lazy(
     import("./pages/Admin").then((m) => ({ default: m.Admin })),
   ),
 );
-// Bridge the two React type versions used by this app and SafeFrame. React's
-// JSX component contract is compatible at runtime; only its ErrorInfo typing
-// differs between the installed definitions.
-const SafeFrameBridge = SafeFrame as unknown as React.ComponentType<{
-  children?: React.ReactNode;
+const SafeFrame = SafeFrameBoundary as unknown as React.ComponentType<{
+  children: React.ReactNode;
 }>;
 
 /* Explicit local preview only (?maintenance=1): the office's way to see the
@@ -234,11 +231,11 @@ export function App() {
         {/* Never a loader page: nothing flashes while the admin chunk arrives —
             the site shell stays on screen, and a crash inside it lands on the
             error card — not a white page. */}
-        <SafeFrameBridge>
+        <SafeFrame>
           <React.Suspense fallback={null}>
             <Admin />
           </React.Suspense>
-        </SafeFrameBridge>
+        </SafeFrame>
         <LangAsk />
       </>
     );
@@ -372,9 +369,9 @@ function SiteApp() {
       {previewing && <PreviewBanner />}
       <Header />
       <main id="main" key={to}>
-        <SafeFrameBridge>
+        <SafeFrame>
           <React.Suspense fallback={null}>{page}</React.Suspense>
-        </SafeFrameBridge>
+        </SafeFrame>
       </main>
       <Footer />
       <ScrollTop />
