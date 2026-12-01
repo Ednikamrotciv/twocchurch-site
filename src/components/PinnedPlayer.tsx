@@ -3,13 +3,13 @@
  * Simple rule: paste the link, Publish, visitors see it playing at once.
  * Direct YouTube iframe — no IFrame API load, no watchdog, no reconnect loop,
  * so there is never a stuck grey spinner and no Reload press is needed.
- * Browsers hold AUDIBLE autoplay until the first tap, so the picture starts
- * muted at once and one tap anywhere brings the sound back.
+ * The picture starts muted at once (browser rule); the FIRST interaction
+ * anywhere on the page — hover, touch, click, key, scroll — brings the sound
+ * back with no button to hunt for.
  */
 
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef } from "react";
 import { parseYoutubeId } from "../lib/embed";
-import { pinnedWatchUrl } from "../lib/pinnedLive";
 
 export function PinnedLivePlayer({
   videoId,
@@ -26,11 +26,13 @@ export function PinnedLivePlayer({
   onPlaying?: (videoId: string) => void;
   onErrorCause?: (message: string, code: number | string, permanent: boolean) => void;
 }) {
+  void poster;
+  void onErrorCause;
   const id = parseYoutubeId(String(videoId || ""));
-  const [soundOn, setSoundOn] = useState(false);
-  const [reported, setReported] = useState(false);
   const shown = String(title || "Live stream");
-  const watchUrl = pinnedWatchUrl(id);
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const unmutedRef = useRef(false);
+  const reportedRef = useRef("");
 
   const src = useMemo(() => {
     if (!id) return "";
@@ -39,23 +41,54 @@ export function PinnedLivePlayer({
       modestbranding: "1",
       playsinline: "1",
       autoplay: autoPlay ? "1" : "0",
-      mute: soundOn ? "0" : "1",
+      mute: "1",
+      enablejsapi: "1",
     });
     return "https://www.youtube.com/embed/" + id + "?" + p.toString();
-  }, [id, soundOn, autoPlay]);
+  }, [id, autoPlay]);
 
+  /* First interaction anywhere unmutes in place (no reload, no button). */
   React.useEffect(() => {
-    setSoundOn(false);
-    setReported(false);
+    unmutedRef.current = false;
   }, [id]);
 
   React.useEffect(() => {
-    if (id && !reported) {
-      setReported(true);
+    if (!id) return;
+    if (reportedRef.current !== id) {
+      reportedRef.current = id;
       try { onPlaying?.(id); } catch {}
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id]);
+    const unmute = () => {
+      if (unmutedRef.current) return;
+      unmutedRef.current = true;
+      try {
+        const w = frameRef.current?.contentWindow;
+        if (w) {
+          w.postMessage(JSON.stringify({ event: "command", func: "unMute", args: [] }), "*");
+          w.postMessage(JSON.stringify({ event: "command", func: "setVolume", args: [100] }), "*");
+          w.postMessage(JSON.stringify({ event: "command", func: "playVideo", args: [] }), "*");
+        }
+      } catch {}
+    };
+    const events: Array<keyof WindowEventMap> = [
+      "pointerdown",
+      "touchstart",
+      "touchend",
+      "click",
+      "keydown",
+      "wheel",
+      "mouseover",
+      "mousemove",
+    ];
+    for (const ev of events) {
+      try { window.addEventListener(ev, unmute, { passive: true } as AddEventListenerOptions); } catch {}
+    }
+    return () => {
+      for (const ev of events) {
+        try { window.removeEventListener(ev, unmute); } catch {}
+      }
+    };
+  }, [id, onPlaying]);
 
   if (!id) return null;
 
@@ -66,7 +99,7 @@ export function PinnedLivePlayer({
         style={{ position: "relative", width: "100%", aspectRatio: "16 / 9", background: "#000", borderRadius: 12, overflow: "hidden" }}
       >
         <iframe
-          key={src}
+          ref={frameRef}
           title={shown}
           src={src}
           style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: 0 }}
@@ -74,26 +107,6 @@ export function PinnedLivePlayer({
           allowFullScreen
         />
       </div>
-      {!soundOn ? (
-        <div style={{ marginTop: 8, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-          <button
-            type="button"
-            onClick={() => setSoundOn(true)}
-            style={{ padding: "8px 14px", borderRadius: 8, border: "1px solid #a33", background: "#7a1f1f", color: "#fff", cursor: "pointer" }}
-          >
-            Tap for sound
-          </button>
-          <span className="muted" style={{ fontSize: "0.85rem" }}>
-            Playing now — your browser starts it muted until your first tap.
-          </span>
-        </div>
-      ) : null}
-      {poster ? null : null}
-      {watchUrl ? (
-        <p className="muted" style={{ marginTop: 6, fontSize: "0.8rem" }}>
-          <a href={watchUrl} target="_blank" rel="noreferrer">Open on YouTube</a>
-        </p>
-      ) : null}
     </div>
   );
 }

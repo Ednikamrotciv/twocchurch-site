@@ -29,3 +29,5 @@ AFTER npm install (local):
   npm install
   npm run dev
 Open the office drawer (Live stream): one "Livestream URL" field. Paste link, Publish, open /watch-live in another window — it plays at once.
+
+UPDATE: removed the "Tap for sound" button + helper text + Open-on-YouTube row under the player. Any first interaction anywhere on the page (hover, touch, click, key, scroll) now unmutes the stream in place via the player bridge — no button, no reload.

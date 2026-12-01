@@ -10,6 +10,7 @@ import {
 } from "./components/layout";
 import { Toaster } from "./components/ui";
 import { SafeFrame } from "./components/SafeFrame";
+const SafeFrameCompat = SafeFrame as React.ComponentType<any>;
 import {
   startCms,
   useCmsVersion,
@@ -52,10 +53,6 @@ const Admin = React.lazy(
     import("./pages/Admin").then((m) => ({ default: m.Admin })),
   ),
 );
-// React's JSX types require ErrorInfo.componentStack to allow null, while
-// SafeFrame intentionally accepts a narrower optional diagnostic shape.
-const SafeFrameCompat =
-  SafeFrame as unknown as React.ComponentType<React.PropsWithChildren>;
 
 /* Explicit local preview only (?maintenance=1): the office's way to see the
    notice on demand. Visitors on a fresh deploy see it until Publish clears it. */
