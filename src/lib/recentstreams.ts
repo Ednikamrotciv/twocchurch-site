@@ -80,7 +80,10 @@ function channelPageUrl(): string {
     the feed exactly like the church's. */
 export function publishedChannelId(): string {
   const pasted = cleanChannelInput(LIVE.youtubeChannel);
-  if (!pasted) return "";
+  /* Link-only fields: empty watches the church, so no handle published still
+     designates @twocorg — the note-418 feed-proof gate stays on in the
+     default state, exactly as when the handle was typed. */
+  if (!pasted) return designatedChannelId("@twocorg") || "";
   const direct = channelIdIn(pasted);
   if (direct) return direct;
   try {

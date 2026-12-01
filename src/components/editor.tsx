@@ -2780,7 +2780,7 @@ export function ToolsPage() {
           ? ` ${poisonedList.length} uploaded ${poisonedList.length === 1 ? "file was" : "files were"} blank pages inside the backup itself (taken while those uploads were missing), so they were skipped and your current photos were kept — re-upload them to fill the blanks (${poisonedList.slice(0, 3).join(", ")}${poisonedList.length > 3 ? "…" : ""}).`
           : "";
         const chanBit = res.channelMoved
-          ? ` Channel in the backup was ${res.channelMoved} — set to @twocorg (change it back in the Live stream console if that was intentional).`
+          ? ` Channel in the backup was ${res.channelMoved} — cleared (empty watches the church; paste a livestream link back in the Live stream console if that was intentional).`
           : "";
         const guestBit = res.guestCleared
           ? ` Guest channel in the backup was ${res.guestCleared} — cleared, since every update arrives with an empty guest slot (paste it back in the Live stream console if that event is still on).`

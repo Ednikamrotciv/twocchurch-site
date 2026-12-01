@@ -9,7 +9,13 @@ import {
   PreviewBanner,
 } from "./components/layout";
 import { Toaster } from "./components/ui";
-import { SafeFrame as SafeFrameBoundary } from "./components/SafeFrame";
+import { SafeFrame as SafeFrameClass } from "./components/SafeFrame";
+
+// React's JSX typings require a stricter componentDidCatch signature than the
+// SafeFrame implementation's legacy shape. Keep that boundary explicit here.
+const SafeFrame = SafeFrameClass as unknown as React.ComponentType<{
+  children?: React.ReactNode;
+}>;
 import {
   startCms,
   useCmsVersion,
@@ -52,9 +58,6 @@ const Admin = React.lazy(
     import("./pages/Admin").then((m) => ({ default: m.Admin })),
   ),
 );
-const SafeFrame = SafeFrameBoundary as unknown as React.ComponentType<{
-  children: React.ReactNode;
-}>;
 
 /* Explicit local preview only (?maintenance=1): the office's way to see the
    notice on demand. Visitors on a fresh deploy see it until Publish clears it. */
