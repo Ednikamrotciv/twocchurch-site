@@ -1,6 +1,8 @@
-/* Recent services: finished broadcasts read from the church's YouTube channel (feed first,
-   /videos tab for words and depth; same-headline near-date uploads fold to one, note 113).
-   Fails quietly; unset channel falls back to the newest messages. */
+/* Recent services: the latest finished livestreams read from the church's
+   YouTube channel live list (/streams tab — live broadcasts only, so regular
+   uploads never qualify; feed dates them; same-headline near-date uploads
+   fold to one, note 113). Fails quietly; unset channel falls back to the
+   newest messages. */
 
 import { useEffect, useRef, useState } from "react";
 import { LIVE } from "../data/live";
@@ -429,51 +431,53 @@ export function collapseSameMessage(items: RecentService[], now = Date.now()): R
   return kept;
 }
 
-/** Read the channel, right now. Null when it could not be read. */
+/** Read the channel's live list, right now: the latest finished livestreams
+    only (the /streams tab IS the live list — regular uploads never qualify).
+    Null when it could not be read (the last good list stands; a feed-only
+    read would mix regular uploads in, so it is never used here). */
 export async function fetchRecentServices(): Promise<RecentServices | null> {
-  const page = channelPageUrl();
-  if (!page) return null;
-
+  const pasted = cleanChannelInput(LIVE.youtubeChannel);
   const channelId = await resolveChannelId();
-  const [html, xml] = await Promise.all([
-    fetchText(`${page}/videos`),
-    channelId ? fetchText(`https://www.youtube.com/feeds/videos.xml?channel_id=${channelId}`) : Promise.resolve(null),
-  ]);
+  if (!pasted && !channelId) return null;
 
+  let html: string | null = null;
+  for (const page of streamsPagesFor(pasted, channelId)) {
+    const h = await fetchText(page);
+    if (h && h.includes("lockupMetadataViewModel")) {
+      html = h;
+      break;
+    }
+  }
+  /* No readable live list, no recent services. */
+  if (!html) return null;
+
+  const xml = channelId ? await fetchText(`https://www.youtube.com/feeds/videos.xml?channel_id=${channelId}`) : null;
   const now = Date.now();
   const feed = xml ? parseFeed(xml) : { dates: {} as Record<string, number>, titles: {} as Record<string, string>, channel: "" };
-  const grid = html ? parseVideosPage(html) : [];
-
-  /* The grid's own line for each video, and everything the feed knows that the
-     grid does not — which is every one of the church's Sunday services: they
-     are live archives, and YouTube keeps those off the /videos tab. */
-  const seen = new Set(grid.map((it) => it.videoId));
-  const extra = Object.keys(feed.dates)
-    .sort((a, b) => feed.dates[b] - feed.dates[a])
-    .filter((videoId) => !seen.has(videoId))
-    .map((videoId) => ({ videoId, title: feed.titles[videoId] || "", ago: "" }));
-  const listed = [...grid, ...extra];
-  if (!listed.length) return null;
+  const grid = parseVideosPage(html);
 
   /* Only @twocorg's own videos paint (note 418): the channel feed is the proof
      of ownership — every upload the handle publishes is in it — while a walled
-     /videos grid can smuggle in ads, autoplay and related uploads from other
+     grid can smuggle in ads, autoplay and related uploads from other
      channels. Grid-only items with no feed date are unproven, so on the
      designated channel they wait for the feed instead of painting; anywhere
-     else the grid reads exactly as before. */
+     else the grid reads with YouTube's own age line. Ended broadcasts only:
+     upcoming and live-now markers are refused, and feed dates in the future
+     with them. */
   const designatedRead = !!publishedChannelId();
-  const items: RecentService[] = listed
-    /* An upload with neither a date nor YouTube's own words is an *upcoming*
-       broadcast, not a service that has happened: it is not a recent service. */
+  const items: RecentService[] = grid
+    .filter((it) => !isUnfinishedAgo(it.ago))
     .filter((it) => feed.dates[it.videoId] || it.ago)
     .filter((it) => !designatedRead || !!feed.dates[it.videoId])
     .map((it) => ({
       videoId: it.videoId,
       title: trimChannel(it.title, feed.channel) || it.title || feed.titles[it.videoId] || "Service",
-      at: feed.dates[it.videoId] || 0,
+      at: feed.dates[it.videoId] || approxFromAgo(it.ago, now),
       ago: it.ago,
       thumb: `https://i.ytimg.com/vi/${it.videoId}/hqdefault.jpg`,
-    }));
+    }))
+    /* Scheduled premieres sit in the feed with tomorrow's date — not previous. */
+    .filter((it) => !(it.at > now + 30 * 60_000));
   if (!items.length) return null;
 
   /* One message however many times it was published (SPEC note 113), and the

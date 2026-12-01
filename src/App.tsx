@@ -47,14 +47,18 @@ import { SITE } from "./data/site";
 import { BRANCHES, HQ } from "./data/branches";
 import { EVENTS } from "./data/content";
 
+// SafeFrame's caught-error metadata predates the current React ErrorInfo type
+// (componentStack is nullable now). Bridge it at the JSX boundary instead of
+// weakening the frame's runtime behavior.
+const SafeFrameView = SafeFrame as unknown as React.ComponentType<
+  React.PropsWithChildren<object>
+>;
+
 const Admin = React.lazy(
   lazyPage("Admin", () =>
     import("./pages/Admin").then((m) => ({ default: m.Admin })),
   ),
 );
-const SafeFrameComponent = SafeFrame as unknown as React.ComponentType<{
-  children?: React.ReactNode;
-}>;
 
 /* Explicit local preview only (?maintenance=1): the office's way to see the
    notice on demand. Visitors on a fresh deploy see it until Publish clears it. */
@@ -231,11 +235,11 @@ export function App() {
         {/* Never a loader page: nothing flashes while the admin chunk arrives —
             the site shell stays on screen, and a crash inside it lands on the
             error card — not a white page. */}
-        <SafeFrameComponent>
+        <SafeFrameView>
           <React.Suspense fallback={null}>
             <Admin />
           </React.Suspense>
-        </SafeFrameComponent>
+        </SafeFrameView>
         <LangAsk />
       </>
     );
@@ -369,9 +373,9 @@ function SiteApp() {
       {previewing && <PreviewBanner />}
       <Header />
       <main id="main" key={to}>
-        <SafeFrameComponent>
+        <SafeFrameView>
           <React.Suspense fallback={null}>{page}</React.Suspense>
-        </SafeFrameComponent>
+        </SafeFrameView>
       </main>
       <Footer />
       <ScrollTop />
