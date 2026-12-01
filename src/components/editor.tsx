@@ -947,23 +947,19 @@ export function LiveTransportButtons() {
     String(live.youtubeChannel || "").trim() ||
     String(live.facebookUrl || "").trim()
   );
-  /* The link fills itself (office request): the moment the watched broadcast
-     is live, its watch link lands in the draft field — no handle, no typing.
-     Never clobbers a handle the office typed or a tap in progress. */
-  useEffect(() => {
+  /* The link works by itself (office request): the handle stays in the field
+     and the livestream link it resolves to shows here the moment it is live —
+     press Publish and Watch Live plays it at once. Nothing is ever typed over. */
+  const liveLinkNow = (() => {
     try {
-      const st = readLiveStatus();
-      if (!st || st.state !== "live" || !st.videoId) return;
       const mUrl = liveTarget()?.url || "";
-      if (!mUrl || !isStatusForTarget(st, mUrl)) return;
-      if (document.activeElement && /^(INPUT|TEXTAREA)$/.test(String(document.activeElement.tagName || ""))) return;
-      const cur = String((cms.getDraft().live as any)?.youtubeChannel || "");
-      if (parseYoutubeId(cur) === st.videoId) return;
-      if (cur.trim() !== "" && !parseYoutubeId(cur)) return;
-      const latest = cms.getDraft().live || {};
-      cms.setSectionValue("live", { ...latest, youtubeChannel: "https://www.youtube.com/watch?v=" + st.videoId });
-    } catch {}
-  }, [airNow.state, airNow.videoId]);
+      if (mUrl && airNow.state === "live" && airNow.videoId && isStatusForTarget(airNow, mUrl))
+        return "https://www.youtube.com/watch?v=" + airNow.videoId;
+      return "";
+    } catch {
+      return "";
+    }
+  })();
   /** Write the newest draft, so two presses in a row never fight each other. */
   const write = (patch: Record<string, any>) => {
     const latest = cms.getDraft().live || {};
@@ -1127,12 +1123,16 @@ export function LiveTransportButtons() {
           )}
         </div>
       </div>
+      {liveLinkNow ? (
+        <p className="admin__live-now">
+          On air now: {liveLinkNow} — press Publish to put it live for everyone.
+        </p>
+      ) : null}
       {onNow && !ready && (
         <p className="admin__live-warn">
           <Icon name="alert" size={14} />
           <span>
-            Nothing is set to play yet. Type the channel, or paste a livestream link, in the field above — until then
-            the Watch live screen stays on the countdown until the channel is live — no press needed, Play is only a manual override.
+            Nothing is set to play yet. Type the channel handle in the field above — the moment it is live, its link is picked up by itself and the Watch live screen plays it — no press needed, Play is only a manual override.
           </span>
         </p>
       )}
@@ -1165,20 +1165,22 @@ export function GuestTransportButtons() {
     const latest = cms.getDraft().live || {};
     cms.setSectionValue("live", { ...latest, ...patch });
   };
-  /* Guest play arms the guest override — main untouched. Link only: the guest
-     field holds a livestream link, so Play stamps exactly that video and
-     Publish plays it. */
+  /* Guest play arms the guest override — main untouched. A pasted link stamps
+     exactly that video at once; a handle is verified like before. Play + Publish
+     plays it while the switch is on. */
   const play = () => {
     const latest = cms.getDraft().live || {};
-    const linkFirst = parseYoutubeId(String((latest as any).externalYoutubeChannel || ""));
-    if (!linkFirst) {
-      fireToast("Paste the guest livestream link first — there is no guest to play.", "info");
+    if (!String((latest as any).externalYoutubeChannel || "").trim()) {
+      fireToast("Type the guest channel or paste its link first — there is no guest to play.", "info");
       return;
     }
     write({ guestIsLive: true, guestCommandAt: Date.now() });
     try {
-      const cur = cms.getDraft().live || {};
-      cms.setSectionValue("live", { ...cur, guestVideoId: linkFirst, guestVideoTitle: (cur as any).liveTitle || "", guestVideoChannelId: "", guestVideoAt: Date.now() });
+      const pasted = parseYoutubeId(String((cms.getDraft().live as any)?.externalYoutubeChannel || ""));
+      if (pasted) {
+        const cur = cms.getDraft().live || {};
+        cms.setSectionValue("live", { ...cur, guestVideoId: pasted, guestVideoTitle: (cur as any).liveTitle || "", guestVideoChannelId: "", guestVideoAt: Date.now() });
+      }
     } catch {}
     try {
       const s = readLiveStatus();

@@ -97,10 +97,17 @@ export function liveTarget(): { url: string; kind: "channel" | "video" } | null 
 export function guestTarget(channelInput?: string): { url: string; kind: "channel" | "video" } | null {
   const raw = cleanChannelInput(channelInput === undefined ? String(LIVE.externalYoutubeChannel || "") : channelInput);
   if (!raw) return null;
-  /* Link only (office request): the guest field holds a livestream link, never
-     a handle — a pasted link plays exactly that video (after Play + Publish). */
+  /* A pasted link plays exactly that video (after Play + Publish); otherwise a
+     handle, id or link is watched as the guest channel, like the main field. */
   const pasted = parseYoutubeId(raw);
   if (pasted) return { url: `https://www.youtube.com/watch?v=${pasted}`, kind: "video" };
+  const id = /(UC[\w-]{20,24})/.exec(raw);
+  if (id) return { url: `https://www.youtube.com/channel/${id[1]}/live`, kind: "channel" };
+  const at = /youtube\.com\/@([\w.-]+)/i.exec(raw) || /^@([\w.-]+)$/.exec(raw);
+  if (at) return { url: `https://www.youtube.com/@${at[1]}/live`, kind: "channel" };
+  const legacy = /youtube\.com\/(?:c|user)\/([\w.-]+)/i.exec(raw);
+  if (legacy) return { url: `https://www.youtube.com/${/\/user\//i.test(raw) ? "user" : "c"}/${legacy[1]}/live`, kind: "channel" };
+  if (/^[\w.-]+$/.test(raw)) return { url: `https://www.youtube.com/@${raw}/live`, kind: "channel" };
   return null;
 }
 

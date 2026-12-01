@@ -49,3 +49,14 @@ UPDATE 4 — guest is link-only too:
 - Guest drawer field is now "Guest livestream link". No handle.
 - Paste the guest link, press Play in its row, then Publish — it plays exactly that video while its switch is on. Play with no link shows "Paste the guest livestream link first."
 - Stop still clears the guest slot.
+
+UPDATE 5 — channel handle allowed back for guest:
+- Guest field is "Guest channel or livestream link" again: type @handle to watch the channel, or paste one link to play exactly that video. Play + Publish while the switch is on.
+- Main field unchanged (automatic link).
+
+UPDATE 6 — handle in, link automatic (both fields):
+- Main field is "Main channel" again: type the @handle. The moment it is live, its link is picked up by itself (shown under the buttons as "On air now: <link>") and Watch Live plays it at once after Publish. A pasted link still works instead.
+- Nothing is ever typed over: the handle stays in the field.
+- Watch Live prefers a freshly detected broadcast, plays a stored link instantly while unverified, and never plays one YouTube proved dead (an ended stream stays ended).
+- Stop rule fixed (was silently always-false): a published link outranks an older Stop.
+- Guest unchanged: channel or link, Play + Publish while its switch is on.

@@ -65,7 +65,7 @@ export const LIVE = {
       address. Empty unless the office sets it. It plays while IT is live,
       never reaches Recent services, and the site returns to youtubeChannel
       by itself when it ends. */
-  /** Guest livestream link (link only — Play + Publish plays exactly it). */
+  /** Guest channel or livestream link (Play + Publish plays it while the switch is on). */
   externalYoutubeChannel: "",
   /** A public Facebook video / live-video link. */
   facebookUrl: "",

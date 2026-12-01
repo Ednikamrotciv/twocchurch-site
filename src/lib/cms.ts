@@ -1759,7 +1759,7 @@ function objectPending(def: SectionDef, before: any, after: any): PendingLine[] 
       { key: "guestIsLive", label: "Guest on-air switch" },
       { key: "guestCommandAt", label: "Guest press" },
       { key: "hiddenReplays", label: "Taken-off services" },
-      { key: "externalYoutubeChannel", label: "Guest livestream link" },
+      { key: "externalYoutubeChannel", label: "Guest channel or link" },
     ];
     const fieldPaths = new Set((def.fields || []).map((f: any) => String(f.path || "").split(".")[0]));
     const gatedOnAir = new Set(["isLive", "liveSince", "liveCut", "liveCommandAt", "liveEndedBy"]);

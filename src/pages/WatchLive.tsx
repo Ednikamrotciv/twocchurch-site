@@ -207,14 +207,6 @@ export function WatchLive() {
      beats a stale Stop: pasting a fresh URL + Publish is explicit intent to
      play it, so the pin's own revision outranks the earlier cut. */
   const officeStopped = officeStopActive(LIVE);
-  const pinBeatsStop = (() => {
-    try {
-      if (!simpleId) return false;
-      return true;
-    } catch {
-      return false;
-    }
-  })();
   /* A Facebook live is not a YouTube id (note 398): its numeric video id must
      never enter the YouTube path — it would open as a broken YouTube embed
      instead of the Facebook broadcast. */
@@ -286,6 +278,17 @@ export function WatchLive() {
   const guestDirect = guestFieldVideo && guestSwitchOn ? guestFieldVideo : "";
   const simpleId = guestDirect || mainDirect;
   const hasSimple = !!simpleId;
+  /* A stored link proven dead never plays (an ended stream stays ended);
+     unknown still plays at once. A freshly detected broadcast wins over a
+     stored link the moment it lands. */
+  const storedVerdict = useYoutubeVerdict(hasSimple ? simpleId : "");
+  const storedUsable = hasSimple && storedVerdict !== false;
+  const freshMain = playableId && playableId !== simpleId ? playableId : "";
+  const fastId = freshMain || (storedUsable ? simpleId : "");
+  const hasFast = !!fastId;
+  /* A newer link beats a stale Stop: publishing a link is explicit intent to
+     play it, so it outranks the earlier cut. */
+  const pinBeatsStop = !!fastId;
   useEffect(() => {
     try {
       if (hasPin) {
@@ -297,9 +300,9 @@ export function WatchLive() {
   }, [pinnedId]);
   const rawPlayId = typedWin ? typedInputId : playableId || (usePubVideo ? effPubVideo : "");
   /* Pinned override: the exact selected ID is the ONLY playable ID. */
-  const playId = hasSimple ? simpleId : rawPlayId;
+  const playId = hasFast ? fastId : rawPlayId;
   const rawFollowChannel = detectedChannel || (usePubChannel ? effPubChannel : "");
-  const followChannel = hasSimple ? "" : rawFollowChannel;
+  const followChannel = hasFast ? "" : rawFollowChannel;
   const verifiedFallbackId = fallbackId && (fallbackVerdict === true || fallbackVerdict === null) ? fallbackId : "";
   /* A named id YouTube says is gone still reaches the player (note 420): the
      player's own dead fallback names it and offers the platform link — never
@@ -308,7 +311,7 @@ export function WatchLive() {
   const deadLiveId = detectedId && idVerdict === false && (isDesignatedChannel(airForTarget.channelId, allowedMainId) || (guestLive && isGuestTargetUrl(screenAir.target, guestUrl))) ? detectedId : "";
   const deadPubId = !detectedId && !detectedChannel && !fbLive && !!effPubVideo && pubVerdict === false && !effPubChannel ? effPubVideo : "";
   const rawWatchable = !!playId || !!deadLiveId || !!deadPubId || !!followChannel || fbLive || !!verifiedFallbackId;
-  const watchable = hasSimple ? true : rawWatchable;
+  const watchable = hasFast ? true : rawWatchable;
   /* Dead-video gate (note 413, opened note 420): a named id reaches the
      player while its verdict is still unknown — offline, probe down, still
      checking — and the player verifies behind the frame, swapping to its
@@ -335,9 +338,9 @@ export function WatchLive() {
   /* A fresh off-read for the other slot retires a stale override (the office
      forgot Stop): walled/unknown reads never retire anything. */
   const rawOverrideMain = !!LIVE.isLive && hasChannel && !guestLive && !guestPubActive && screenAir.state !== "live" && airForTarget.state === "unknown" && !shutNow;
-  const overrideMain = hasSimple ? false : rawOverrideMain;
+  const overrideMain = hasFast ? false : rawOverrideMain;
   const rawOverrideGuest = !!(LIVE as any).guestIsLive && !!guestUrl && !guestLive && !guestPubActive && screenAir.state !== "live" && guestAir.state === "unknown" && !guestVetoed && !shutNow;
-  const overrideGuest = hasSimple ? false : rawOverrideGuest;
+  const overrideGuest = hasFast ? false : rawOverrideGuest;
   const overrideId = overrideMain ? overrideMainChannel : overrideGuest ? overrideGuestChannel : "";
   /* Anywhere for the check to look — channel, stream link or Facebook page. */
   const configured = !!liveTarget() || !!facebookTarget();
@@ -360,7 +363,7 @@ export function WatchLive() {
   const rawStreaming = (screenAir.state === "live" || guestPubActive || mainPubActive || offFresh || typedWin) && !shutNow && !stoppedForScreen && (guestLive || fbLive || guestPubActive || mainDetected || mainPubActive || offFresh || typedWin);
   /* Pinned: the exact selection is the stream — attempt it (verified behind
      the frame; permanent errors land on the explicit cause card, never a swap). */
-  const streaming = hasSimple ? true : rawStreaming;
+  const streaming = hasFast ? true : rawStreaming;
 
   /* The two lists under the screen: recent services (read off the channel) and previous sermons (the office's write-ups). */
   const limit = recentLimit();
@@ -416,7 +419,7 @@ export function WatchLive() {
      Play-override channel was available. */
   const available: VideoPlatform[] = (() => {
     const list: VideoPlatform[] = [];
-    if (hasSimple || detectedId || detectedChannel || effPubVideo || effPubChannel || overrideId || typedWin || (guestSwitchOn && guestUrl) || (!hasChannel && parseYoutubeId(LIVE.youtubeId))) list.push("youtube");
+    if (hasFast || detectedId || detectedChannel || effPubVideo || effPubChannel || overrideId || typedWin || (guestSwitchOn && guestUrl) || (!hasChannel && parseYoutubeId(LIVE.youtubeId))) list.push("youtube");
     if (isFacebookVideoUrl(LIVE.facebookUrl)) list.push("facebook");
     return list;
   })();
@@ -442,8 +445,8 @@ export function WatchLive() {
     if (streaming && watchable) graceRef.current = freshSource;
   });
   const liveSource: VideoSource = offFresh && graceRef.current ? graceRef.current : freshSource;
-  const youtubeLink = hasSimple
-    ? ("https://www.youtube.com/watch?v=" + simpleId)
+  const youtubeLink = hasFast
+    ? ("https://www.youtube.com/watch?v=" + fastId)
     : (watchUrl({ platform: "youtube", youtubeId: playId }) ||
       (guestUrl && (guestScreen || (guestSwitchOn && screenAir.state !== "live")) ? guestUrl : hasChannel ? targetUrl : watchUrl({ platform: "youtube", youtubeId: LIVE.youtubeId }) || targetUrl));
 
@@ -624,9 +627,9 @@ export function WatchLive() {
                 </div>
               )}
 
-              {hasSimple ? (
+              {hasFast ? (
                 <PinnedLivePlayer
-                  videoId={simpleId}
+                  videoId={fastId}
                   title={liveName || publishedPin.title || ct("auto.live.bc108377bb47f9e6")}
                   poster={cover}
                   autoPlay
@@ -737,7 +740,7 @@ export function WatchLive() {
                    check at once via the visibility watcher above. When the
                    live ends it hides with the screen (onAirNow false) — no
                    dead button under the ended screen. */}
-                {available.includes("youtube") && (onAirNow || hasSimple) && (
+                {available.includes("youtube") && (onAirNow || hasFast) && (
                   <Btn variant="crimson" icon="youtube" href={youtubeLink}>
                     {ct("live.watch.button1")}
                   </Btn>
