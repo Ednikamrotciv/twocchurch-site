@@ -1008,10 +1008,7 @@ const CONTENT_SECTIONS: SectionDef[] = [
     kind: "object",
     fields: [
       { path: "provider", label: "Plays by default", type: "select", options: STREAM_PLATFORMS, optionLabels: VIDEO_PLATFORM_LABELS },
-      { path: "youtubeId", label: "YouTube stream link", type: "text", placeholder: "https://www.youtube.com/watch?v=…" },
-      { path: "pinnedUrl", label: "Selected livestream URL (exact — public plays ONLY this video)", type: "text", placeholder: "https://www.youtube.com/watch?v=…", hint: "Paste the exact livestream URL. Validate + preview in the card above, then Publish. Empty means no pinned selection." },
-      { path: "pinnedVideoId", label: "Selected video ID (exact)", type: "text", hint: "The exact 11-character YouTube video ID that plays. Set via the card above; never typed by hand." },
-      { path: "pinnedTitle", label: "Selected livestream title", type: "text" },
+      { path: "youtubeId", label: "Livestream URL", type: "text", placeholder: "https://www.youtube.com/watch?v=…", hint: "Paste the livestream link here, then press Publish. It plays on Watch Live right after Publish. Clear it + Publish to stop." },
       { path: "youtubeChannel", label: "YouTube channel to watch for live", type: "text", placeholder: "@yourchurch" },
       { path: "externalYoutubeChannel", label: "Guest channel", type: "text", placeholder: "@guestchannel" },
       { path: "facebookUrl", label: "Facebook stream link", type: "text", placeholder: "https://www.facebook.com/…/videos/…" },

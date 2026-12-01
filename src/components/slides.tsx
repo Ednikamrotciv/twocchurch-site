@@ -17,7 +17,7 @@ import { tx } from "../lib/i18n";
 import { loadSlidePalette, paletteFor, type SlidePalette } from "../lib/palette";
 import { SLIDE_FRAME, framedImageSync, framedImageUrl, frameLoadedPicture } from "../lib/slideFrame";
 import { SLIDES, SLIDE_DESIGNS, slideDesigns, visibleSlides, slideDesignName, isSlideVideoUrl, type AnnouncementSlide, type SlideDesign } from "../data/slides";
-import { useWebGLAvailable, StageErrorBoundary } from "./stageassist";
+import { useWebGLAvailable, SafeStage } from "./stageassist";
 import type { CuboidApi } from "./slides3d";
 
 const CuboidSpace3D = React.lazy(() => import("./slides3d").then((m) => ({ default: m.CuboidSpace3D })));
@@ -1134,11 +1134,11 @@ export function AnnouncementSlides({ slides = SLIDES }: { slides?: AnnouncementS
                   <img className="aslide__photo" src={standIn} alt="" />
                 </div>
               )}
-              <StageErrorBoundary fallback={<img className="aslide__photo" src={standIn} alt="" />}>
+              <SafeStage fallback={<img className="aslide__photo" src={standIn} alt="" />}>
                 <React.Suspense fallback={null}>
                   <CuboidSpace3D slides={[]} apiRef={cuboidApi} held={held} onReady={handleGlReady} />
                 </React.Suspense>
-              </StageErrorBoundary>
+              </SafeStage>
               {/* Desktop arrows never hide — they are the swipe equivalent. */}
               <motion.button
                 type="button"
@@ -1256,11 +1256,11 @@ export function AnnouncementSlides({ slides = SLIDES }: { slides?: AnnouncementS
                 <AnnouncementSlide slide={live[0]} design={designs[0] || "plate"} index={1} total={count} videoActive={false} />
               </div>
             )}
-            <StageErrorBoundary fallback={<img className="aslide__photo" src={standIn} alt="" />}>
+            <SafeStage fallback={<img className="aslide__photo" src={standIn} alt="" />}>
               <React.Suspense fallback={null}>
                 <CuboidSpace3D slides={live} apiRef={cuboidApi} held={held} onReady={handleGlReady} />
               </React.Suspense>
-            </StageErrorBoundary>
+            </SafeStage>
             {/* The arrows are always present on the 3D stage — desktops
                 without touch need them for every turn. */}
             <motion.button

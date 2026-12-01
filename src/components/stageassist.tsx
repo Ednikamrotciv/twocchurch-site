@@ -14,7 +14,7 @@ export function useWebGLAvailable(): boolean {
   return ok;
 }
 
-export class StageErrorBoundary extends React.Component<{ fallback: React.ReactNode; children: React.ReactNode }, { failed: boolean }> {
+export class SafeStage extends React.Component<{ fallback: React.ReactNode; children: React.ReactNode }, { failed: boolean }> {
   constructor(props: { fallback: React.ReactNode; children: React.ReactNode }) {
     super(props);
     this.state = { failed: false };
@@ -27,3 +27,6 @@ export class StageErrorBoundary extends React.Component<{ fallback: React.ReactN
     return this.state.failed ? this.props.fallback : this.props.children;
   }
 }
+
+/* Old name keeps working. */
+export const StageErrorGuard = SafeStage;

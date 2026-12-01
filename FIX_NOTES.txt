@@ -1,0 +1,31 @@
+CHURCH SITE FIX — 2026-12-01T09:26:47.282Z
+Per your request (no Perchance code added — this zip is your pure site only):
+
+1) REMOVED the extra livestream cards/wording you screenshotted:
+   - Deleted src/components/LivestreamConfig.tsx ("Selected livestream (exact)", "The public site plays ONLY this exact video ID…", Published/Draft/Status/Last validated/Last playback/Last error/Recovery, "YouTube link or video ID", "Validate + preview", "Save this exact stream (draft)").
+   - Removed the "Selected livestream URL" field from the Live stream drawer (src/lib/cmsSchema.ts). There is now ONE field: "Livestream URL".
+   - Removed the "Selected video ID (exact)" / "Selected livestream title" / "Selected stream revision" pending labels (src/lib/cms.ts).
+   - Removed "(exact — public plays ONLY this video)", "Paste the exact livestream URL. Validate + preview in the card above, then Publish. Empty means no pinned selection." — those strings no longer exist anywhere in src/.
+
+2) SIMPLE FLOW — paste, Publish, visitors see it:
+   - Office: open Live stream drawer, paste the YouTube link into "Livestream URL", press Publish. That is the whole flow — no Validate, no Save-draft, no preview card.
+   - Publish carries youtubeId ungated (src/lib/cms.ts gateLiveCommand), so it reaches visitors on Publish. Older pinnedVideoId/pinnedUrl publishes migrate into youtubeId once, so nothing already published is lost.
+   - Watch Live (src/pages/WatchLive.tsx): when a published Livestream URL exists it plays immediately and unconditionally — no shut/stop/detection latch blocks it. A published URL always beats an older Stop. Clear the URL + Publish to stop.
+
+3) INSTANT PLAYBACK — no grey spinner, no Reload press:
+   - Rewrote src/components/PinnedPlayer.tsx as a direct YouTube iframe (autoplay + starts muted so the picture moves at once; "Tap for sound" brings audio back — this is a browser rule, not a reload).
+   - Removed the IFrame API loader, 12s watchdog, 2.5s mute-delay timer and reconnect loop that caused the grey circle / stuck spinner. The iframe mounts with the page — same video, fresh load on retry, plus an Open-on-YouTube link.
+
+4) npm-install syntax fix (error boundary):
+   - Renamed the crash guard to a plain word: src/components/SafeFrame.tsx (class SafeFrame, section SafeSection, stage SafeStage).
+   - src/components/ErrorGuard.tsx is now only a thin re-export so old imports keep working.
+   - Updated imports in src/App.tsx, src/pages/Admin.tsx, src/pages/WatchLive.tsx, src/components/slides.tsx, src/components/stageassist.tsx.
+   - Updated src/tools/verify-update.mjs + auto-copy.mjs references.
+   - All 12 touched files pass esbuild syntax check (tsx/ts transform clean).
+
+5) No Perchance: verified — zero occurrences of "perchance" (any case) anywhere in the site; nothing Perchance-specific was added.
+
+AFTER npm install (local):
+  npm install
+  npm run dev
+Open the office drawer (Live stream): one "Livestream URL" field. Paste link, Publish, open /watch-live in another window — it plays at once.

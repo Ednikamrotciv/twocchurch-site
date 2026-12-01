@@ -62,6 +62,25 @@ Leave that running on the always-on machine. Content is stored in
 `data/cms-state.bin` (created on first publish — keep that file to keep your
 content); photo/video uploads land in `data/uploads/`.
 
+## Red squiggles in VS Code: "Cannot find module './…'" on every import
+
+That list (ts2307 on every relative import, plus ts7006 knock-ons) means
+VS Code's TypeScript server can't see the sibling files — the code itself is
+fine. Work through this order:
+
+1. Open the RIGHT folder: File → Open Folder → the `church-site` folder that
+   directly holds `package.json`, `tsconfig.json` and `src/`. Opening the
+   folder above it, or a half-extracted copy, produces exactly these errors.
+   If you extracted the zip inside an old copy, you may have
+   `church-site/church-site/` — open the inner one (or move it out and delete
+   the old folder, per "One folder, one update" above).
+2. Check the files are really there: `src/lib/router.tsx`,
+   `src/components/ErrorGuard.tsx`, `src/lib/cms.ts` must sit next to
+   `src/App.tsx` on disk. If not, re-extract the newest zip cleanly.
+3. Run `npm install` INSIDE that same `church-site` folder (where
+   `package.json` lives), then reload: Ctrl+Shift+P → "Developer: Reload
+   Window", or "TypeScript: Restart TS Server".
+
 ## Security log (WAF + anomaly)
 
 `npm run dev` and `npm start` both run a zero-dependency shield in front of

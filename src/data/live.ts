@@ -106,13 +106,11 @@ export const LIVE = {
   guestVideoTitle: "",
   guestVideoChannelId: "",
   guestVideoAt: 0,
-  /** PINNED SELECTION (absolute rule): the exact admin-selected YouTube video.
-      The public site plays ONLY this ID — never detection, never a substitute.
-      Added additively; empty means "no pin" (legacy path behaves as before). */
+  /** Deprecated pin fields (kept so older publishes still migrate). The live URL is `youtubeId` now. */
   pinnedVideoId: "",
   /** The URL the office pasted for the pin (display; videoId is what plays). */
   pinnedUrl: "",
-  /** Selected livestream title where available. */
+  /** Livestream title where available (deprecated pin field). */
   pinnedTitle: "",
   /** When the pin was published (ms) + monotonic revision (newer wins). */
   pinnedAt: 0,

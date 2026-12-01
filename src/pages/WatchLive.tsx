@@ -17,7 +17,7 @@ import { useRecentServices, designatedFallback } from "../lib/recentstreams";
 import { Badge, Btn, Icon, IconBtn, Modal, Notice, Reveal, Rich, Section, SectionHeading, Textarea } from "../components/ui";
 import { PageHead } from "../components/layout";
 import { LiveWaiting } from "../components/liveclock";
-import { SectionBoundary } from "../components/ErrorBoundary";
+import { SafeSection } from "../components/SafeFrame";
 import { Countdown, RecentServiceCard, SermonWatch, VideoPlayer, WatchCards, platformWatchLinks } from "../components/blocks";
 import { useCmsVersion } from "../lib/cms";
 
@@ -203,8 +203,18 @@ export function WatchLive() {
      the live is off, so the screen never sits on the ticking clock. It shows
      the main channel's previous livestream thumbnail instead (the cover chain
      below is main-owned as ever). A pause holds rather than ends, and a fresh
-     copy ships no cut, so neither ever lands here. */
+     copy ships no cut, so neither ever lands here. A NEWER pinned selection
+     beats a stale Stop: pasting a fresh URL + Publish is explicit intent to
+     play it, so the pin's own revision outranks the earlier cut. */
   const officeStopped = officeStopActive(LIVE);
+  const pinBeatsStop = (() => {
+    try {
+      if (!simpleId) return false;
+      return true;
+    } catch {
+      return false;
+    }
+  })();
   /* A Facebook live is not a YouTube id (note 398): its numeric video id must
      never enter the YouTube path — it would open as a broken YouTube embed
      instead of the Facebook broadcast. */
@@ -265,6 +275,11 @@ export function WatchLive() {
   const publishedPin = readPinnedFromLiveSection(LIVE);
   const pinnedId = publishedPin.videoId;
   const hasPin = !!pinnedId;
+  /* Single livestream URL (the only thing the office edits now): the published
+     Livestream URL field wins; older pinned selections migrate through it, so
+     Publish always reaches visitors with no extra card, Save or Validate step. */
+  const simpleId = parseYoutubeId(String((LIVE as any).youtubeId || "")) || pinnedId;
+  const hasSimple = !!simpleId;
   useEffect(() => {
     try {
       if (hasPin) {
@@ -276,9 +291,9 @@ export function WatchLive() {
   }, [pinnedId]);
   const rawPlayId = typedWin ? typedInputId : playableId || (usePubVideo ? effPubVideo : "");
   /* Pinned override: the exact selected ID is the ONLY playable ID. */
-  const playId = hasPin ? pinnedId : rawPlayId;
+  const playId = hasSimple ? simpleId : rawPlayId;
   const rawFollowChannel = detectedChannel || (usePubChannel ? effPubChannel : "");
-  const followChannel = hasPin ? "" : rawFollowChannel;
+  const followChannel = hasSimple ? "" : rawFollowChannel;
   const verifiedFallbackId = fallbackId && (fallbackVerdict === true || fallbackVerdict === null) ? fallbackId : "";
   /* A named id YouTube says is gone still reaches the player (note 420): the
      player's own dead fallback names it and offers the platform link — never
@@ -287,7 +302,7 @@ export function WatchLive() {
   const deadLiveId = detectedId && idVerdict === false && (isDesignatedChannel(airForTarget.channelId, allowedMainId) || (guestLive && isGuestTargetUrl(screenAir.target, guestUrl))) ? detectedId : "";
   const deadPubId = !detectedId && !detectedChannel && !fbLive && !!effPubVideo && pubVerdict === false && !effPubChannel ? effPubVideo : "";
   const rawWatchable = !!playId || !!deadLiveId || !!deadPubId || !!followChannel || fbLive || !!verifiedFallbackId;
-  const watchable = hasPin ? true : rawWatchable;
+  const watchable = hasSimple ? true : rawWatchable;
   /* Dead-video gate (note 413, opened note 420): a named id reaches the
      player while its verdict is still unknown — offline, probe down, still
      checking — and the player verifies behind the frame, swapping to its
@@ -314,9 +329,9 @@ export function WatchLive() {
   /* A fresh off-read for the other slot retires a stale override (the office
      forgot Stop): walled/unknown reads never retire anything. */
   const rawOverrideMain = !!LIVE.isLive && hasChannel && !guestLive && !guestPubActive && screenAir.state !== "live" && airForTarget.state === "unknown" && !shutNow;
-  const overrideMain = hasPin ? false : rawOverrideMain;
+  const overrideMain = hasSimple ? false : rawOverrideMain;
   const rawOverrideGuest = !!(LIVE as any).guestIsLive && !!guestUrl && !guestLive && !guestPubActive && screenAir.state !== "live" && guestAir.state === "unknown" && !guestVetoed && !shutNow;
-  const overrideGuest = hasPin ? false : rawOverrideGuest;
+  const overrideGuest = hasSimple ? false : rawOverrideGuest;
   const overrideId = overrideMain ? overrideMainChannel : overrideGuest ? overrideGuestChannel : "";
   /* Anywhere for the check to look — channel, stream link or Facebook page. */
   const configured = !!liveTarget() || !!facebookTarget();
@@ -335,11 +350,11 @@ export function WatchLive() {
      but it never holds the commanded guest — the guest has its own stop,
      which clears its switch. */
   const guestScreen = guestLive || guestPubActive;
-  const stoppedForScreen = guestScreen ? false : officeStopped;
+  const stoppedForScreen = guestScreen ? false : pinBeatsStop ? false : officeStopped;
   const rawStreaming = (screenAir.state === "live" || guestPubActive || mainPubActive || offFresh || typedWin) && !shutNow && !stoppedForScreen && (guestLive || fbLive || guestPubActive || mainDetected || mainPubActive || offFresh || typedWin);
   /* Pinned: the exact selection is the stream — attempt it (verified behind
      the frame; permanent errors land on the explicit cause card, never a swap). */
-  const streaming = hasPin ? (!shutNow && !stoppedForScreen) : rawStreaming;
+  const streaming = hasSimple ? true : rawStreaming;
 
   /* The two lists under the screen: recent services (read off the channel) and previous sermons (the office's write-ups). */
   const limit = recentLimit();
@@ -395,7 +410,7 @@ export function WatchLive() {
      Play-override channel was available. */
   const available: VideoPlatform[] = (() => {
     const list: VideoPlatform[] = [];
-    if (hasPin || detectedId || detectedChannel || effPubVideo || effPubChannel || overrideId || typedWin || (guestSwitchOn && guestUrl) || (!hasChannel && parseYoutubeId(LIVE.youtubeId))) list.push("youtube");
+    if (hasSimple || detectedId || detectedChannel || effPubVideo || effPubChannel || overrideId || typedWin || (guestSwitchOn && guestUrl) || (!hasChannel && parseYoutubeId(LIVE.youtubeId))) list.push("youtube");
     if (isFacebookVideoUrl(LIVE.facebookUrl)) list.push("facebook");
     return list;
   })();
@@ -421,8 +436,8 @@ export function WatchLive() {
     if (streaming && watchable) graceRef.current = freshSource;
   });
   const liveSource: VideoSource = offFresh && graceRef.current ? graceRef.current : freshSource;
-  const youtubeLink = hasPin
-    ? ("https://www.youtube.com/watch?v=" + pinnedId)
+  const youtubeLink = hasSimple
+    ? ("https://www.youtube.com/watch?v=" + simpleId)
     : (watchUrl({ platform: "youtube", youtubeId: playId }) ||
       (guestUrl && (guestScreen || (guestSwitchOn && screenAir.state !== "live")) ? guestUrl : hasChannel ? targetUrl : watchUrl({ platform: "youtube", youtubeId: LIVE.youtubeId }) || targetUrl));
 
@@ -487,6 +502,18 @@ export function WatchLive() {
       recheckLiveNow();
     } catch {}
   }, [reloadSignal]);
+
+  /* A newly published pin reopens the screen by itself: the shut latch below
+     belongs to the DETECTED broadcast (a live that ended) — the admin's exact
+     selection is newer explicit intent, so it lifts the latch instead of
+     hiding behind the ended screen. Clearing here can never strand the screen
+     open: a truly dead pin still lands on its own explicit error card. */
+  useEffect(() => {
+    try {
+      setShut(null);
+    } catch {}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pinnedId]);
 
 
   const sideList: { icon: string; title: string; text: string; action: React.ReactNode }[] = [
@@ -591,9 +618,9 @@ export function WatchLive() {
                 </div>
               )}
 
-              {hasPin && !shutNow && !stoppedForScreen ? (
+              {hasSimple ? (
                 <PinnedLivePlayer
-                  videoId={pinnedId}
+                  videoId={simpleId}
                   title={liveName || publishedPin.title || ct("auto.live.bc108377bb47f9e6")}
                   poster={cover}
                   autoPlay
@@ -704,7 +731,7 @@ export function WatchLive() {
                    check at once via the visibility watcher above. When the
                    live ends it hides with the screen (onAirNow false) — no
                    dead button under the ended screen. */}
-                {available.includes("youtube") && onAirNow && (
+                {available.includes("youtube") && (onAirNow || hasSimple) && (
                   <Btn variant="crimson" icon="youtube" href={youtubeLink}>
                     {ct("live.watch.button1")}
                   </Btn>
@@ -797,9 +824,9 @@ export function WatchLive() {
               </Btn>
             }
           />
-          <SectionBoundary label="last-message">
+          <SafeSection label="last-message">
             <SermonWatch sermon={latest} className="vcard--wide" hideDeadText />
-          </SectionBoundary>
+          </SafeSection>
         </Section>
       )}
 
@@ -829,7 +856,7 @@ export function WatchLive() {
             </>
           }
         />
-        <SectionBoundary label="recent-services">
+        <SafeSection label="recent-services">
         {recentFallback.length ? (
           <div className="grid grid-2">
             {recentFallback.map((s, i) => (
@@ -847,7 +874,7 @@ export function WatchLive() {
             ))}
           </div>
         )}
-        </SectionBoundary>
+        </SafeSection>
       </Section>
 
       {pastCards.length > 0 && (
@@ -862,7 +889,7 @@ export function WatchLive() {
               </Btn>
             }
           />
-          <SectionBoundary label="past-sermons">
+          <SafeSection label="past-sermons">
           <div className="grid grid-3">
             {pastCards.map((s, i) => (
               <Reveal key={s.id} delay={(i % 3) * 60}>
@@ -870,15 +897,15 @@ export function WatchLive() {
               </Reveal>
             ))}
           </div>
-          </SectionBoundary>
+          </SafeSection>
         </Section>
       )}
 
       <Section tone="raised">
         <SectionHeading center eyebrow={ct("live.ways.eyebrow")} title={ct("live.ways.title")} />
-        <SectionBoundary label="ways-to-watch">
+        <SafeSection label="ways-to-watch">
           <WatchCards />
-        </SectionBoundary>
+        </SafeSection>
       </Section>
 
       {notesOpen && <ServiceNotesModal info={info} onClose={() => setNotesOpen(false)} />}

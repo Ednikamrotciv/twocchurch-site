@@ -50,7 +50,7 @@ const FILES = [
   ["src/lib/pageMap.ts", "ts"],
   ["src/components/layout.tsx", "tsx"],
   ["src/components/blocks.tsx", "tsx"],
-  ["src/components/ErrorBoundary.tsx", "tsx"],
+  ["src/components/SafeFrame.tsx", "tsx"],
   ["src/lib/store.ts", "ts"],
   ["src/pages/Home.tsx", "tsx"],
   ["src/components/slides.tsx", "tsx"],
@@ -2086,7 +2086,7 @@ export async function runAll(fs) {
   const watchAAA = text["src/pages/WatchLive.tsx"];
   const cmsAAA = text["src/lib/cms.ts"];
   const edAAA = text["src/components/editor.tsx"];
-  const boundAAA = text["src/components/ErrorBoundary.tsx"];
+  const boundAAA = text["src/components/SafeFrame.tsx"];
   const srvAAA = text["scripts/cms-server.js"];
   const applyAAA = text["APPLY_UPDATE.txt"];
   ok("guest switch lights badges", has(storeAAA, "(LIVE as any).guestIsLive) return true") && !has(storeAAA, "if (guestLiveNow()) return true;") && has(storeAAA, "mainLiveNow() && !officeStopActive(LIVE)"), "only the published guest Play lights badges, never bare detection; a detected main must light badges with no press; a published Stop still holds");

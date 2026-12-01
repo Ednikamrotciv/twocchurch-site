@@ -70,9 +70,9 @@ export type PinnedLiveConfig = {
   publishedBy: string;
   /** Last accurately-computed playback status (never "live" merely because the id exists). */
   status: PinnedLiveStatus;
-  /** Last time the pin validated successfully (oEmbed/noembed or player PLAYING). */
+  /** Last time the selection validated successfully. */
   lastValidatedAt: number;
-  /** Last time the pin actually played (player PLAYING state). */
+  /** Last time the selection actually played. */
   lastPlaybackAt: number;
   /** Last playback error + cause. */
   lastError: PinnedPlayerError | null;
@@ -155,7 +155,9 @@ export function readPinnedFromLiveSection(live: any): PinnedLiveConfig {
   try {
     if (!live || typeof live !== "object") return base;
     const g = live as any;
-    const videoId = extractPinnedId(String(g.pinnedVideoId || g.liveVideoId || g.youtubeId || ""));
+    // The office pastes the Livestream URL (youtubeId) and hits Publish — that URL
+    // alone selects the stream. Older pinnedUrl/pinnedVideoId values migrate here.
+    const videoId = extractPinnedId(String(g.pinnedVideoId || g.pinnedUrl || g.liveVideoId || g.youtubeId || ""));
     // Prefer the explicit pin when present; otherwise fall back to the
     // legacy stamped/typed id ONCE (migration read, never a substitute:
     // whatever id is here was admin-approved via Play/Publish or typed link).

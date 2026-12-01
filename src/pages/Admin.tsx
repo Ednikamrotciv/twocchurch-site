@@ -6,8 +6,7 @@ import { navigate, useRoute } from "../lib/router";
 import { resolvePath } from "../lib/routes";
 import { Header, Footer, ScrollTop, SkipLink } from "../components/layout";
 import { Btn, Card, Icon, Input, Modal, Select, Toaster } from "../components/ui";
-import { ErrorBoundary } from "../components/ErrorBoundary";
-import { LivestreamConfig } from "../components/LivestreamConfig";
+import { SafeFrame } from "../components/SafeFrame";
 import {
   ConfirmIcon,
   CurrentEventPanel,
@@ -387,13 +386,13 @@ export function Admin() {
   const visitorClock = useVisitorClock();
   const pageNode = useMemo(
     () => (
-      <ErrorBoundary>
+      <SafeFrame>
         {/* No loader page: header, footer and edit bar stay on screen while the
             lazy page arrives — never a white page, never a Loading screen. */}
         <React.Suspense fallback={null}>
           {cloneElement(resolved.element as ReactElement)}
         </React.Suspense>
-      </ErrorBoundary>
+      </SafeFrame>
     ),
     [resolved.to, state.version, visitorClock?.tz]
   );
@@ -1502,7 +1501,6 @@ function SectionBlock({
             <ListBlock def={def} list={Array.isArray(value) ? value : []} draft={draft} patch={patch} focusKey={focusEntry} />
           )}
 
-          {def.id === "live" && <LivestreamConfig />}
           {def.id === "live" && <RecentServicesPanel />}
           {def.id === "live" && (
             <LiveEndingPanel onOpen={onOpenSection}>

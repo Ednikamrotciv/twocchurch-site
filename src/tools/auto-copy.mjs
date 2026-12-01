@@ -26,7 +26,7 @@ const PAGE_OF_FILE = {
 };
 
 /* Files the office must never be handed (its own tools). */
-const SKIP_FILES = new Set([PAGES_DIR + "Admin.tsx", COMPONENTS_DIR + "editor.tsx", COMPONENTS_DIR + "ErrorBoundary.tsx"]);
+const SKIP_FILES = new Set([PAGES_DIR + "Admin.tsx", COMPONENTS_DIR + "editor.tsx", COMPONENTS_DIR + "SafeFrame.tsx"]);
 
 /* Attribute literals that are read by a visitor, never by the code. */
 const TEXT_ATTRS = new Set([

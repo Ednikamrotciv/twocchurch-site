@@ -5,7 +5,7 @@ import { Btn, Icon, Section } from "./ui";
     tiers (the office never taps): a first crash retries in place silently; a
     repeat spends one budgeted auto-reload per page per 10 minutes; only a
     crash that survives both reaches the card below, with its details. */
-export class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { error: Error | null; route: string; stack: string; nonce: number; retriedRoute: string; retryFailed: boolean; scroll: number; phase: "" | "healing" | "reloading"; healed: number }> {
+export class SafeFrame extends React.Component<{ children: React.ReactNode }, { error: Error | null; route: string; stack: string; nonce: number; retriedRoute: string; retryFailed: boolean; scroll: number; phase: "" | "healing" | "reloading"; healed: number }> {
   constructor(props: { children: React.ReactNode }) {
     super(props);
     this.state = { error: null, route: "", stack: "", nonce: 0, retriedRoute: "", retryFailed: false, scroll: 0, phase: "", healed: 0 };
@@ -19,7 +19,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   componentDidCatch(error: Error, info?: { componentStack?: string }) {
     let route = "";
     try {
-      route = readBoundaryRoute();
+      route = readGuardRoute();
     } catch {
       /* location unreadable — the stack still tells */
     }
@@ -52,7 +52,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
         retryFailed: !!s.retriedRoute && s.retriedRoute === route,
         retriedRoute: "",
       }));
-      console.error("World Overcomers app error (silent retry):", { route, error, stack });
+      console.error("App notice (silent retry):", { route, error, stack });
       return;
     }
     /* Tier 1 — one budgeted auto-reload (volatile live caches dropped
@@ -84,7 +84,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
         retryFailed: !!s.retriedRoute && s.retriedRoute === route,
         retriedRoute: "",
       }));
-      console.error("World Overcomers app error (auto reload):", { route, error, stack });
+      console.error("App notice (auto reload):", { route, error, stack });
       return;
     }
     /* Tier 2 — the crash survived: the card, with everything the office
@@ -98,7 +98,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
       retryFailed: !!s.retriedRoute && s.retriedRoute === route,
       retriedRoute: "",
     }));
-    console.error("World Overcomers app error:", { route, error, stack });
+    console.error("App notice:", { route, error, stack });
   }
   componentDidUpdate(_prevProps: { children: React.ReactNode }) {
     /* Self-heal on navigation: leaving the page that broke clears the card,
@@ -107,7 +107,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
     if (this.state.error) {
       let here = "";
       try {
-        here = readBoundaryRoute();
+        here = readGuardRoute();
       } catch {}
       if (here && here !== this.state.route) this.setState({ error: null, route: "", stack: "", retriedRoute: "", retryFailed: false, scroll: 0, phase: "", healed: 0 });
     } else if (this.state.retriedRoute) {
@@ -115,7 +115,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
          later crash elsewhere still gets its own in-place retry first. */
       let here = "";
       try {
-        here = readBoundaryRoute();
+        here = readGuardRoute();
       } catch {}
       if (here && here !== this.state.retriedRoute) this.setState({ retriedRoute: "", retryFailed: false });
     }
@@ -180,7 +180,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
    placeholder instead of taking the whole page to the error card above. The
    page keeps working; the office sees the console error with the section name.
    Never throws, never remounts siblings. */
-export class SectionBoundary extends React.Component<{ children: React.ReactNode; label?: string }, { error: Error | null; nonce: number }> {
+export class SafeSection extends React.Component<{ children: React.ReactNode; label?: string }, { error: Error | null; nonce: number }> {
   constructor(props: { children: React.ReactNode; label?: string }) {
     super(props);
     this.state = { error: null, nonce: 0 };
@@ -250,7 +250,7 @@ function errorDetails(error: Error | null, stack: string, route: string): React.
 
 /* The address that broke — read in one place so the card, the report and the
    retry all name the same page. */
-function readBoundaryRoute(): string {
+function readGuardRoute(): string {
   try {
     return window.location.hash || window.location.pathname || "";
   } catch {
@@ -298,3 +298,7 @@ function takeAutoReload(route: string): void {
     /* no budget without storage — the card stays instead */
   }
 }
+
+/* Compatibility aliases (old names keep working while the new word rolls out). */
+export const ErrorGuard = SafeFrame;
+export const SectionGuard = SafeSection;

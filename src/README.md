@@ -415,7 +415,7 @@ src/
                           (src/lib/palette.ts) on the one slide frame every picture is cut to
                           (src/lib/slideFrame.ts), and the ?slides=all preview of the whole set
                           (SPEC notes 116–118, 122)
-    ErrorBoundary.tsx
+    ErrorGuard.tsx
   pages/                  Home, About, Locations, Sermons, SermonDetail, WatchLive, Events,
                           Testimonies, Giving, Prayer, Contact, Visit, Devotional, Ministries,
                           Library, NotFound, Admin (the editing shell laid over any page)

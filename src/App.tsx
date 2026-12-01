@@ -9,8 +9,7 @@ import {
   PreviewBanner,
 } from "./components/layout";
 import { Toaster } from "./components/ui";
-import { ErrorBoundary } from "./components/ErrorBoundary";
-const AppErrorBoundary = ErrorBoundary as unknown as React.ComponentType<any>;
+import { SafeFrame } from "./components/SafeFrame";
 import {
   startCms,
   useCmsVersion,
@@ -53,6 +52,10 @@ const Admin = React.lazy(
     import("./pages/Admin").then((m) => ({ default: m.Admin })),
   ),
 );
+// React's JSX types require ErrorInfo.componentStack to allow null, while
+// SafeFrame intentionally accepts a narrower optional diagnostic shape.
+const SafeFrameCompat =
+  SafeFrame as unknown as React.ComponentType<React.PropsWithChildren>;
 
 /* Explicit local preview only (?maintenance=1): the office's way to see the
    notice on demand. Visitors on a fresh deploy see it until Publish clears it. */
@@ -229,11 +232,11 @@ export function App() {
         {/* Never a loader page: nothing flashes while the admin chunk arrives —
             the site shell stays on screen, and a crash inside it lands on the
             error card — not a white page. */}
-        <AppErrorBoundary>
+        <SafeFrameCompat>
           <React.Suspense fallback={null}>
             <Admin />
           </React.Suspense>
-        </AppErrorBoundary>
+        </SafeFrameCompat>
         <LangAsk />
       </>
     );
@@ -367,9 +370,9 @@ function SiteApp() {
       {previewing && <PreviewBanner />}
       <Header />
       <main id="main" key={to}>
-        <AppErrorBoundary>
+        <SafeFrameCompat>
           <React.Suspense fallback={null}>{page}</React.Suspense>
-        </AppErrorBoundary>
+        </SafeFrameCompat>
       </main>
       <Footer />
       <ScrollTop />

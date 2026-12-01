@@ -14,7 +14,7 @@ import { createRemoteSocket, initServerUrl, refreshServerUrl, serverOverride, se
 import { applyBakedRecent, clearRecentCaches } from "./recentstreams";
 import { bakedFeedSpec, feedIsNewer, peekSeed, siteFile, type FeedSeed, type FeedSpec } from "./livefeed";
 import { BUILD_NOTES, CODE_ID } from "./hooks";
-import { cleanChannelInput } from "./embed";
+import { cleanChannelInput, parseYoutubeId } from "./embed";
 import { cacheUploadBlob, dataUrlToBlob, feedUrlsForUpload, getCachedDataUrl, rememberUploadPreview, uploadNameOf } from "./uploadCache";
 import { setLiveReportSink } from "./livestatus";
 
@@ -1759,11 +1759,7 @@ function objectPending(def: SectionDef, before: any, after: any): PendingLine[] 
       { key: "guestIsLive", label: "Guest on-air switch" },
       { key: "guestCommandAt", label: "Guest press" },
       { key: "hiddenReplays", label: "Taken-off services" },
-      { key: "youtubeId", label: "Stream link" },
-      { key: "pinnedVideoId", label: "Selected video ID (exact)" },
-      { key: "pinnedUrl", label: "Selected livestream URL" },
-      { key: "pinnedTitle", label: "Selected livestream title" },
-      { key: "pinnedRev", label: "Selected stream revision" },
+      { key: "youtubeId", label: "Livestream link" },
       { key: "externalYoutubeChannel", label: "Guest channel" },
     ];
     const fieldPaths = new Set((def.fields || []).map((f: any) => String(f.path || "").split(".")[0]));
@@ -2075,26 +2071,23 @@ export function dropAddedAndRevertedEdits(sectionId: string): {
     every other field of the section still travels. */
 export function gateLiveCommand(live: any, publishedLive: any): any {
   if (!live || typeof live !== "object") return live;
+  // Migration (never wipes): older publishes may carry pinnedVideoId/pinnedUrl.
+  // Fold them into youtubeId once so the single Livestream URL field stays the
+  // only thing the office edits. youtubeId itself always travels (never gated),
+  // so Publish always reaches visitors.
+  try {
+    const lv: any = live as any;
+    const cur = String(lv.youtubeId || "").trim();
+    if (!parseYoutubeId(cur)) {
+      const legacy = parseYoutubeId(String(lv.pinnedVideoId || lv.pinnedUrl || ""));
+      if (legacy) live = { ...(live as any), youtubeId: legacy };
+    }
+  } catch {}
   const at = Number((live as any).liveCommandAt) || 0;
   const pub = Number((publishedLive as any)?.liveCommandAt) || 0;
   const gat = Number((live as any).guestCommandAt) || 0;
   const gpub = Number((publishedLive as any)?.guestCommandAt) || 0;
   if (at > pub && gat > gpub) {
-    // Pinned selection still only travels when explicitly published: a pin
-    // whose rev is not newer than published stays on the published pin, so a
-    // draft preview or stale edit can never silently switch the public stream.
-    // (Absolute rule: only an explicit Save/Publish changes the played ID.)
-    try {
-      const draftRev = Number((live as any).pinnedRev) || 0;
-      const pubRev = Number((publishedLive as any)?.pinnedRev) || 0;
-      if (!(draftRev > pubRev)) {
-        const out2 = { ...(live as any) };
-        for (const k of ["pinnedVideoId", "pinnedUrl", "pinnedTitle", "pinnedAt", "pinnedRev", "pinnedBy", "pinnedStatus", "pinnedLastValidatedAt", "pinnedLastPlaybackAt", "pinnedLastError", "pinnedRecovery"]) {
-          if (publishedLive && typeof publishedLive === "object" && k in (publishedLive as any)) (out2 as any)[k] = (publishedLive as any)[k];
-        }
-        return out2;
-      }
-    } catch {}
     return live;
   }
   const out = { ...(live as any) };
@@ -6421,17 +6414,15 @@ function healDraftGuest() {
     always win (dirty.live returns early). Runs on read, persists only when
     something actually moved, never notifies. */
 function healDraftStreamLink() {
-  // PINNED-PRESERVATION: never wipe an admin's explicit selection. A draft
-  // carrying a valid pinnedVideoId/pinnedUrl/youtubeId is work worth keeping
-  // (it becomes the pin on Publish) — only an empty/invalid draft id follows
-  // published words home. This keeps "previously published stands until the
-  // office explicitly publishes the new selection".
+  // Never wipe the office's livestream link while it is a valid selection.
   try {
     if (!draft || dirty.live) return;
     const dLive = (draft as any).live;
     if (!dLive || typeof dLive !== "object" || Array.isArray(dLive)) return;
-    const hasPin = !!(String((dLive as any).pinnedVideoId || "").trim() || String((dLive as any).pinnedUrl || "").trim());
-    if (hasPin) return;
+    try {
+      const v = String((dLive as any).youtubeId || "").trim();
+      if (v && parseYoutubeId(v)) return;
+    } catch {}
     const pubId = String((applied as any)?.live?.youtubeId || "");
     if (pubId) return;
     if (!String(dLive.youtubeId || "")) return;
