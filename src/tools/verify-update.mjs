@@ -826,13 +826,14 @@ export async function runAll(fs) {
   } catch (e) {
     ok("verify-candidates suite", false, String((e && e.message) || e).slice(0, 200));
   }
-  /* O. the church's channel ships everywhere (note 329): @twocorg is the code
-     default and the fallback bake's words and recents — fresh copies,
-     fallbacks and first paints never show a debugging channel. */
-  ok("code default is the church", has(text["src/data/live.ts"], 'youtubeChannel: "@twocorg"'), "a copy with no published words must still watch @twocorg");
+  /* O. the church's channel ships everywhere (link-only field, update 8):
+     the Main channel field normally stays EMPTY — empty watches @twocorg by
+     itself — so fresh copies, fallbacks and first paints never show a
+     debugging channel and no handle ever sits in the field. */
+  ok("code default is empty", has(text["src/data/live.ts"], 'youtubeChannel: ""'), "a copy with no published words must watch the church with nothing typed");
   try {
     const seedObj = JSON.parse(text["seed.json"]);
-    ok("fallback words are the church", seedObj && seedObj.sections && seedObj.sections.live && seedObj.sections.live.youtubeChannel === "@twocorg", "the fallback bake must carry @twocorg, not a debugging channel");
+    ok("fallback words are empty", seedObj && seedObj.sections && seedObj.sections.live && seedObj.sections.live.youtubeChannel === "", "the fallback bake must carry an empty field (empty watches the church), not a debugging channel");
     ok(
       "fallback recents are the church",
       seedObj && seedObj.recent && seedObj.recent.channelId === "UCQ0KIUXUV7gTZmDDlvd3ZcQ" && Array.isArray(seedObj.recent.items) && seedObj.recent.items.length > 0,
@@ -1075,7 +1076,7 @@ export async function runAll(fs) {
     const items344 = ((seed344 && seed344.recent && seed344.recent.items) || []).map((it) => it && it.videoId);
     const want344 = ["dcCt75FMm6o", "aAJCTGmbeGo", "vj-zun-US7k", "wh1wLNBDZ3s", "MdBG0oNwurg", "s4bLaGUNet4", "aT5IeCtJHFw", "3uqJoUXKds4", "OV6XtrNPGgo", "BgF97PIYPe8", "rmdEvZ_ZOXo", "ddWq2WYrmZ8", "HmVTgKwA6rY", "eyGDEZplxJw", "akE7Klt3a8w"];
     const live344 = seed344 && seed344.sections && seed344.sections.live;
-    ok("bake still @twocorg's", !!seed344 && !!seed344.recent && seed344.recent.channelId === "UCQ0KIUXUV7gTZmDDlvd3ZcQ" && want344.every((id) => items344.indexOf(id) !== -1) && live344 && live344.youtubeChannel === "@twocorg", "recents must be the church's previous livestreams, all 15");
+    ok("bake still @twocorg's", !!seed344 && !!seed344.recent && seed344.recent.channelId === "UCQ0KIUXUV7gTZmDDlvd3ZcQ" && want344.every((id) => items344.indexOf(id) !== -1) && live344 && live344.youtubeChannel === "", "recents must be the church's previous livestreams, all 15; the field stays empty (empty watches the church)");
   } catch (e) {
     ok("bake parses", false, String((e && e.message) || e).slice(0, 160));
   }
@@ -1092,7 +1093,7 @@ export async function runAll(fs) {
   const serveV2 = text["scripts/serve.mjs"];
   const viteV2 = text["scripts/vite-cms-backend.mjs"];
   const applyV2 = text["APPLY_UPDATE.txt"];
-  ok("reset button offered", has(edV2, "Reset to @twocorg") && has(edV2, "resetChannel") && has(edV2, "youtubeChannel: \"@twocorg\""), "the office must fix the channel in one tap, not by retyping");
+  ok("clear button offered", has(edV2, "Clear it") && has(edV2, "resetChannel") && has(edV2, 'youtubeChannel: ""'), "the office must fix the channel in one tap, not by retyping");
   ok("reset names the wrong channel", has(edV2, "not the church's channel"), "the wrong list must say what it follows");
   ok("publish refreshes recents", has(localV2, "noteRecentsDirty") && has(localV2, "bake-recent.mjs") && has(localV2, "process.env.RENDER"), "the new channel's services must ride the same deploy, never the next loop");
   ok("refresh only on real publishes", has(localV2, "method === \"publish\""), "reads must never schedule YouTube work");
@@ -1117,7 +1118,7 @@ export async function runAll(fs) {
   const notesW2 = Number((text["src/lib/hooks.ts"].match(/BUILD_NOTES = (\d+)/) || [])[1]) || 0;
   ok("no site-update card anywhere", !has(edW2, "Site update") && !has(edW2, "Live bake carries") && !has(edW2, "The site watches"), "the office asked it gone from Tools");
   ok("no pointer at tools either", !has(viteW2, "Admin > Tools shows the same number") && has(viteW2, "version.json shows the same number"), "the dev boot line pointed at the removed card");
-  ok("code default is @twocorg", has(liveW2, 'youtubeChannel: "@twocorg"') && has(liveW2, 'value: "@twocorg"'), "the fallback card must read the church, not the old handle");
+  ok("code default is empty", has(liveW2, 'youtubeChannel: ""') && has(liveW2, 'value: "@twocorg"'), "the field must ship empty (empty watches the church); the fallback card still names it");
   ok("no stray channel in code", ["src/lib/cms.ts", "src/components/editor.tsx", "src/data/live.ts", "src/components/blocks.tsx", "src/pages/WatchLive.tsx", "src/lib/livestatus.ts", "src/lib/embed.ts", "src/lib/recentstreams.ts"].every((p) => text[p].toLowerCase().indexOf("zoelifemultimedia") === -1), "@zoelifemultimedia must live only in published words, never in shipped code");
   ok("apply checks like a visitor", has(applyW2, "FRESH profile") && has(applyW2, "incognito") && has(applyW2, "Exit preview"), "the notice check must defeat the office's own bypasses");
   ok("reset recipe still in apply", has(applyW2, "exactly `@twocorg`") && has(applyW2, "Reset to @twocorg"), "the published handle only moves by reset plus publish");
@@ -1128,7 +1129,7 @@ export async function runAll(fs) {
     const cards348 = (live348 && live348.watchOptions) || [];
     const yt348 = cards348.filter((w) => w && w.icon === "youtube")[0] || {};
     const items348 = ((seed348 && seed348.recent && seed348.recent.items) || []).map((it) => it && it.videoId);
-    ok("bake card reads @twocorg", !!live348 && live348.youtubeChannel === "@twocorg" && yt348.value === "@twocorg", "the shipped words must name no other channel");
+    ok("bake field stays empty", !!live348 && live348.youtubeChannel === "" && yt348.value === "@twocorg", "the shipped field must stay empty (empty watches the church); the card still names it");
     ok("bake notes leave room to hold", typeof seed348.notes !== "number" || seed348.notes < notesW2, "a bake stamped at/above this update would release fresh visitors");
     ok("recents still the church's", !!seed348 && !!seed348.recent && seed348.recent.channelId === "UCQ0KIUXUV7gTZmDDlvd3ZcQ" && items348.indexOf("dcCt75FMm6o") !== -1 && items348.length >= 6, "previous livestreams must be @twocorg's");
   } catch (e) {
@@ -1535,10 +1536,13 @@ export async function runAll(fs) {
     };
     const withDes = runEE({}, OWNER);
     const empty = withDes.readRecentServices();
-    ok("empty cache falls back", empty.items.length === 15 && empty.items[0].videoId === "dcCt75FMm6o" && empty.channelId === OWNER, "got " + empty.items.length + " first=" + (empty.items[0] || {}).videoId);
+    /* Link-only + latest-six (office asked): the baked rows carry repeat
+       uploads of the same service, so the fallback folds them — 15 rows ship,
+       11 distinct services paint, newest first. */
+    ok("empty cache falls back", empty.items.length === 11 && empty.items[0].videoId === "dcCt75FMm6o" && empty.channelId === OWNER, "got " + empty.items.length + " first=" + (empty.items[0] || {}).videoId);
     const foreign = runEE({ "wom.recentstreams": { items: [{ videoId: "AAAAAAAAAAA", title: "Debug", at: 5, ago: "", thumb: "", seeded: 0 }], at: 5, channelId: OTHER } }, OWNER);
     const f2 = foreign.readRecentServices();
-    ok("foreign cache falls back", f2.items.length === 15 && f2.items[0].videoId === "dcCt75FMm6o", "debugging videos must not survive");
+    ok("foreign cache falls back", f2.items.length === 11 && f2.items[0].videoId === "dcCt75FMm6o", "debugging videos must not survive");
     const own = runEE({ "wom.recentstreams": { items: [{ videoId: "AAAAAAAAAAA", title: "Sunday", at: 5, ago: "", thumb: "", seeded: 0 }], at: 5, channelId: OWNER } }, OWNER);
     ok("own cache kept", own.readRecentServices().items.length === 1, "a good list must stay");
     const nodes = runEE({}, "");

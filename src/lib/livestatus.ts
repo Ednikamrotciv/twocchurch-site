@@ -350,7 +350,9 @@ export const DESIGNATED_CHANNEL_IDS: Record<string, string> = {
     "@TWOCORG" and "@@twocorg" answer like "@twocorg". */
 export function designatedChannelId(channelInput?: string): string {
   const cleaned = cleanChannelInput(channelInput === undefined ? LIVE.youtubeChannel : channelInput);
-  if (!cleaned) return "";
+  /* Link-only field (update 8): empty watches the church, so an empty field
+     answers the church id — no handle ever needs to sit in the field. */
+  if (!cleaned) return DESIGNATED_CHANNEL_IDS["@twocorg"];
   return DESIGNATED_CHANNEL_IDS[cleaned.toLowerCase()] || "";
 }
 /** The designated id for a checked target URL (note 358): a UC id in the

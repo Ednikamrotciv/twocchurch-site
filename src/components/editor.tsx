@@ -1398,13 +1398,15 @@ export function RecentServicesPanel() {
   };
   const putBack = (id: string) => writeHidden(hiddenIds.filter((x) => x !== id));
 
-  /* One tap back to the church's channel (note 346): restores carry
-     debugging channels otherwise, and the recents follow the published
-     channel — so the wrong list stays until a @twocorg publish moves it. */
+  /* One tap back to the church's channel (link-only field, update 8): the
+     field normally stays EMPTY — empty watches @twocorg by itself — so this
+     clears whatever handle or debugging channel a restore re-put, kept dirty
+     so Review shows it and Publish carries it. A pasted livestream link is
+     kept as the office left it. */
   const resetChannel = () => {
     const latest = cms.getDraft().live || {};
-    cms.setSectionValue("live", { ...latest, youtubeChannel: "@twocorg" });
-    fireToast("Channel reset to @twocorg — Review and publish to put it live. The old list clears out as @twocorg's services arrive.", "success");
+    cms.setSectionValue("live", { ...latest, youtubeChannel: "" });
+    fireToast("Channel cleared — empty watches @twocorg by itself. Review and publish to put it live.", "success");
   };
   const when = (it: any) => (it.at ? fmtDate(new Date(it.at), "long") : it.ago || "Recently");
 
@@ -1423,9 +1425,9 @@ export function RecentServicesPanel() {
         <Notice icon="alert" tone="gold">
           This list follows {live.youtubeChannel ? live.youtubeChannel : "no channel"} — not the church's channel.{" "}
           <button type="button" className="admin__linkbtn" onClick={resetChannel}>
-            Reset to @twocorg
+            Clear it
           </button>{" "}
-          — then Review and publish to move every copy.
+          (empty watches @twocorg by itself) — then Review and publish to move every copy.
         </Notice>
       )}
 

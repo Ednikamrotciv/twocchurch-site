@@ -94,39 +94,6 @@ function parseFeed(xml) {
   return items;
 }
 
-/* Live-only bake: the /streams tab IS the live list, so regular uploads never
-   qualify. The feed dates them; intersecting the two keeps the latest finished
-   livestreams newest-first. Any failure keeps the previous bake. */
-function streamsTargets(pasted, channelId) {
-  const out = [];
-  if (channelId) out.push(`https://www.youtube.com/channel/${channelId}/streams`);
-  const raw = String(pasted || "").trim().replace(/@@+/g, "@").replace(/\s+/g, "");
-  if (!raw) return out;
-  if (/^https?:\/\//i.test(raw)) out.push(raw.replace(/\/+$/, "") + "/streams");
-  else if (/^UC[\w-]{20,24}$/.test(raw)) out.push(`https://www.youtube.com/channel/${raw}/streams`);
-  else {
-    const m = /^@?([\w.-]+)$/.exec(raw);
-    if (m) out.push(`https://www.youtube.com/@${m[1]}/streams`);
-  }
-  return [...new Set(out)];
-}
-
-/* Live video ids in streams-tab order (upcoming/live-now entries included here
-   and refused by the future-date filter below). */
-function parseStreamsIds(html) {
-  const ids = [];
-  const seen = new Set();
-  const parts = String(html || "").split('"lockupMetadataViewModel":{');
-  for (let i = 1; i < parts.length; i++) {
-    const chunk = parts[i].slice(0, 12000);
-    const videoId = /"contentId":"([\w-]{11})","contentType":"LOCKUP_CONTENT_TYPE_VIDEO"/.exec(chunk)?.[1] || "";
-    if (!videoId || seen.has(videoId)) continue;
-    seen.add(videoId);
-    ids.push(videoId);
-  }
-  return ids;
-}
-
 async function publishedChannel(rootDir) {
   try {
     const cms = await createCmsHost(rootDir);
@@ -141,9 +108,9 @@ async function publishedChannel(rootDir) {
   return "";
 }
 
-/* Read the channel's live list, bake its latest finished livestreams into
-   seed.json's `recent`, and say whether the list actually changed. Never
-   wipes: any failure keeps the previous bake (or the file as it was). */
+/* Read the channel, bake its latest uploads into seed.json's `recent`, and say
+   whether the list actually changed. Never wipes: any failure keeps the
+   previous bake (or the file as it was). */
 export async function bakeRecent(rootDir) {
   const target = path.join(rootDir, "seed.json");
   let prev = null;
@@ -152,32 +119,16 @@ export async function bakeRecent(rootDir) {
   } catch { /* no seed yet — one is written below */ }
   const prevItems = prev && prev.recent && Array.isArray(prev.recent.items) ? prev.recent.items : [];
 
-  const pasted = await publishedChannel(rootDir);
-  if (!pasted) return { skipped: "no channel published yet", count: prevItems.length };
+  const published = await publishedChannel(rootDir);
+  /* Link-only field (update 8): empty watches the church, so an empty
+     published field still bakes @twocorg's latest uploads. */
+  const pasted = published || "@twocorg";
   const channelId = channelIdIn(pasted) || (await resolveChannelId(pasted).catch(() => ""));
   if (!channelId) return { skipped: "channel would not resolve", count: prevItems.length };
-  /* Live ids first: without a readable live list there are no previous lives
-     (a feed-only bake would mix regular uploads in). */
-  let liveIds = [];
-  for (const page of streamsTargets(pasted, channelId)) {
-    try {
-      const html = await fetchText(page);
-      if (html && html.includes("lockupMetadataViewModel")) {
-        liveIds = parseStreamsIds(html);
-        if (liveIds.length) break;
-      }
-    } catch { /* try the next shape */ }
-  }
-  if (!liveIds.length) return { skipped: "live list unreachable", count: prevItems.length };
-  const live = new Set(liveIds);
   const xml = await fetchText(`https://www.youtube.com/feeds/videos.xml?channel_id=${channelId}`).catch(() => "");
   if (!xml) return { skipped: "feed unreachable", count: prevItems.length };
-  const now = Date.now();
-  const items = parseFeed(xml)
-    .filter((it) => live.has(it.videoId))
-    .filter((it) => !(it.at > now + 30 * 60_000))
-    .slice(0, KEEP);
-  if (!items.length) return { skipped: "no finished livestreams", count: prevItems.length };
+  const items = parseFeed(xml).slice(0, KEEP);
+  if (!items.length) return { skipped: "feed empty", count: prevItems.length };
 
   const before = prevItems.map((it) => it && it.videoId).join(",");
   const after = items.map((it) => it.videoId).join(",");

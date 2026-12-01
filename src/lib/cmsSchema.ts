@@ -1008,7 +1008,7 @@ const CONTENT_SECTIONS: SectionDef[] = [
     kind: "object",
     fields: [
       { path: "provider", label: "Plays by default", type: "select", options: STREAM_PLATFORMS, optionLabels: VIDEO_PLATFORM_LABELS },
-      { path: "youtubeChannel", label: "Main channel", type: "text", placeholder: "@yourchurch" },
+      { path: "youtubeChannel", label: "Main channel", type: "text", placeholder: "@yourchurch", hint: "Normally leave EMPTY — empty watches @twocorg by itself. Paste a livestream link here only to play exactly that video." },
       { path: "externalYoutubeChannel", label: "Guest channel or livestream link", type: "text", placeholder: "@guestchannel  or  https://…watch?v=…" },
       { path: "facebookUrl", label: "Facebook stream link", type: "text", placeholder: "https://www.facebook.com/…/videos/…" },
       { path: "recentLimit", label: "How many recent services to show", type: "number", min: 1, max: 24 },
