@@ -1051,7 +1051,8 @@ export function LiveTransportButtons() {
      with the stop — and the unsaved change with it. */
   const stop = () => {
     const at = Date.now();
-    write(clearGuestOnStop({ ...cms.getDraft().live, isLive: false, liveSince: 0, liveCut: at, liveEndedBy: "office", liveCommandAt: at, liveVideoId: "", liveVideoTitle: "", liveVideoChannelId: "", liveVideoAt: 0 }));
+    /* Ending the main live clears the main field: the link that ended leaves the box, so the next service starts from a clean field. */
+    write(clearGuestOnStop({ ...cms.getDraft().live, youtubeChannel: "", isLive: false, liveSince: 0, liveCut: at, liveEndedBy: "office", liveCommandAt: at, liveVideoId: "", liveVideoTitle: "", liveVideoChannelId: "", liveVideoAt: 0 }));
     recheckLiveNow();
     /* An ended service seeds Recent services now; every open page re-reads the channel.
        Only the hidden @twocorg channel seeds (note 379): a guest ending never
@@ -1240,6 +1241,11 @@ export function GuestTransportButtons() {
      guest ending files nothing under Recent services). */
   const stop = () => {
     const latest = cms.getDraft().live || {};
+    /* Keep the last guest link for the field's reload button before the slot empties. */
+    try {
+      const cur = String((latest as any).externalYoutubeChannel || "").trim();
+      if (cur) localStorage.setItem(LAST_GUEST_LINK_KEY, cur);
+    } catch {}
     const hadGuest = String((latest as any).externalYoutubeChannel || "").trim() !== "";
     write({ guestIsLive: false, guestCommandAt: Date.now(), guestVideoId: "", guestVideoTitle: "", guestVideoChannelId: "", guestVideoAt: 0, ...(hadGuest ? { externalYoutubeChannel: "" } : {}) });
     recheckLiveNow();
@@ -1322,6 +1328,179 @@ export function GuestTransportButtons() {
         </div>
       </div>
     </div>
+  );
+}
+
+/* Last guest link (field reload): the most recent non-empty guest link, kept in
+   this browser so the guest field's reload circle can bring it back after a
+   clear or a Stop. Never published — purely the office's own recall. */
+export const LAST_GUEST_LINK_KEY = "wom.cms.lastGuestLink";
+function rememberGuestLink(v: unknown) {
+  try {
+    const s = String(v || "").trim();
+    if (s) localStorage.setItem(LAST_GUEST_LINK_KEY, s);
+  } catch {}
+}
+function readLastGuestLink(): string {
+  try {
+    return String(localStorage.getItem(LAST_GUEST_LINK_KEY) || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+/** Main livestream link field with its reload circle: clearing the box also
+    retires the stamped video (so a deleted link never replays/errors), and the
+    trailing arrow restores the @twocorg link while it is presently live. */
+export function MainLiveLinkControl({
+  value,
+  patch,
+  def,
+}: {
+  value: string;
+  patch: (mutate: (v: any) => void) => void;
+  def: FieldDef;
+}) {
+  const text = value === undefined || value === null ? "" : String(value);
+  const [busy, setBusy] = useState(false);
+  const onInput = (v: string) => {
+    patch((next) => {
+      setPath(next, "youtubeChannel", v);
+      /* Clearing/deleting the link retires the stale stamp with it: the old
+         video id must never replay or error after its link is gone. */
+      if (!String(v || "").trim()) {
+        next.liveVideoId = "";
+        next.liveVideoTitle = "";
+        next.liveVideoChannelId = "";
+        next.liveVideoAt = 0;
+      }
+    });
+  };
+  const reload = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const mainUrl = (() => {
+        try {
+          return liveTarget()?.url || "";
+        } catch {
+          return "";
+        }
+      })();
+      /* Instant answer first (the last check), then a fresh ask. */
+      let s: any = null;
+      try {
+        const cur = readLiveStatus();
+        if (cur && (cur as any).state === "live" && (cur as any).videoId && (!mainUrl || isStatusForTarget(cur as any, mainUrl))) s = cur;
+      } catch {}
+      if (!s) {
+        try {
+          const fresh = await checkLiveStream();
+          if (fresh && (fresh as any).state === "live" && (fresh as any).videoId && (!mainUrl || isStatusForTarget(fresh as any, mainUrl))) s = fresh;
+        } catch {}
+      }
+      if (s && (s as any).videoId) {
+        const link = "https://www.youtube.com/watch?v=" + String((s as any).videoId);
+        patch((next) => {
+          setPath(next, "youtubeChannel", link);
+        });
+        recheckLiveNow();
+      } else {
+        /* Not live: leave the field empty (silent, no toast). */
+        patch((next) => {
+          setPath(next, "youtubeChannel", "");
+          next.liveVideoId = "";
+          next.liveVideoTitle = "";
+          next.liveVideoChannelId = "";
+          next.liveVideoAt = 0;
+        });
+        recheckLiveNow();
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Field label={def.label} hint={def.hint}>
+      <div className="admin__livewrap">
+        <Input
+          value={text}
+          onChange={(ev) => onInput(ev.target.value)}
+          placeholder={def.placeholder}
+          aria-label={String(def.label || "Main livestream link")}
+        />
+        <button
+          type="button"
+          className="admin__livereload"
+          onClick={reload}
+          disabled={busy}
+          title="Reload the live link"
+          aria-label="Reload the main live link"
+        >
+          <Icon name="refresh" size={15} />
+        </button>
+      </div>
+    </Field>
+  );
+}
+
+/** Guest livestream link field with its reload circle: clearing the box also
+    retires the stamped guest video, every typed link is remembered, and the
+    trailing arrow brings the last link back. */
+export function GuestLiveLinkControl({
+  value,
+  patch,
+  def,
+}: {
+  value: string;
+  patch: (mutate: (v: any) => void) => void;
+  def: FieldDef;
+}) {
+  const text = value === undefined || value === null ? "" : String(value);
+  /* Remember every typed link, so Stop/clear never loses the recall. */
+  useEffect(() => {
+    if (String(text || "").trim()) rememberGuestLink(text);
+  }, [text]);
+  const onInput = (v: string) => {
+    if (String(v || "").trim()) rememberGuestLink(v);
+    patch((next) => {
+      setPath(next, "externalYoutubeChannel", v);
+      if (!String(v || "").trim()) {
+        next.guestVideoId = "";
+        next.guestVideoTitle = "";
+        next.guestVideoChannelId = "";
+        next.guestVideoAt = 0;
+      }
+    });
+  };
+  const reload = () => {
+    const last = readLastGuestLink();
+    if (!last) return;
+    patch((next) => {
+      setPath(next, "externalYoutubeChannel", last);
+    });
+    recheckLiveNow();
+  };
+  return (
+    <Field label={def.label} hint={def.hint}>
+      <div className="admin__livewrap">
+        <Input
+          value={text}
+          onChange={(ev) => onInput(ev.target.value)}
+          placeholder={def.placeholder}
+          aria-label={String(def.label || "Guest livestream link")}
+        />
+        <button
+          type="button"
+          className="admin__livereload"
+          onClick={reload}
+          title="Reload the last guest link"
+          aria-label="Reload the last guest link"
+        >
+          <Icon name="refresh" size={15} />
+        </button>
+      </div>
+    </Field>
   );
 }
 

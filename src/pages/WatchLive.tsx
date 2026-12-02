@@ -798,7 +798,6 @@ export function WatchLive() {
                     }
                   >
                     {ct("auto.live.d4d3f2fff83ddffe")}</Btn>
-                  /* FIX: SITE.socials[0] is undefined when the office clears socials in the CMS — optional chain keeps the button from crashing the page. */
                   <Btn variant="ghost" icon="headphones" href={SITE.socials[0]?.url || "/contact"}>
                     {ct("auto.live.119262a1855436a8")}</Btn>
                 </div>

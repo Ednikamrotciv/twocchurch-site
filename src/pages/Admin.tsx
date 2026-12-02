@@ -14,6 +14,8 @@ import {
   FieldControl,
   LiveTransportButtons,
   GuestTransportButtons,
+  MainLiveLinkControl,
+  GuestLiveLinkControl,
   LiveEndingPanel,
   RecentServicesPanel,
   LoginGate,
@@ -1489,9 +1491,15 @@ function SectionBlock({
                   work the other slot. */}
               {formFields.map((f) => (
                 <React.Fragment key={f.path}>
-                  {field(f, () => getPath(value, f.path), (v) => {
-                    patch((next) => setPath(next, f.path, v));
-                  })}
+                  {def.id === "live" && f.path === "youtubeChannel" ? (
+                    <MainLiveLinkControl value={String(getPath(value, f.path) ?? "")} patch={patch} def={f} />
+                  ) : def.id === "live" && f.path === "externalYoutubeChannel" ? (
+                    <GuestLiveLinkControl value={String(getPath(value, f.path) ?? "")} patch={patch} def={f} />
+                  ) : (
+                    field(f, () => getPath(value, f.path), (v) => {
+                      patch((next) => setPath(next, f.path, v));
+                    })
+                  )}
                   {def.id === "live" && f.path === "youtubeChannel" && <LiveTransportButtons />}
                   {def.id === "live" && f.path === "externalYoutubeChannel" && <GuestTransportButtons />}
                 </React.Fragment>

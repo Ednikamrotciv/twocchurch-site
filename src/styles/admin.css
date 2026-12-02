@@ -1065,3 +1065,43 @@
 .admin__now-list li .admin__linkbtn {
   margin-left: auto;
 }
+
+/* Live link fields: reload circle at the end of the box. */
+.admin__livewrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.admin__livewrap .input {
+  width: 100%;
+  padding-right: 2.6rem;
+}
+.admin__livereload {
+  position: absolute;
+  right: 0.5rem;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 1.9rem;
+  height: 1.9rem;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid var(--line-2);
+  background: var(--panel-2);
+  color: var(--muted);
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+.admin__livereload:hover {
+  color: var(--gold);
+  border-color: var(--gold);
+}
+.admin__livereload:active {
+  transform: translateY(-50%) scale(0.92);
+}
+.admin__livereload:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
