@@ -55,17 +55,20 @@ export const LIVE = {
   /** Which player opens first. The visitor can switch if both are set. */
   provider: "youtube" as VideoPlatform,
   /** Deprecated fallback (hidden from the drawer): older publishes stored the
-      livestream link here. The main/guest channel fields take links now. */
+      livestream link here. The main/guest fields take livestream links only (no @handles). */
   youtubeId: "",
-  /** The church's YouTube channel (handle, id or link); the office types it in the console (note 112).
-      Shipped as the church's own address (note 329) so every fresh copy, every fallback bake and every
-      reader with no published words yet watches @twocorg — never nothing, never a debugging channel. */
-  youtubeChannel: "@twocorg",
+  /** Main livestream link (video link only, never a @handle — handles are removed, not used).
+      Empty unless the office pastes a livestream link. The church's hidden channel lives in
+      Recent services (recentChannel below) so @twocorg auto-plays with nothing typed. */
+  youtubeChannel: "",
+  /** Hidden church channel for Recent services + auto-live (not a drawer field, never visible).
+      Linked in the Recent services card but hidden — this is the @twocorg space. */
+  recentChannel: "@twocorg",
   /** A temporary guest channel (note 380): a one-off livestream from another
       address. Empty unless the office sets it. It plays while IT is live,
       never reaches Recent services, and the site returns to youtubeChannel
       by itself when it ends. */
-  /** Guest channel or livestream link (Play + Publish plays it while the switch is on). */
+  /** Guest livestream link (video link only, never a @handle — handles are removed, not used). */
   externalYoutubeChannel: "",
   /** A public Facebook video / live-video link. */
   facebookUrl: "",

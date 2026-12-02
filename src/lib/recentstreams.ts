@@ -33,6 +33,16 @@ export type RecentServices = {
 };
 
 export const RECENT_KEY = "wom.recentstreams";
+/** Hidden @twocorg space (Recent-services card, never visible): the church
+    channel Recent services follows. Main field holds a livestream link only. */
+export function hiddenRecentChannel(): string {
+  try {
+    const h = String((LIVE as any).recentChannel || "@twocorg").trim();
+    return h || "@twocorg";
+  } catch {
+    return "@twocorg";
+  }
+}
 /** The channel id behind whatever the office pasted (it never changes). */
 const CHANNEL_KEY = "wom.ytchannel";
 
@@ -62,11 +72,30 @@ function channelIdIn(value: string): string {
   return /(UC[\w-]{20,24})/.exec(String(value || ""))?.[1] || "";
 }
 
-/** The channel page, from the /live address the live check watches. */
+/** The channel page Recent services follows: the live channel when the main
+    field watches one, else the hidden Recent-services channel itself — so a
+    pasted livestream link in the main field never freezes the list, and only
+    @twocorg's own uploads ever paint. */
+function hiddenChannelPageUrl(): string {
+  const hidden = cleanChannelInput(hiddenRecentChannel());
+  if (!hidden) return "";
+  const id = /(UC[\w-]{20,24})/.exec(hidden);
+  if (id) return `https://www.youtube.com/channel/${id[1]}`;
+  const at = /youtube\.com\/@([\w.-]+)/i.exec(hidden) || /^@([\w.-]+)$/.exec(hidden);
+  if (at) return `https://www.youtube.com/@${at[1]}`;
+  if (/^[\w.-]+$/.test(hidden)) return `https://www.youtube.com/@${hidden}`;
+  if (/^https?:\/\//i.test(hidden)) return hidden.replace(/\/live\/*$/i, "").replace(/\/+$/, "");
+  return "";
+}
+
+/** The channel page, from the /live address the live check watches —
+    falling back to the hidden channel itself when the main field holds a
+    pasted video link (kind video), so Recent services keep following
+    @twocorg instead of freezing. */
 function channelPageUrl(): string {
   const target = liveTarget();
-  if (!target || target.kind !== "channel") return "";
-  return target.url.replace(/\/live\/*$/i, "");
+  if (target && target.kind === "channel") return target.url.replace(/\/live\/*$/i, "");
+  return hiddenChannelPageUrl();
 }
 
 /** The published channel's own id, synchronously known: a UC id pasted
@@ -77,7 +106,7 @@ function channelPageUrl(): string {
     own list is kept, other channels' lists go, and grid-only items wait for
     the feed exactly like the church's. */
 export function publishedChannelId(): string {
-  const pasted = cleanChannelInput(LIVE.youtubeChannel);
+  const pasted = cleanChannelInput(hiddenRecentChannel());
   if (!pasted) return "";
   const direct = channelIdIn(pasted);
   if (direct) return direct;
@@ -92,7 +121,7 @@ export function publishedChannelId(): string {
 /** The channel id behind the office's channel setting, resolving a handle once. */
 async function resolveChannelId(): Promise<string> {
   /* Cleaned (note 321): a doubled "@" must resolve like the handle it is. */
-  const pasted = cleanChannelInput(LIVE.youtubeChannel);
+  const pasted = cleanChannelInput(hiddenRecentChannel());
   if (!pasted) return "";
   const direct = channelIdIn(pasted);
   if (direct) return direct;
@@ -807,8 +836,8 @@ export function useRecentServices({ soon = false, liveNow = false }: { soon?: bo
      YouTube can take a minute or two to publish the recording (see
      `askForRecentServices`). */
   const burstRef = useRef(0);
-  /* Cleaned (note 321): follows the same address the live check watches. */
-  const target = cleanChannelInput(LIVE.youtubeChannel);
+  /* Hidden space: follows the hidden Recent-services channel, not the main field. */
+  const target = cleanChannelInput(hiddenRecentChannel());
 
   soonRef.current = soon;
   liveNowRef.current = liveNow;

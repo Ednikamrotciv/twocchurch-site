@@ -1054,11 +1054,23 @@ export function LiveTransportButtons() {
     write(clearGuestOnStop({ ...cms.getDraft().live, isLive: false, liveSince: 0, liveCut: at, liveEndedBy: "office", liveCommandAt: at, liveVideoId: "", liveVideoTitle: "", liveVideoChannelId: "", liveVideoAt: 0 }));
     recheckLiveNow();
     /* An ended service seeds Recent services now; every open page re-reads the channel.
-       A temporary guest never seeds (note 379): its ending leaves the main
-       channel's list — and the last-service still — alone. */
+       Only the hidden @twocorg channel seeds (note 379): a guest ending never
+       seeds, and a pasted livestream link never seeds directly either — its
+       video reaches the list only through the @twocorg channel feed itself,
+       so only @twocorg's own livestream ever lands in Recent services. */
     const aired = readLiveStatus();
     const airedGuest = isGuestTargetUrl(aired.target || "", guestTarget()?.url || "");
-    askForRecentServices(!airedGuest && aired.videoId ? { videoId: aired.videoId, title: aired.title } : undefined);
+    const mainT = liveTarget();
+    const mainIsChannel = !!mainT && (mainT as { kind?: string }).kind === "channel";
+    const mainUrl = mainT?.url || "";
+    const targetMatches = !!aired.videoId && !!mainUrl && aired.target === mainUrl && mainIsChannel;
+    let channelOk = targetMatches && !airedGuest;
+    try {
+      const expected = mainUrl ? designatedChannelIdForTarget(mainUrl) : "";
+      const airedCh = String((aired as unknown as { channelId?: unknown }).channelId || "");
+      if (channelOk && expected && airedCh && airedCh !== expected) channelOk = false;
+    } catch { /* keep targetMatches */ }
+    askForRecentServices(channelOk ? { videoId: aired.videoId, title: aired.title } : undefined);
   };
   /* Reload repairs both slots at once (the general fix, same manual press as
      play/pause/stop): drops every poisoned verdict, stamps a reload press so
@@ -1366,10 +1378,11 @@ export function RecentServicesPanel() {
      the page in the same breath (the applied content follows). */
   const hiddenIds: string[] = Array.isArray(live.hiddenReplays) ? live.hiddenReplays.map((id: any) => String(id)) : [];
   const hidden = new Set(hiddenIds);
-  const channelSet = !!String(live.youtubeChannel || "").trim();
-  const cleanedChannel = String(live.youtubeChannel || "").trim().replace(/@@+/g, "@").replace(/\s+/g, "");
-  /* A link in the field names no channel — recents still follow the church. */
-  const recentsChannel = parseYoutubeId(cleanedChannel) ? "@twocorg" : cleanedChannel || "@twocorg";
+  /* Hidden @twocorg space (Recent-services card, never visible): the list
+     follows this hidden channel only — never the main livestream-link field,
+     which holds a video link or stays empty. No @handle is used there. */
+  const HIDDEN_RECENT = String((live as any).recentChannel || "@twocorg").trim() || "@twocorg";
+  const recentsChannel = HIDDEN_RECENT;
   /* Any channel in the field takes the last previous lives: the panel follows
      the draft channel above — its last previous live broadcasts — with a
      just-ended service seeded on top while YouTube publishes it. */
@@ -1398,13 +1411,10 @@ export function RecentServicesPanel() {
   };
   const putBack = (id: string) => writeHidden(hiddenIds.filter((x) => x !== id));
 
-  /* One tap back to the church's channel (note 346): restores carry
-     debugging channels otherwise, and the recents follow the published
-     channel — so the wrong list stays until a @twocorg publish moves it. */
+  /* Hidden channel needs no reset tap: it is fixed in code (@twocorg) and never
+     visible. The main livestream-link field stays empty/a link — no @handle. */
   const resetChannel = () => {
-    const latest = cms.getDraft().live || {};
-    cms.setSectionValue("live", { ...latest, youtubeChannel: "@twocorg" });
-    fireToast("Channel reset to @twocorg — Review and publish to put it live. The old list clears out as @twocorg's services arrive.", "success");
+    fireToast("Recent services already follow the hidden church channel.", "info");
   };
   const when = (it: any) => (it.at ? fmtDate(new Date(it.at), "long") : it.ago || "Recently");
 
@@ -1418,16 +1428,9 @@ export function RecentServicesPanel() {
           <h3>Recent services</h3>
         </div>
       </div>
-
-      {!parseYoutubeId(cleanedChannel) && cleanedChannel.toLowerCase() !== "@twocorg" && cleanedChannel !== "" && (
-        <Notice icon="alert" tone="gold">
-          This list follows {live.youtubeChannel ? live.youtubeChannel : "no channel"} — not the church's channel.{" "}
-          <button type="button" className="admin__linkbtn" onClick={resetChannel}>
-            Reset to @twocorg
-          </button>{" "}
-          — then Review and publish to move every copy.
-        </Notice>
-      )}
+      {/* Hidden @twocorg space: linked in this card but not visible. */}
+      <input type="hidden" data-recent-channel={HIDDEN_RECENT} value={HIDDEN_RECENT} readOnly hidden style={{ display: "none" }} />
+      <a href={"https://www.youtube.com/" + HIDDEN_RECENT} data-recent-channel-link={HIDDEN_RECENT} hidden style={{ display: "none" }} tabIndex={-1} aria-hidden="true">hidden church channel</a>
 
       {shown.length > 0 ? (
         <ul className="admin__recent-list">
@@ -1451,12 +1454,10 @@ export function RecentServicesPanel() {
           ))}
         </ul>
       ) : (
-       <p className="muted">
-         {!channelSet
-            ? "Watching @twocorg — the draft keeps @twocorg when the link above is cleared, and the finished services appear here by themselves."
-            : reading
-            ? `Reading ${cleanedChannel}'s previous lives…`
-            : "No previous lives on this channel yet — they appear here as services finish."}
+        <p className="muted">
+          {reading
+            ? `Reading previous lives…`
+            : "No previous lives yet — they appear here as services finish."}
         </p>
       )}
 
@@ -2830,7 +2831,7 @@ export function ToolsPage() {
           ? ` ${poisonedList.length} uploaded ${poisonedList.length === 1 ? "file was" : "files were"} blank pages inside the backup itself (taken while those uploads were missing), so they were skipped and your current photos were kept — re-upload them to fill the blanks (${poisonedList.slice(0, 3).join(", ")}${poisonedList.length > 3 ? "…" : ""}).`
           : "";
         const chanBit = res.channelMoved
-          ? ` Channel in the backup was ${res.channelMoved} — reset to @twocorg (the static draft for the empty field; paste a livestream link back in the Live stream console if that was intentional).`
+          ? ` Channel in the backup was ${res.channelMoved} — cleared (empty watches the church; paste a livestream link back in the Live stream console if that was intentional).`
           : "";
         const guestBit = res.guestCleared
           ? ` Guest channel in the backup was ${res.guestCleared} — cleared, since every update arrives with an empty guest slot (paste it back in the Live stream console if that event is still on).`

@@ -169,7 +169,7 @@ const HAND_PAGES: CopyPage[] = [
         label: "Page — paragraph",
         locked: true,
         value:
-          "We go live from one channel, @twocorg, with an optional Facebook simulcast and occasional guest broadcasts. If you cannot be in the room, join here — the player opens by itself with sound the moment we are live, and our online hosts pray with you in the chat.",
+          "If you cannot be in the room, join here — our online hosts pray with you in the chat.",
       },
       { id: "live.watch.button1", label: "Player buttons — button 1", value: "Watch on YouTube" },
       { id: "live.watch.button2", label: "Player buttons — button 2", value: "Watch on Facebook" },
@@ -203,7 +203,7 @@ const HAND_PAGES: CopyPage[] = [
         locked: true,
         label: "No stream set — text",
         value:
-          "The channel is not live. The player opens by itself with sound the moment a broadcast starts — no link needed. In the meantime, every recent message is in the archive below.",
+          "The channel is not live. In the meantime, every recent message is in the archive below.",
       },
       { id: "live.next.badge", label: "Next broadcast — badge", value: "Next broadcast" },
       { id: "live.live.prefix", label: "Live badge — text", value: "Live now" },
@@ -213,7 +213,7 @@ const HAND_PAGES: CopyPage[] = [
         locked: true,
         label: "Live — notice under the player",
         value:
-          "All our live broadcasts appear here automatically — we are on air now, and this player switches over to the live stream by itself. Until it does, you are watching our most recent service.",
+          "All our live broadcasts appear here automatically — we are on air now. Until then, you are watching our most recent service.",
       },
       { id: "live.side.title", label: "While you watch — heading", value: "While you watch" },
       { id: "live.side.1.title", label: "While you watch 1 — heading", value: "Give during service" },

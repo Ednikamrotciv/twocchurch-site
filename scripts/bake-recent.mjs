@@ -101,8 +101,14 @@ async function publishedChannel(rootDir) {
     const r = await cms.call("getContent", "bake-recent", "");
     const res = JSON.parse(r.body);
     const sections = res && res.sections ? JSON.parse(res.sections) : {};
+    if (sections && sections.live && typeof sections.live.recentChannel === "string" && sections.live.recentChannel.trim()) {
+      return sections.live.recentChannel.trim();
+    }
     if (sections && sections.live && typeof sections.live.youtubeChannel === "string") {
-      return sections.live.youtubeChannel.trim();
+      const y = String(sections.live.youtubeChannel || "").trim();
+      /* Main field holds a livestream link now — only a handle there counts for the bake. */
+      if (y && !/(?:[?&]v=|youtu\.be\/|youtube\.com\/(?:live|embed|shorts|watch|v)\/)[\w-]{11}/.test(y) && !/^[\w-]{11}$/.test(y)) return y;
+      if (!y) return "@twocorg";
     }
   } catch { /* an unreadable store means no channel from here */ }
   return "";

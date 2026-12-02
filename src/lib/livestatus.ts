@@ -64,50 +64,58 @@ const EMPTY: LiveStatus = { state: "unset", platform: "", videoId: "", title: ""
 
 /* --------------------------------------------------------------- the target */
 
-/** Where to ask: the channel when set (its /live follows every broadcast), else the link. */
+/** Hidden church channel (Recent-services space, never visible): the @twocorg
+    address the site watches by itself. Main/guest fields hold livestream links
+    only — @handles there are removed and never used. */
+export function hiddenMainChannel(): string {
+  try {
+    const h = String((LIVE as any).recentChannel || "@twocorg").trim();
+    return h || "@twocorg";
+  } catch {
+    return "@twocorg";
+  }
+}
+
+/** Where to ask: a pasted livestream link in the main field plays exactly that
+    video; otherwise the hidden Recent-services channel (@twocorg) is watched,
+    so when it is live the main field fills with the link and plays
+    automatically. @handles in the main field are ignored (removed, not used). */
 export function liveTarget(): { url: string; kind: "channel" | "video" } | null {
-  /* Cleaned first (note 320): a doubled "@" used to return null here and the
-     whole site silently watched nothing. */
-  const raw = cleanChannelInput(LIVE.youtubeChannel);
+  const raw = cleanChannelInput((LIVE as any).youtubeChannel);
   if (raw) {
     /* A pasted livestream link plays exactly that video (Publish = play). */
     const pasted = parseYoutubeId(raw);
     if (pasted) return { url: `https://www.youtube.com/watch?v=${pasted}`, kind: "video" };
-    /* Handle, id or link — each becomes the channel's /live page. */
-    const id = /(UC[\w-]{20,24})/.exec(raw);
-    if (id) return { url: `https://www.youtube.com/channel/${id[1]}/live`, kind: "channel" };
-    const at = /youtube\.com\/@([\w.-]+)/i.exec(raw) || /^@([\w.-]+)$/.exec(raw);
-    if (at) return { url: `https://www.youtube.com/@${at[1]}/live`, kind: "channel" };
-    const legacy = /youtube\.com\/(?:c|user)\/([\w.-]+)/i.exec(raw);
-    if (legacy) return { url: `https://www.youtube.com/${/\/user\//i.test(raw) ? "user" : "c"}/${legacy[1]}/live`, kind: "channel" };
-    if (/^[\w.-]+$/.test(raw)) return { url: `https://www.youtube.com/@${raw}/live`, kind: "channel" };
-    return null;
+    /* Handles/ids/links in the main field are no longer used — fall through
+       to the hidden channel below instead of watching nothing. */
   }
-  const video = parseYoutubeId(LIVE.youtubeId || "");
+  const video = parseYoutubeId((LIVE as any).youtubeId || "");
   if (video) return { url: `https://www.youtube.com/watch?v=${video}`, kind: "video" };
-  /* Nothing typed: keep watching the church channel by itself, so the link
-     fills in and plays the moment it is live with nothing typed. */
+  /* Hidden @twocorg space: keep watching the church channel by itself, so the
+     link fills in and plays the moment it is live with nothing typed. */
+  const hidden = cleanChannelInput(hiddenMainChannel());
+  if (hidden) {
+    const hid = parseYoutubeId(hidden);
+    if (hid) return { url: `https://www.youtube.com/watch?v=${hid}`, kind: "video" };
+    const id = /(UC[\w-]{20,24})/.exec(hidden);
+    if (id) return { url: `https://www.youtube.com/channel/${id[1]}/live`, kind: "channel" };
+    const at = /youtube\.com\/@([\w.-]+)/i.exec(hidden) || /^@([\w.-]+)$/.exec(hidden);
+    if (at) return { url: `https://www.youtube.com/@${at[1]}/live`, kind: "channel" };
+    if (/^[\w.-]+$/.test(hidden)) return { url: `https://www.youtube.com/@${hidden}/live`, kind: "channel" };
+  }
   return { url: "https://www.youtube.com/@twocorg/live", kind: "channel" };
 }
 
-/** Where to ask the temporary guest (note 380): a one-off livestream from
-    another address. Same shapes as the main target above; null unless the
-    office set the guest field. Takes an explicit input for the verifier so
-    the shipped rule runs without the store. */
+/** Where to ask the temporary guest: a pasted livestream link only.
+    @handles/ids in the guest field are removed and never used — null unless
+    the guest field holds a video link. */
 export function guestTarget(channelInput?: string): { url: string; kind: "channel" | "video" } | null {
-  const raw = cleanChannelInput(channelInput === undefined ? String(LIVE.externalYoutubeChannel || "") : channelInput);
+  const raw = cleanChannelInput(channelInput === undefined ? String((LIVE as any).externalYoutubeChannel || "") : channelInput);
   if (!raw) return null;
-  /* A pasted link plays exactly that video (after Play + Publish); otherwise a
-     handle, id or link is watched as the guest channel, like the main field. */
+  /* A pasted link plays exactly that video (after Play + Publish). Handles
+     are ignored by design. */
   const pasted = parseYoutubeId(raw);
   if (pasted) return { url: `https://www.youtube.com/watch?v=${pasted}`, kind: "video" };
-  const id = /(UC[\w-]{20,24})/.exec(raw);
-  if (id) return { url: `https://www.youtube.com/channel/${id[1]}/live`, kind: "channel" };
-  const at = /youtube\.com\/@([\w.-]+)/i.exec(raw) || /^@([\w.-]+)$/.exec(raw);
-  if (at) return { url: `https://www.youtube.com/@${at[1]}/live`, kind: "channel" };
-  const legacy = /youtube\.com\/(?:c|user)\/([\w.-]+)/i.exec(raw);
-  if (legacy) return { url: `https://www.youtube.com/${/\/user\//i.test(raw) ? "user" : "c"}/${legacy[1]}/live`, kind: "channel" };
-  if (/^[\w.-]+$/.test(raw)) return { url: `https://www.youtube.com/@${raw}/live`, kind: "channel" };
   return null;
 }
 
@@ -349,7 +357,7 @@ export const DESIGNATED_CHANNEL_IDS: Record<string, string> = {
 /** The designated id for a channel input (note 358): cleaned first, so
     "@TWOCORG" and "@@twocorg" answer like "@twocorg". */
 export function designatedChannelId(channelInput?: string): string {
-  const cleaned = cleanChannelInput(channelInput === undefined ? LIVE.youtubeChannel : channelInput);
+  const cleaned = cleanChannelInput(channelInput === undefined ? String((LIVE as any).recentChannel || "@twocorg") : channelInput);
   if (!cleaned) return "";
   return DESIGNATED_CHANNEL_IDS[cleaned.toLowerCase()] || "";
 }

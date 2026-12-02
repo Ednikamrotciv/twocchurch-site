@@ -73,12 +73,15 @@ export function PinnedLivePlayer({
     const events: Array<keyof WindowEventMap> = [
       "pointerdown",
       "touchstart",
+      "touchmove",
       "touchend",
       "click",
       "keydown",
       "wheel",
+      "scroll",
       "mouseover",
       "mousemove",
+      "focus",
     ];
     for (const ev of events) {
       try { window.addEventListener(ev, unmute, { passive: true } as AddEventListenerOptions); } catch {}

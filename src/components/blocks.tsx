@@ -365,9 +365,9 @@ export function VideoPlayer({
   /* Autoplay-blocked flag: browsers block audible autoplay on a fresh visit
      with no gesture — the frame keeps trying audible first, and only when the
      player sits cued/unstarted instead of playing does this flip. No pill is
-     shown: the first tap/keypress anywhere on the page hands the browser its
-     gesture and the live opens WITH sound by itself (see the auto-unblock
-     effect beside unmutePlay below). */
+     shown: the first gesture anywhere on the page — hover, click, tap,
+     touch, key, scroll — hands the browser its gesture and the live opens
+     WITH sound by itself (see the auto-unblock effect beside unmutePlay). */
   const [blocked, setBlocked] = useState(false);
   const playerRef = useRef<any>(null);
   /* One-shot auto-recovery guard (see the auto-fallback effect below): which
@@ -459,9 +459,12 @@ export function VideoPlayer({
   const retry = () => {
     repair();
   };
-  /* Blocked-autoplay escape: the browser held the audible open for want of a
-     gesture — the first tap/keypress anywhere hands it that gesture: unmute
-     at full volume + play. Never autoplays muted. Runs without any pill. */
+  /* Blocked-autoplay escape: browsers may hold the audible open for want of
+     a gesture — the first gesture anywhere hands it that gesture: unmute at
+     full volume + play. Gestures, hover, click or tap on the page all start
+     sound automatically. Never autoplays muted. Runs without any pill. */
+  const plainFrameRef = useRef<HTMLIFrameElement | null>(null);
+  const fileVideoRef = useRef<HTMLVideoElement | null>(null);
   const unmutePlay = () => {
     try {
       const p = playerRef.current;
@@ -471,28 +474,57 @@ export function VideoPlayer({
         try { if (typeof p.playVideo === "function") p.playVideo(); } catch {}
       }
     } catch {}
+    /* API object not ready yet (or plain frame): talk to the iframe
+       directly — enablejsapi frames answer unMute/setVolume/playVideo. */
+    try {
+      const hosts: Array<HTMLIFrameElement | null> = [plainFrameRef.current];
+      try {
+        const apiFrame = document.querySelector(".player__frame-host iframe") as HTMLIFrameElement | null;
+        if (apiFrame) hosts.push(apiFrame);
+      } catch {}
+      for (const f of hosts) {
+        const w = f && f.contentWindow;
+        if (!w) continue;
+        try { w.postMessage(JSON.stringify({ event: "command", func: "unMute", args: [] }), "*"); } catch {}
+        try { w.postMessage(JSON.stringify({ event: "command", func: "setVolume", args: [100] }), "*"); } catch {}
+        try { w.postMessage(JSON.stringify({ event: "command", func: "playVideo", args: [] }), "*"); } catch {}
+      }
+    } catch {}
+    /* Uploaded-file live: a held <video> resumes on the same gesture. */
+    try {
+      const v = fileVideoRef.current;
+      if (v && v.paused) { try { const r = v.play() as any; if (r && typeof r.catch === "function") r.catch(() => {}); } catch {} }
+      if (v) { try { v.muted = false; } catch {} }
+    } catch {}
     try { setBlocked(false); } catch {}
     try { onPlay?.(); } catch {}
   };
-  /* No "Tap for sound" pill: while blocked, the first gesture anywhere on the
-     page resumes the live WITH sound automatically. */
+  /* No "Tap for sound" pill: while the live plays (or waits blocked), the
+     first gesture anywhere on the page resumes it WITH sound automatically:
+     tap, click, touch, hover/mouse move, key, wheel/scroll. Active from the
+     moment the frame opens — not only after the blocked flag flips — so an
+     early hover/click before the 2.5s probe still hands the browser its
+     gesture. Harmless once already playing with sound (unMute+play are
+     idempotent). */
   useEffect(() => {
-    if (!blocked) return;
+    if (!playing || dead) return;
+    if (!live && !autoPlay) return;
     const resume = () => { try { unmutePlay(); } catch {} };
+    const events = ["pointerdown", "touchstart", "touchend", "click", "keydown", "wheel", "mouseover", "mousemove", "scroll", "touchmove", "focus"] as const;
     try {
-      window.addEventListener("pointerdown", resume);
-      window.addEventListener("touchend", resume);
-      window.addEventListener("keydown", resume);
+      for (const ev of events) {
+        try { window.addEventListener(ev as any, resume, { passive: true } as AddEventListenerOptions); } catch { try { window.addEventListener(ev as any, resume); } catch {} }
+      }
     } catch {}
     return () => {
       try {
-        window.removeEventListener("pointerdown", resume);
-        window.removeEventListener("touchend", resume);
-        window.removeEventListener("keydown", resume);
+        for (const ev of events) {
+          try { window.removeEventListener(ev as any, resume); } catch {}
+        }
       } catch {}
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [blocked]);
+  }, [playing, dead, live, autoPlay, liveVideoId, ytId, sourceKey, iframeKey]);
   /* No host ref, no innerHTML: the frame below is a plain React iframe, so
      nothing outside React ever replaces or removes a node it owns. */
   /* Sound on (note 388): every opening plays with its audio — a tap, or a
@@ -534,6 +566,29 @@ export function VideoPlayer({
     if (!dead) setFileIdx(0);
   }, [dead]);
   const playableFile = fileAddrs[Math.min(fileIdx, fileAddrs.length - 1)] || "";
+  /* Uploaded-file live held by autoplay policy: the main gesture effect above
+     only runs while `playing` (YouTube path) — a file live starts unjudged
+     (`playing` false), so this keeps the same first-gesture resume alive for
+     it: hover/click/tap anywhere plays it WITH sound. */
+  useEffect(() => {
+    if (!file || dead) return;
+    if (!live && !autoPlay) return;
+    const resume = () => { try { unmutePlay(); } catch {} };
+    const events = ["pointerdown", "touchstart", "touchend", "click", "keydown", "wheel", "mouseover", "mousemove", "scroll", "touchmove", "focus"] as const;
+    try {
+      for (const ev of events) {
+        try { window.addEventListener(ev as any, resume, { passive: true } as AddEventListenerOptions); } catch { try { window.addEventListener(ev as any, resume); } catch {} }
+      }
+    } catch {}
+    return () => {
+      try {
+        for (const ev of events) {
+          try { window.removeEventListener(ev as any, resume); } catch {}
+        }
+      } catch {}
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [file, dead, live, autoPlay, playableFile, iframeKey]);
   /* No blank screen: every branch below paints the latest previous thumbnail
      instead of black/blank — poster, then the source's own thumb, then the
      Watch screen's cover (latest previous service), never empty there. */
@@ -1193,17 +1248,21 @@ export function VideoPlayer({
 
   if (file) {
     /* A video the office uploaded plays in the browser itself. Any failure
-       lands on the same grey arrow above (error-only) — one click repairs. */
+       lands on the same grey arrow above (error-only) — one click repairs.
+       Live opens by itself when asked; a gesture-held autoplay resumes with
+       sound on the first gesture anywhere (same unmutePlay effect above). */
     return (
       <div className={shell + " player--file"}>
         <video
           key={iframeKey + "|" + playableFile}
+          ref={fileVideoRef}
           className="player__video"
           src={playableFile}
           poster={source?.poster || fallbackThumb || undefined}
           controls
           playsInline
           preload="metadata"
+          autoPlay={!!autoPlay}
           onPlay={() => onPlay?.()}
           onError={() => {
             if (fileIdx + 1 >= fileAddrs.length) {
@@ -1305,6 +1364,7 @@ export function VideoPlayer({
           ) : (
           <iframe
             key={iframeKey}
+            ref={plainFrameRef}
             className="player__frame"
             src={freshSrc}
             title={shown}
@@ -1341,8 +1401,8 @@ export function VideoPlayer({
             </span>
           ) : null}
           {/* No pill: while the browser holds the audible open for want of a
-              gesture, the first tap/keypress anywhere auto-resumes WITH sound
-              (effect above). Nothing renders here. */}
+              gesture, the first gesture anywhere — hover, click, tap, touch,
+              key, scroll — auto-resumes WITH sound (effect above). Nothing renders here. */}
           {/* The frame itself never reports a failure (note 344): a video
               YouTube refuses to embed, blocks in this country, or takes down
               mid-play swaps to the grey-arrow fallback above via the
@@ -1511,10 +1571,13 @@ function watchCardPlatform(w: WatchOption): VideoPlatform | "" {
 /** Where "watch on the platform" links go: the stream, else the channel, else socials. */
 export function platformWatchLinks(): Record<VideoPlatform, string> {
   const social = (icon: string) => SITE.socials.find((s) => s.icon === icon)?.url || "";
+  /* Hidden channel: main field holds a livestream link only, so channel doors
+     follow the hidden Recent-services channel, never a @handle in the field. */
+  const hidden = String((LIVE as any).recentChannel || "@twocorg");
   return {
     youtube:
-      watchUrl({ platform: "youtube", youtubeId: parseYoutubeId(LIVE.youtubeChannel) || LIVE.youtubeId }) ||
-      youtubeChannelUrl(LIVE.youtubeChannel) ||
+      watchUrl({ platform: "youtube", youtubeId: parseYoutubeId(LIVE.youtubeChannel) || (LIVE as any).youtubeId }) ||
+      youtubeChannelUrl(hidden) ||
       social("youtube"),
     facebook: LIVE.facebookUrl || social("facebook"),
     upload: "",
@@ -1531,20 +1594,20 @@ export function WatchCards() {
         const href = platform ? links[platform] : "";
         /* A door card names the door it opens. */
         const named = platform
-          ? platformDoorName(platform === "youtube" ? youtubeChannelUrl(LIVE.youtubeChannel) || href : href)
+          ? platformDoorName(platform === "youtube" ? youtubeChannelUrl(hidden) || href : href)
           : "";
-       return (
-         <Reveal key={w.label + i} delay={i * 50}>
-           <Card className={"watch-card" + (platform ? " watch-card--platform" : "")}>
-             <h3>{tx(w.label)}</h3>
+        return (
+          <Reveal key={w.label + i} delay={i * 50}>
+            <Card className={"watch-card" + (platform ? " watch-card--platform" : "")}>
+              <span className="watch-card__icon">
+                <Icon name={w.icon} size={22} />
+              </span>
               <h3>{tx(w.label)}</h3>
-              {/* No attached icon: the card is text-only. An empty YouTube link
-                  still reads @twocorg here (static draft for the empty field). */}
-              <p>{named || tx(w.value) || "@twocorg"}</p>
-             {platform && href && (
-               <Btn size="sm" variant="ghost" href={href} iconRight="external">
-                 {ct("auto.live.db942c55e9ec899c")}
-                 {platformLabel(platform)}
+              <p>{named || tx(w.value)}</p>
+              {platform && href && (
+                <Btn size="sm" variant="ghost" href={href} iconRight="external">
+                  {ct("auto.live.db942c55e9ec899c")}
+                  {platformLabel(platform)}
                 </Btn>
               )}
             </Card>
