@@ -13,7 +13,7 @@ import { useLiveStream, liveTarget, guestTarget, isGuestTargetUrl, facebookTarge
 import { PinnedLivePlayer } from "../components/PinnedPlayer";
 import { readPinnedFromLiveSection, writeCachedPinned, readCachedPinned, pinIsNewer } from "../lib/pinnedLive";
 import { useLibrary } from "../lib/collections";
-import { useRecentServices, designatedFallback, seedRecentService, askForRecentServices } from "../lib/recentstreams";
+import { useRecentServices, designatedFallback } from "../lib/recentstreams";
 import { Badge, Btn, Icon, IconBtn, Modal, Notice, Reveal, Rich, Section, SectionHeading, Textarea } from "../components/ui";
 import { PageHead } from "../components/layout";
 import { LiveWaiting } from "../components/liveclock";
@@ -394,29 +394,30 @@ export function WatchLive() {
   const pastCards = replays.filter((s) => s.id !== latest?.id && !fallbackIds.has(s.id)).slice(0, past);
   const platformLinks = platformWatchLinks();
 
-  /* The still behind the waiting and ended screens (office asked): the ended
-     screen shows the exact last ended livestream that moved to Recent
-     services — the first visible card in the list below (take-offs and
-     curated messages excluded, same as the list). A just-ended broadcast
-     seeds itself to the top of that list the moment it ends (see the
-     seeding effect above), so the still and the list always agree on the
-     same service. When the list itself is empty the chain falls back in
-     order: the just-ended broadcast's own frame, then the church's last
-     previous service standing in by itself (@twocorg's latest thumbnail
-     even before any read settles), then the newest messages, then the
-     generic still. Never blank: the chain always ends on the latest baked
-     previous thumbnail. */
+  /* The still behind the waiting and ended screens (note 133): the ended
+     screen shows exactly what Recent services shows — the first visible
+     card in the list below (take-offs and curated messages excluded, same
+     as the list), or the first fallback message the section itself renders
+     when the read list is empty — so the still and the list always agree.
+     Nothing else may stand in: no ended-broadcast frame (a just-ended
+     video YouTube has not published yet is not in Recent services), no raw
+     read item the list hides, no sermon or hero while the section has
+     cards. Only when the section itself is empty does the chain fall back:
+     the latest message still, else the hero — else the ended broadcast's
+     own frame as a last resort before the designated channel's last
+     previous service standing in by itself (note 372 — @twocorg's latest
+     thumbnail even before any read settles). Never blank: the chain always
+     ends on the latest baked previous thumbnail. */
   const bakedLatestThumb = designatedFallback().items[0]?.thumb || "https://i.ytimg.com/vi/dcCt75FMm6o/hqdefault.jpg";
   const endedRecentThumb = recentItems[0]?.thumb || "";
   const endedFallbackThumb = (recentFallback[0] && sermonThumb(recentFallback[0])) || "";
   const endedFrame = (airForTarget.endedAt && airForTarget.videoId && airForTarget.platform !== "facebook" ? youtubeThumb(airForTarget.videoId) : "");
   const cover =
     endedRecentThumb ||
-    endedFrame ||
-    bakedLatestThumb ||
     endedFallbackThumb ||
     (latest && sermonThumb(latest)) ||
     img("watch-live") ||
+    endedFrame ||
     bakedLatestThumb;
 
   /* which platforms the office has actually configured (the stream that is on
@@ -451,29 +452,6 @@ export function WatchLive() {
   const graceRef = useRef<VideoSource | null>(null);
   useEffect(() => {
     if (streaming && watchable) graceRef.current = freshSource;
-  });
-  /* The ended still is the service that just moved to recents (office asked):
-     while the main broadcast is live, remember its video + headline; the
-     moment it ends by itself (no Stop press — detection only), seed it to the
-     top of Recent services at once, so the ended screen below paints the
-     exact last ended livestream's own thumbnail. A guest ending never seeds:
-     the still and the list stay main-owned. Runs once per ending (the seeded
-     id marks it), and the office Stop path seeding straight is untouched. */
-  const lastMainRef = useRef({ videoId: "", title: "" });
-  const seededEndRef = useRef("");
-  useEffect(() => {
-    if (screenAir.state === "live" && !guestLive && (screenAir as any).videoId) {
-      lastMainRef.current = { videoId: String((screenAir as any).videoId || ""), title: String((screenAir as any).title || "") };
-    }
-  });
-  useEffect(() => {
-    if (screenAir.state !== "off" || guestScreen) return;
-    const ended = lastMainRef.current;
-    if (!ended.videoId || seededEndRef.current === ended.videoId) return;
-    seededEndRef.current = ended.videoId;
-    try { seedRecentService(ended.videoId, ended.title); } catch {}
-    try { askForRecentServices(); } catch {}
-    lastMainRef.current = { videoId: "", title: "" };
   });
   const liveSource: VideoSource = offFresh && graceRef.current ? graceRef.current : freshSource;
   const youtubeLink = hasFast

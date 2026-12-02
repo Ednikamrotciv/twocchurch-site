@@ -119,10 +119,8 @@ export async function bakeRecent(rootDir) {
   } catch { /* no seed yet — one is written below */ }
   const prevItems = prev && prev.recent && Array.isArray(prev.recent.items) ? prev.recent.items : [];
 
-  const published = await publishedChannel(rootDir);
-  /* Link-only field (update 8): empty watches the church, so an empty
-     published field still bakes @twocorg's latest uploads. */
-  const pasted = published || "@twocorg";
+  const pasted = await publishedChannel(rootDir);
+  if (!pasted) return { skipped: "no channel published yet", count: prevItems.length };
   const channelId = channelIdIn(pasted) || (await resolveChannelId(pasted).catch(() => ""));
   if (!channelId) return { skipped: "channel would not resolve", count: prevItems.length };
   const xml = await fetchText(`https://www.youtube.com/feeds/videos.xml?channel_id=${channelId}`).catch(() => "");

@@ -1533,18 +1533,18 @@ export function WatchCards() {
         const named = platform
           ? platformDoorName(platform === "youtube" ? youtubeChannelUrl(LIVE.youtubeChannel) || href : href)
           : "";
-        return (
-          <Reveal key={w.label + i} delay={i * 50}>
-            <Card className={"watch-card" + (platform ? " watch-card--platform" : "")}>
-              <span className="watch-card__icon">
-                <Icon name={w.icon} size={22} />
-              </span>
+       return (
+         <Reveal key={w.label + i} delay={i * 50}>
+           <Card className={"watch-card" + (platform ? " watch-card--platform" : "")}>
+             <h3>{tx(w.label)}</h3>
               <h3>{tx(w.label)}</h3>
-              <p>{named || tx(w.value)}</p>
-              {platform && href && (
-                <Btn size="sm" variant="ghost" href={href} iconRight="external">
-                  {ct("auto.live.db942c55e9ec899c")}
-                  {platformLabel(platform)}
+              {/* No attached icon: the card is text-only. An empty YouTube link
+                  still reads @twocorg here (static draft for the empty field). */}
+              <p>{named || tx(w.value) || "@twocorg"}</p>
+             {platform && href && (
+               <Btn size="sm" variant="ghost" href={href} iconRight="external">
+                 {ct("auto.live.db942c55e9ec899c")}
+                 {platformLabel(platform)}
                 </Btn>
               )}
             </Card>

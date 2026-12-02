@@ -1398,15 +1398,13 @@ export function RecentServicesPanel() {
   };
   const putBack = (id: string) => writeHidden(hiddenIds.filter((x) => x !== id));
 
-  /* One tap back to the church's channel (link-only field, update 8): the
-     field normally stays EMPTY — empty watches @twocorg by itself — so this
-     clears whatever handle or debugging channel a restore re-put, kept dirty
-     so Review shows it and Publish carries it. A pasted livestream link is
-     kept as the office left it. */
+  /* One tap back to the church's channel (note 346): restores carry
+     debugging channels otherwise, and the recents follow the published
+     channel — so the wrong list stays until a @twocorg publish moves it. */
   const resetChannel = () => {
     const latest = cms.getDraft().live || {};
-    cms.setSectionValue("live", { ...latest, youtubeChannel: "" });
-    fireToast("Channel cleared — empty watches @twocorg by itself. Review and publish to put it live.", "success");
+    cms.setSectionValue("live", { ...latest, youtubeChannel: "@twocorg" });
+    fireToast("Channel reset to @twocorg — Review and publish to put it live. The old list clears out as @twocorg's services arrive.", "success");
   };
   const when = (it: any) => (it.at ? fmtDate(new Date(it.at), "long") : it.ago || "Recently");
 
@@ -1425,9 +1423,9 @@ export function RecentServicesPanel() {
         <Notice icon="alert" tone="gold">
           This list follows {live.youtubeChannel ? live.youtubeChannel : "no channel"} — not the church's channel.{" "}
           <button type="button" className="admin__linkbtn" onClick={resetChannel}>
-            Clear it
+            Reset to @twocorg
           </button>{" "}
-          (empty watches @twocorg by itself) — then Review and publish to move every copy.
+          — then Review and publish to move every copy.
         </Notice>
       )}
 
@@ -1453,9 +1451,9 @@ export function RecentServicesPanel() {
           ))}
         </ul>
       ) : (
-        <p className="muted">
-          {!channelSet
-            ? "Paste the channel above (the YouTube channel the page watches) and the finished services appear here by themselves."
+       <p className="muted">
+         {!channelSet
+            ? "Watching @twocorg — the draft keeps @twocorg when the link above is cleared, and the finished services appear here by themselves."
             : reading
             ? `Reading ${cleanedChannel}'s previous lives…`
             : "No previous lives on this channel yet — they appear here as services finish."}
@@ -2832,7 +2830,7 @@ export function ToolsPage() {
           ? ` ${poisonedList.length} uploaded ${poisonedList.length === 1 ? "file was" : "files were"} blank pages inside the backup itself (taken while those uploads were missing), so they were skipped and your current photos were kept — re-upload them to fill the blanks (${poisonedList.slice(0, 3).join(", ")}${poisonedList.length > 3 ? "…" : ""}).`
           : "";
         const chanBit = res.channelMoved
-          ? ` Channel in the backup was ${res.channelMoved} — cleared (empty watches the church; paste a livestream link back in the Live stream console if that was intentional).`
+          ? ` Channel in the backup was ${res.channelMoved} — reset to @twocorg (the static draft for the empty field; paste a livestream link back in the Live stream console if that was intentional).`
           : "";
         const guestBit = res.guestCleared
           ? ` Guest channel in the backup was ${res.guestCleared} — cleared, since every update arrives with an empty guest slot (paste it back in the Live stream console if that event is still on).`

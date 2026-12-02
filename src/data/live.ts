@@ -57,13 +57,10 @@ export const LIVE = {
   /** Deprecated fallback (hidden from the drawer): older publishes stored the
       livestream link here. The main/guest channel fields take links now. */
   youtubeId: "",
-  /** Link-only channel field (update 8): normally EMPTY — empty watches the
-      church (@twocorg) by itself, so no handle ever sits in the field. The
-      office only types here to play a different address, or pastes a
-      livestream link to play exactly that video. Fresh copies, fallback bakes
-      and readers with no published words yet watch the church with nothing
-      typed — never nothing, never a debugging channel. */
-  youtubeChannel: "",
+  /** The church's YouTube channel (handle, id or link); the office types it in the console (note 112).
+      Shipped as the church's own address (note 329) so every fresh copy, every fallback bake and every
+      reader with no published words yet watches @twocorg — never nothing, never a debugging channel. */
+  youtubeChannel: "@twocorg",
   /** A temporary guest channel (note 380): a one-off livestream from another
       address. Empty unless the office sets it. It plays while IT is live,
       never reaches Recent services, and the site returns to youtubeChannel

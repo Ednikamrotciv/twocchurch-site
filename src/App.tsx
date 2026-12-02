@@ -52,8 +52,8 @@ const Admin = React.lazy(
     import("./pages/Admin").then((m) => ({ default: m.Admin })),
   ),
 );
-const AppSafeFrame = SafeFrame as unknown as React.ComponentType<{
-  children: React.ReactNode;
+const SafeFrameComponent = SafeFrame as unknown as React.ComponentType<{
+  children?: React.ReactNode;
 }>;
 
 /* Explicit local preview only (?maintenance=1): the office's way to see the
@@ -229,13 +229,13 @@ export function App() {
     return (
       <>
         {/* Never a loader page: nothing flashes while the admin chunk arrives —
-          the site shell stays on scre171en, and a crash inside it lands on the
+            the site shell stays on screen, and a crash inside it lands on the
             error card — not a white page. */}
-        <AppSafeFrame>
+        <SafeFrameComponent>
           <React.Suspense fallback={null}>
             <Admin />
           </React.Suspense>
-        </AppSafeFrame>
+        </SafeFrameComponent>
         <LangAsk />
       </>
     );
@@ -369,9 +369,9 @@ function SiteApp() {
       {previewing && <PreviewBanner />}
       <Header />
       <main id="main" key={to}>
-        <AppSafeFrame>
+        <SafeFrameComponent>
           <React.Suspense fallback={null}>{page}</React.Suspense>
-        </AppSafeFrame>
+        </SafeFrameComponent>
       </main>
       <Footer />
       <ScrollTop />

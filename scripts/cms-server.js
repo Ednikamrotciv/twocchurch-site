@@ -980,10 +980,10 @@ function setSection(id, value) {
 
 loadState();
 
-/* A stored handle clears once, on the first boot of this update, on every copy that runs
+/* A stored handle resets to @twocorg once, on the first boot of this update, on every copy that runs
    it — no reset tap, no retype, and restoring it must not re-put a handle in
-   the field. A pasted livestream link is kept exactly as it was. Empty stays empty (fresh copies read
-   the church fallback by themselves), and the
+   the field. A pasted livestream link is kept exactly as it was. Empty becomes @twocorg
+   (the static draft for the empty field; fresh copies read the church by themselves), and the
    CH_READY flag above means a later intentional edit is never touched. No
    stamp, no rev bump, no publish: the office still publishes to bless the
    update, and that publish refreshes the recents from @twocorg. */
@@ -995,8 +995,8 @@ try {
     if (readyObj && typeof readyObj === "object" && !Array.isArray(readyObj)) {
       var readyCh = String(readyObj.youtubeChannel || "").trim().replace(/@@+/g, "@").replace(/\s+/g, "");
       var readyIsLink = /(?:[?&]v=|youtu\.be\/|youtube\.com\/(?:live|embed|shorts|watch|v)\/)[\w-]{11}/.test(readyCh) || /^[\w-]{11}$/.test(readyCh);
-      if (readyCh && !readyIsLink) {
-        readyObj.youtubeChannel = "";
+      if (!readyCh || (readyCh && !readyIsLink && readyCh !== "@twocorg")) {
+        readyObj.youtubeChannel = "@twocorg";
         setSection("live", JSON.stringify(readyObj));
       }
     }
@@ -1069,12 +1069,12 @@ try {
         var touched414 = false;
         var ch414raw = String(live414.youtubeChannel || "").trim().replace(/@@+/g, "@").replace(/\s+/g, "");
         var ch414IsLink = /(?:[?&]v=|youtu\.be\/|youtube\.com\/(?:live|embed|shorts|watch|v)\/)[\w-]{11}/.test(ch414raw) || /^[\w-]{11}$/.test(ch414raw);
-        if (!ch414raw) { /* empty watches the church — stays empty */ }
-        else if (!ch414IsLink) { live414.youtubeChannel = ""; touched414 = true; }
+        if (!ch414raw) { live414.youtubeChannel = "@twocorg"; touched414 = true; }
+        else if (!ch414IsLink && ch414raw !== "@twocorg") { live414.youtubeChannel = "@twocorg"; touched414 = true; }
         else if (ch414raw !== String(live414.youtubeChannel || "")) { live414.youtubeChannel = ch414raw; touched414 = true; }
         if (touched414) setSection("live", JSON.stringify(live414));
       } else if (SECTIONS.live === undefined) {
-        try { setSection("live", JSON.stringify({ youtubeChannel: "" })); } catch (e2) {}
+        try { setSection("live", JSON.stringify({ youtubeChannel: "@twocorg" })); } catch (e2) {}
       }
     } catch (e) {
       /* a broken live section is the restore's work, not ours */

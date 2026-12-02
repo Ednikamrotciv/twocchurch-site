@@ -6321,11 +6321,11 @@ function clearPhantomDirty() {
 /** The update itself moves stored words to @twocorg (note 352) — a draft the
     office saved before that still names the old handle. An untouched live
     section follows the published words here; the office's own edits always
-    win (dirty.live returns early), so the channel stays editable. Link-only
-    fields (update 8): a bare handle in an untouched draft clears to empty —
-    empty watches the church, so no handle ever sits in the field. A pasted
-    link is kept exactly as the office left it. Runs on read, persists only
-    when something actually moved, never notifies. */
+    win (dirty.live returns early), so the channel stays editable. Cleared
+    links retain @twocorg as the draft — @twocorg is the static draft for the
+    empty field, so the field never sits blank. A pasted link is kept exactly
+    as the office left it. Runs on read, persists only when something actually
+    moved, never notifies. */
 function healDraftChannel() {
   try {
     if (!draft || dirty.live) return;
@@ -6343,9 +6343,12 @@ function healDraftChannel() {
     try {
       const dLive = (draft as any)?.live;
       if (dLive && typeof dLive === "object" && !Array.isArray(dLive)) {
-        const cur = String(dLive.youtubeChannel || "");
-        if (cur && !parseYoutubeId(cur)) {
-          (draft as any).live = { ...dLive, youtubeChannel: "" };
+        const cur = String(dLive.youtubeChannel || "").trim();
+        if (!cur) {
+          (draft as any).live = { ...dLive, youtubeChannel: "@twocorg" };
+          persistDraft();
+        } else if (!parseYoutubeId(cur) && cur !== "@twocorg") {
+          (draft as any).live = { ...dLive, youtubeChannel: "@twocorg" };
           persistDraft();
         }
       }
@@ -6658,6 +6661,9 @@ export function setSectionValue(sectionId: string, value: any) {
   if (sectionId === "live" && value && typeof value === "object" && typeof value.youtubeChannel === "string") {
     const clean = cleanChannelInput(value.youtubeChannel);
     if (clean !== value.youtubeChannel) value = { ...value, youtubeChannel: clean };
+    /* A cleared link retains @twocorg as the draft — @twocorg is the static
+       draft for the empty field, so the field never sits blank. */
+    if (String(value.youtubeChannel || "").trim() === "") value = { ...value, youtubeChannel: "@twocorg" };
   }
   /* The temporary guest pastes clean too (note 380): a doubled "@" or stray
      spaces can never point the guest slot at nothing either. */
@@ -7298,9 +7304,9 @@ export async function importBackup(text: string): Promise<ImportResult> {
     const rl = (draft as any)?.live;
     if (rl && typeof rl === "object" && !Array.isArray(rl)) {
       const rc = String(rl.youtubeChannel || "").trim().replace(/@@+/g, "@").replace(/\s+/g, "");
-      if (rc && !parseYoutubeId(rc)) {
+      if ((!rc || !parseYoutubeId(rc)) && rc !== "@twocorg") {
         channelMoved = String(rl.youtubeChannel || "");
-        (draft as any).live = { ...rl, youtubeChannel: "" };
+        (draft as any).live = { ...rl, youtubeChannel: "@twocorg" };
       }
       const rg = String((draft as any)?.live?.externalYoutubeChannel || "");
       if (rg) {

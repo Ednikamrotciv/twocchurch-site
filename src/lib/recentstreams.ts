@@ -78,10 +78,7 @@ function channelPageUrl(): string {
     the feed exactly like the church's. */
 export function publishedChannelId(): string {
   const pasted = cleanChannelInput(LIVE.youtubeChannel);
-  /* Link-only field (update 8): empty watches the church, so an empty field
-     reads as the church id — recents, bakes and gates keep following @twocorg
-     with nothing typed. */
-  if (!pasted) return designatedChannelId("@twocorg");
+  if (!pasted) return "";
   const direct = channelIdIn(pasted);
   if (direct) return direct;
   try {
@@ -644,20 +641,14 @@ export function designatedFallback(): RecentServices {
      lives no code can ship) the live read and the shipped bake fill the
      card instead. */
   if (!designated || designated !== designatedChannelId("@twocorg")) return { ...EMPTY };
-  /* Latest six, distinct (office asked): the baked rows carry repeat uploads
-     of the same service — fold them here so the first paint already shows
-     six different services, newest first. */
-  const baked = DESIGNATED_FALLBACK_ITEMS.map((it) => ({
-    videoId: it.videoId,
-    title: it.title,
-    at: it.at,
-    ago: "",
-    thumb: `https://i.ytimg.com/vi/${it.videoId}/hqdefault.jpg`,
-  }));
-  const folded = collapseSameMessage(baked, DESIGNATED_FALLBACK_AT);
-  folded.sort((a, b) => (Number(b.at) || 0) - (Number(a.at) || 0));
   return {
-    items: folded,
+    items: DESIGNATED_FALLBACK_ITEMS.map((it) => ({
+      videoId: it.videoId,
+      title: it.title,
+      at: it.at,
+      ago: "",
+      thumb: `https://i.ytimg.com/vi/${it.videoId}/hqdefault.jpg`,
+    })),
     at: DESIGNATED_FALLBACK_AT,
     channelId: designated,
   };
@@ -698,14 +689,7 @@ export function readRecentServices(): RecentServices {
        cards go, except a fresh just-ended seed still waiting on YouTube. */
     .filter((it) => !designated || Number(it.at) > 0 || (it.seeded && now - it.seeded < SEED_MAX_MS));
   if (!items.length) return designatedFallback();
-  /* Latest six, distinct (office asked): fold same-headline near-date uploads
-     to one on read too, newest first — so an older duplicate cache clears on
-     sight instead of waiting on a fresh read. Seeds (a just-ended service
-     still publishing) always stay on top. */
-  const readSeeds = items.filter((it) => it.seeded);
-  const readRest = collapseSameMessage(items.filter((it) => !it.seeded), now);
-  readRest.sort((a, b) => (Number(b.at) || 0) - (Number(a.at) || 0));
-  return { items: [...readSeeds, ...readRest], at: Number(cached.at) || 0, channelId: String(cached.channelId || "") };
+  return { items, at: Number(cached.at) || 0, channelId: String(cached.channelId || "") };
 }
 
 function saveRecentServices(next: RecentServices) {
@@ -748,10 +732,6 @@ export function applyBakedRecent(seed: unknown) {
       if (fresh.length >= KEEP) break;
     }
     if (!fresh.length) return;
-    /* Latest six, distinct (office asked): same-headline near-date uploads
-       (e.g. a service published 2–3 times) fold to one before the list is
-       kept, newest first — so the bake never paints the same service twice. */
-    const collapsed = collapseSameMessage(fresh, at || Date.now()).sort((a, b) => (Number(b.at) || 0) - (Number(a.at) || 0));
     /* Only the published channel's own bake paints: a bake stamped for another
        channel (built while the field named a guest or a debugging handle)
        never reaches the card. Unstamped older bakes cannot be judged and
@@ -760,9 +740,9 @@ export function applyBakedRecent(seed: unknown) {
       const bakedFor = String(raw.channelId || "");
       if (bakedFor && bakedFor !== publishedChannelId()) return;
     }
-    const known = new Set(collapsed.map((it) => it.videoId));
+    const known = new Set(fresh.map((it) => it.videoId));
     const seeds = current.items.filter((it) => it.seeded && !known.has(it.videoId));
-    saveRecentServices({ items: [...seeds, ...collapsed].slice(0, KEEP), at: at || Date.now(), channelId: String(raw.channelId || "") });
+    saveRecentServices({ items: [...seeds, ...fresh].slice(0, KEEP), at: at || Date.now(), channelId: String(raw.channelId || "") });
   } catch {
     /* a bad bake never blanks a good list */
   }
