@@ -7,7 +7,16 @@ import { Badge, Btn, Card, Empty, Eyebrow, Icon, Reveal, Rich, Section, SectionH
 import { PageHead } from "../components/layout";
 import { SearchBox, SermonCard, VideoPlayer, WatchCards } from "../components/blocks";
 import { fmtDate, fmtDuration, zonedParts, tidyCount } from "../lib/store";
+import { useCmsVersion } from "../lib/cms";
 import { NewsletterForm } from "../components/blocks";
+
+/** FIX: minutes from a duration string without crashing on missing/malformed values. */
+function sermonMins(durationText: unknown): number {
+  const parts = String(durationText || "").split(":").map(Number);
+  if (parts.some((n) => !Number.isFinite(n))) return 0;
+  if (parts.length === 3) return parts[0] * 60 + parts[1];
+  return parts[0] || 0;
+}
 
 export function Sermons() {
   const [speaker, setSpeaker] = useState("all");
@@ -15,7 +24,9 @@ export function Sermons() {
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<"newest" | "longest" | "shortest" | "title">("newest");
 
-  const all = sermonsNewestFirst();
+  /* FIX: re-render when the office publishes (CMS mutates SERMONS in place) + never crash on an empty archive. */
+  const cmsVersion = useCmsVersion();
+  const all = useMemo(() => sermonsNewestFirst(), []);
   const featured = all[0];
 
   const results = useMemo(() => {
@@ -30,18 +41,17 @@ export function Sermons() {
     });
     list = [...list].sort((a, b) => {
       if (sort === "title") return a.title.localeCompare(b.title);
-      const da = a.durationText.split(":").map(Number);
-      const db = b.durationText.split(":").map(Number);
-      const mins = (x: number[]) => (x.length === 3 ? x[0] * 60 + x[1] : x[0]);
-      return sort === "longest" ? mins(db) - mins(da) : sort === "shortest" ? mins(da) - mins(db) : newestFirst(a, b);
+      /* FIX: safe duration compare (missing durationText used to throw on .split). */
+      const da = sermonMins(a.durationText);
+      const db = sermonMins(b.durationText);
+      return sort === "longest" ? db - da : sort === "shortest" ? da - db : newestFirst(a, b);
     });
     return list;
-  }, [all, speaker, year, q, sort]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [all, speaker, year, q, sort, cmsVersion]);
 
-  const totalMinutes = SERMONS.reduce((n, s) => {
-    const p = s.durationText.split(":").map(Number);
-    return n + (p.length === 3 ? p[0] * 60 + p[1] : p[0]);
-  }, 0);
+  /* FIX: safe total (missing durationText used to throw). */
+  const totalMinutes = SERMONS.reduce((n, s) => n + sermonMins(s.durationText), 0);
 
   return (
     <>
@@ -61,6 +71,11 @@ export function Sermons() {
         }
       />
 
+      {!featured ? (
+        <Section className="sermon-featured">
+          <Empty icon="search" title={ct("sermons.empty.title")} text={ct("sermons.empty.text")} />
+        </Section>
+      ) : (
       <Section className="sermon-featured">
         <SectionHeading eyebrow={ct("sermons.featured.eyebrow")} title={tx(featured.title)} lede={`${featured.speaker} · ${fmtDate(sermonDate(featured), "long")}${featured.durationText ? ` · ${tx(featured.durationText)}` : ""}`} />
         <div className="sermon-featured__grid">
@@ -68,9 +83,9 @@ export function Sermons() {
           <Card className="sermon-featured__side">
             {featured.scripture && <Badge accent="gold">{featured.scripture}</Badge>}
             {featured.summary && <p>{tx(featured.summary)}</p>}
-            {featured.points.length > 0 && (
+            {((featured as any).points || []).length > 0 && (
               <ul className="tick-list tick-list--compact">
-                {featured.points.map((p) => (
+                {((featured as any).points || []).map((p: string) => (
                   <li key={p}>
                     <Icon name="check" size={16} />
                     <span>{tx(p)}</span>
@@ -85,6 +100,7 @@ export function Sermons() {
           </Card>
         </div>
       </Section>
+      )}
 
       <Section tone="raised">
         <SectionHeading eyebrow={ct("sermons.archive.eyebrow")} title={ct("sermons.archive.title")} />

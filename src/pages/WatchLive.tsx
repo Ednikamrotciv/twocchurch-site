@@ -749,7 +749,7 @@ export function WatchLive() {
                    check at once via the visibility watcher above. When the
                    live ends it hides with the screen (onAirNow false) — no
                    dead button under the ended screen. */}
-                {available.includes("youtube") && (onAirNow || hasFast) && (
+                {available.includes("youtube") && (onAirNow || hasFast) && !!youtubeLink && (
                   <Btn variant="crimson" icon="youtube" href={youtubeLink}>
                     {ct("live.watch.button1")}
                   </Btn>
@@ -798,7 +798,8 @@ export function WatchLive() {
                     }
                   >
                     {ct("auto.live.d4d3f2fff83ddffe")}</Btn>
-                  <Btn variant="ghost" icon="headphones" href={SITE.socials[0].url}>
+                  /* FIX: SITE.socials[0] is undefined when the office clears socials in the CMS — optional chain keeps the button from crashing the page. */
+                  <Btn variant="ghost" icon="headphones" href={SITE.socials[0]?.url || "/contact"}>
                     {ct("auto.live.119262a1855436a8")}</Btn>
                 </div>
               </>

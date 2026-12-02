@@ -375,16 +375,30 @@ export function parseSermonDate(value?: string): Date | null {
 }
 
 export function sermonDate(sermon: Sermon, now = new Date()): Date {
-  const fixed = parseSermonDate(sermon?.date);
-  if (fixed) return fixed;
-  const tz = siteTimezone();
-  const today = zonedParts(now, tz);
-  return zonedTimeToUtc(today.year, today.month, today.day - today.weekday - (sermon?.weeksAgo || 0) * 7, 11, 30, tz);
+  /* FIX: a CMS record with a bad date/weeksAgo used to throw Invalid Date into zonedParts -> RangeError crash on Sermons/SermonDetail/WatchLive. Always return a valid Date. */
+  try {
+    const fixed = parseSermonDate(sermon?.date);
+    if (fixed && !Number.isNaN(fixed.getTime())) return fixed;
+    const tz = siteTimezone();
+    const today = zonedParts(now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date(), tz);
+    const weeks = Number((sermon as any)?.weeksAgo);
+    const weeksAgo = Number.isFinite(weeks) && weeks >= 0 ? Math.floor(weeks) : 0;
+    const d = zonedTimeToUtc(today.year, today.month, today.day - today.weekday - weeksAgo * 7, 11, 30, tz);
+    if (d instanceof Date && !Number.isNaN(d.getTime())) return d;
+  } catch {}
+  return new Date();
 }
 
 export function sermonPublishTime(s: Sermon): number {
+  /* FIX: CMS can store publishedAt as a numeric string — accept it instead of dropping to the date. */
   const t = (s as any)?.publishedAt;
-  return typeof t === "number" && isFinite(t) ? t : sermonDate(s).getTime();
+  const n = typeof t === "number" ? t : typeof t === "string" && t.trim() !== "" ? Number(t) : NaN;
+  if (Number.isFinite(n)) return n;
+  try {
+    const d = sermonDate(s).getTime();
+    if (Number.isFinite(d)) return d;
+  } catch {}
+  return 0;
 }
 
 export function sermonRank(s: Sermon): number {

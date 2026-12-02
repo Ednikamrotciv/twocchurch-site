@@ -9,7 +9,7 @@
  */
 
 import React, { useMemo, useRef } from "react";
-import { parseYoutubeId } from "../lib/embed";
+import { parseYoutubeId, EMBED_REFERRER_POLICY } from "../lib/embed";
 
 export function PinnedLivePlayer({
   videoId,
@@ -103,6 +103,7 @@ export function PinnedLivePlayer({
       >
         <iframe
           ref={frameRef}
+          referrerPolicy={EMBED_REFERRER_POLICY}
           title={shown}
           src={src}
           style={{ position: "absolute", inset: 0, width: "100%", height: "100%", border: 0 }}

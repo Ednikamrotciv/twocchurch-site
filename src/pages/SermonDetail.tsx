@@ -24,7 +24,13 @@ export function sermonPlatformIcon(platform?: string): string {
 
 export function SermonDetail() {
   const { path } = useRoute();
-  const id = decodeURIComponent(path.split("/")[2] || "");
+  /* FIX: a shared link can carry a stray "%" (chat apps / email) — decodeURIComponent throws URIError and took the whole page to the error card. */
+  let id = "";
+  try {
+    id = decodeURIComponent(path.split("/")[2] || "");
+  } catch {
+    try { id = String(path.split("/")[2] || ""); } catch { id = ""; }
+  }
   const sermon = sermonById(id);
   const { saved, watched, notes, toggleSaved, markWatched, setNote } = useLibrary();
   const [tab, setTab] = useState<"notes" | "discussion" | "transcript">("notes");
@@ -38,6 +44,11 @@ export function SermonDetail() {
 
   if (!sermon) return <NotFound />;
 
+  /* FIX: a CMS write-up missing points/questions/tags (undefined) crashed .length/.map on this page. Normalize once. */
+  const points: string[] = Array.isArray((sermon as any).points) ? (sermon as any).points : [];
+  const questions: string[] = Array.isArray((sermon as any).questions) ? (sermon as any).questions : [];
+  const tags: string[] = Array.isArray((sermon as any).tags) ? (sermon as any).tags : [];
+
   const isSaved = saved.includes(sermon.id);
   const isWatched = watched.includes(sermon.id);
   const date = sermonDate(sermon);
@@ -49,9 +60,9 @@ export function SermonDetail() {
     `Preached ${fmtDate(date, "long")}${sermon.scripture ? ` · ${sermon.scripture}` : ""}`,
     "",
     ...(sermon.summary ? [ct("auto.sermon.0355b78f49f341e6"), tx(sermon.summary), ""] : []),
-    ...(sermon.points.length ? [ct("auto.sermon.c93f82d73d378fbe"), ...sermon.points.map((p, i) => `${i + 1}. ${tx(p)}`), ""] : []),
-    ...(sermon.questions.length
-      ? [ct("auto.sermon.95a2d90e3fe12937"), ...sermon.questions.map((q, i) => `${i + 1}. ${tx(q)}`), ""]
+    ...(points.length ? [ct("auto.sermon.c93f82d73d378fbe"), ...points.map((p, i) => `${i + 1}. ${tx(p)}`), ""] : []),
+    ...(questions.length
+      ? [ct("auto.sermon.95a2d90e3fe12937"), ...questions.map((q, i) => `${i + 1}. ${tx(q)}`), ""]
       : []),
     ct("auto.sermon.98c6c3bb89ddea4a", { "v0": sermonWatchUrl(sermon) }),
     "",
@@ -110,7 +121,7 @@ export function SermonDetail() {
                 <p className="lede muted">
                   {ct("auto.sermon.1dd7203c8cd5c18d")}</p>
               )}
-              <TagList tags={sermon.tags.map((t) => tx(t))} />
+              <TagList tags={tags.map((t) => tx(t))} />
             </div>
 
             <div className="sermon-tabs">
@@ -128,10 +139,10 @@ export function SermonDetail() {
 
               {tab === "notes" && (
                 <div className="sermon-notes">
-                  <h3>{ct("sermon.points.title")}</h3>
-                  {sermon.points.length > 0 ? (
+                  <h3>{ct("points.title")}</h3>
+                  {points.length > 0 ? (
                     <ol className="numbered">
-                      {sermon.points.map((p) => (
+                      {points.map((p) => (
                         <li key={p}>{tx(p)}</li>
                       ))}
                     </ol>
@@ -169,10 +180,10 @@ export function SermonDetail() {
 
               {tab === "discussion" && (
                 <div className="sermon-notes">
-                  <h3>{ct("sermon.questions.title")}</h3>
-                  {sermon.questions.length > 0 ? (
+                  <h3>{ct("questions.title")}</h3>
+                  {questions.length > 0 ? (
                     <ol className="numbered">
-                      {sermon.questions.map((q) => (
+                      {questions.map((q) => (
                         <li key={q}>{tx(q)}</li>
                       ))}
                     </ol>

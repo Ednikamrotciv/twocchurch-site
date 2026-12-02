@@ -320,6 +320,8 @@ export function VideoPlayer({
      only bare YouTube ids are verified. Autoplay never opens an unverified id. */
   const ytId = source?.platform === "facebook" || source?.platform === "upload" ? "" : parseYoutubeId(source?.youtubeId || "");
   const followId = live && source?.platform !== "facebook" && source?.platform !== "upload" ? String(source?.youtubeChannelId || "") : "";
+  /* FIX: sourceKey hoisted above first use (was TDZ crash: deps referenced it before declaration). */
+  const sourceKey = embedSrc(source, true);
   /* Frame remount key: bumped by the visitor retry and the office Reload —
      the iframe reloads in place, no page reload, stays on this site. */
   const [iframeKey, setIframeKey] = useState(0);
@@ -531,7 +533,6 @@ export function VideoPlayer({
      broadcast the site starts by itself the moment it goes live. Every live
      from a channel carries its sound. */
   const shown = tx(title);
-  const sourceKey = embedSrc(source, true);
   const src = liveVideoId ? embedSrc({ platform: "youtube", youtubeId: liveVideoId }, true) : sourceKey;
   /* Force-fresh address: after a repair the plain frame must load again, not
      repaint a cached blank — the dummy query makes each repair an address the
@@ -1587,6 +1588,8 @@ export function platformWatchLinks(): Record<VideoPlatform, string> {
 /** The "Ways to watch" row, shared by Watch live and the sermon archive (note 110). */
 export function WatchCards() {
   const links = platformWatchLinks();
+  /* FIX: `hidden` was referenced but never declared in this scope (ReferenceError crash on every page rendering WatchCards). */
+  const hidden = String((LIVE as any).recentChannel || "@twocorg");
   return (
     <div className="grid grid-4">
       {LIVE.watchOptions.map((w, i) => {
