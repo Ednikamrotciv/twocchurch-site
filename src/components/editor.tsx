@@ -184,7 +184,7 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
     }
     if (res.ok) {
       setPassword("");
-      fireToast("Welcome back — you are signed in.", "info");
+      fireToast("Welcome back.", "info");
       onDone?.();
       return;
     }
@@ -211,7 +211,7 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
       setNeedCode(false);
       setNeedQ("");
       setUseAnswer(false);
-      fireToast("Welcome back — you are signed in.", "info");
+      fireToast("Welcome back.", "info");
       onDone?.();
       return;
     }
@@ -251,7 +251,7 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
     if (res.ok) {
       setPassword("");
       setCode("");
-      fireToast("Welcome back — you are signed in.", "info");
+      fireToast("Welcome back.", "info");
       onDone?.();
       return;
     }
@@ -285,7 +285,7 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
       setConfirmPw("");
       setInviteName("");
       setInviteMode(false);
-      fireToast(`Welcome, ${res.name || "sub-admin"} — you are signed in.`, "info");
+      fireToast("Welcome.", "info");
       onDone?.();
       return;
     }
@@ -332,7 +332,7 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
       }
       setSubPw("");
       setSubMode(false);
-      fireToast(`Welcome back, ${res.role === "sub" ? res.name || "sub-admin" : "main admin"} — you are signed in.`, "info");
+      fireToast("Welcome back.", "info");
       onDone?.();
       return;
     }
@@ -581,7 +581,7 @@ function LiveSiteRow() {
     setBusy(true);
     try {
       const done = await cms.retryLiveNow();
-      const m = done ? "Live site updated with your publish." : "Still owed to the live site — retrying in the background.";
+      const m = done ? "Live site updated." : "Sending in background.";
       setMsg(m);
       fireToast(m, done ? "success" : "info");
     } catch {
@@ -648,6 +648,9 @@ export function Dashboard({
   }, [draft, state.version]);
 
   const live = (draft.announcements || []).filter((a: any) => a.active !== false);
+  /* Only deletions with a live Roll back button belong here — plain updates
+     like "Updated Branches" have nothing to undo, so they stay out. */
+  const undoable = (state.log || []).filter((e) => e?.rb && cms.rollbackHoursLeft(e.at) > 0);
 
   return (
     <div className="admin__page">
@@ -743,17 +746,17 @@ export function Dashboard({
         eyebrow="History"
         title="Recent activity"
         lede={
-          state.log.length
-            ? `The last ${state.log.length} activit${state.log.length === 1 ? "y" : "ies"} on the shared server.`
-            : "Nothing has happened from this console yet."
+          undoable.length
+            ? `The last ${undoable.length} deletion${undoable.length === 1 ? "" : "s"} — each can be put back within 72 hours.`
+            : "Deletions will appear here, each with a 72-hour Roll back button."
         }
       />
       <Card>
-        {state.log.length === 0 ? (
-          <p className="muted">Publishes, deletions, and admin changes will appear here, with what changed and who changed it.</p>
+        {undoable.length === 0 ? (
+          <p className="muted">Nothing to roll back. Deleted branches, uploads, and admin changes will appear here.</p>
         ) : (
           <ul className="admin__log">
-            {state.log.map((entry) => {
+            {undoable.map((entry) => {
               const isMain = entry.role !== "sub";
               const who = isMain ? "Admin" : entry.by || "Admin";
               const canDelete = state.role === "main";
@@ -792,7 +795,7 @@ export function Dashboard({
             })}
           </ul>
         )}
-        {state.log.length > 0 && state.role === "main" && <ClearLogButton />}
+        {undoable.length > 0 && state.role === "main" && <ClearLogButton />}
       </Card>
 
     </div>
@@ -819,7 +822,7 @@ function ClearLogButton() {
         setBusy(true);
         const res = await cms.clearLog();
         setBusy(false);
-        fireToast(res.ok ? "Publish history cleared. Recording starts fresh from your next publish." : `Could not clear history: ${res.error || "error"}`, res.ok ? "success" : "error");
+        fireToast(res.ok ? "History cleared." : "History clear failed.", res.ok ? "success" : "error");
       }}>
         {armed ? "Click again to confirm" : "Clear history"}
       </Btn>
@@ -848,11 +851,11 @@ function RollbackButton({ entry }: { entry: cms.LogEntry }) {
     setBusy(false);
     if (!res.ok && res.error === "expired") {
       setExpired(true);
-      fireToast("That rollback expired — the 72-hour window has passed.", "error");
+      fireToast("Rollback expired.", "error");
       return;
     }
     if (!res.ok) {
-      fireToast(`Could not roll back (${res.error || "error"}).`, "error");
+      fireToast("Rollback failed.", "error");
       return;
     }
     setArmed(false);
@@ -909,7 +912,7 @@ function HistoryDeleteButton({ entry }: { entry: cms.LogEntry }) {
         setBusy(true);
         const res = await cms.deleteLogEntry(entry);
         setBusy(false);
-        if (!res.ok) fireToast(`Could not delete that entry (${res.error || "error"}).`, "error");
+        if (!res.ok) fireToast("Delete failed.", "error");
       }}
     >
       <span className="admin__log-del-label">{busy ? "Deleting…" : armed ? "Confirm" : "Delete"}</span>
@@ -1163,7 +1166,7 @@ export function LiveTransportButtons() {
     } catch {}
     recheckLiveNow();
     askForRecentServices();
-    fireToast("Livestream reloaded — press Publish to send the fix to everyone watching.", "success");
+    fireToast("Livestream reloaded.", "success");
   };
 
   return (
@@ -1229,7 +1232,7 @@ export function GuestTransportButtons() {
   const play = () => {
     const latest = cms.getDraft().live || {};
     if (!String((latest as any).externalYoutubeChannel || "").trim()) {
-      fireToast("Type the guest channel or paste its link first — there is no guest to play.", "info");
+      fireToast("Enter guest link first.", "info");
       return;
     }
     const draftGuestChannelId = (() => {
@@ -1338,7 +1341,7 @@ export function GuestTransportButtons() {
     } catch {}
     recheckLiveNow();
     askForRecentServices();
-    fireToast("Guest stream reloaded — press Publish to send the fix to everyone watching.", "success");
+    fireToast("Guest stream reloaded.", "success");
   };
 
   return (
@@ -1626,14 +1629,14 @@ export function RecentServicesPanel() {
   };
   const takeOff = (id: string) => {
     writeHidden([...hiddenIds, id]);
-    fireToast("Taken off the site. Publish to make it hold for everyone.", "info");
+    fireToast("Removed. Publish to apply.", "info");
   };
   const putBack = (id: string) => writeHidden(hiddenIds.filter((x) => x !== id));
 
   /* Hidden channel needs no reset tap: it is fixed in code (@twocorg) and never
      visible. The main livestream-link field stays empty/a link — no @handle. */
   const resetChannel = () => {
-    fireToast("Recent services already follow the hidden church channel.", "info");
+    fireToast("Channel already set.", "info");
   };
   const when = (it: any) => (it.at ? fmtDate(new Date(it.at), "long") : it.ago || "Recently");
 
@@ -1923,9 +1926,9 @@ function DeleteUpload({ url, what, onGone }: { url: string; what: string; onGone
         if (trash) await cms.noteFileDelete(name, trash);
       } catch {}
       onGone();
-      fireToast(`${what} deleted from the office — publish to take it off the site.`, "success");
+      fireToast(`${what} deleted.`, "success");
     } catch (err) {
-      fireToast(err instanceof Error ? err.message : "It could not be deleted.", "error");
+      fireToast("Delete failed.", "error");
     }
     setBusy(false);
   };
@@ -1958,7 +1961,7 @@ async function retireReplacedUpload(prev: string, next: string, what: string): P
         if (trash) await cms.noteFileDelete(oldName, trash);
       } catch {}
     } catch {
-      fireToast(`The new ${what} is in place, but the old file could not be removed from the office.`, "error");
+      fireToast("Saved. Old file kept.", "error");
     }
   } catch {}
 }
@@ -1992,7 +1995,7 @@ export function PhotoUpload({ onDone, frame }: { onDone: (url: string) => void; 
       } catch {}
       onDone(url);
       fireToast(
-        forSlide ? "Picture fitted to the slide — publish to put it on the site." : "Photo ready — publish to put it on the site.",
+        forSlide ? "Slide picture set." : "Photo ready.",
         "success"
       );
     } catch (err) {
@@ -2046,7 +2049,7 @@ export function VideoUpload({ onDone }: { onDone: (url: string) => void }) {
         }
       } catch {}
       onDone(url);
-      fireToast("Video ready — publish to put it on the site.", "success");
+      fireToast("Video ready.", "success");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -2252,7 +2255,7 @@ function ImageField({
       } catch {}
       onChange(fittedUrl);
       retireReplacedUpload(text, fittedUrl, "photo");
-      fireToast("Picture set into the slide — publish to put it on the site.", "success");
+      fireToast("Picture set.", "success");
     } catch (err) {
       setFitError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -2701,7 +2704,7 @@ export async function runPublishAction(
     } catch {}
     try {
       if (cms.isStaleWaiting() && !cms.isDeployOnlyStale()) {
-        fireToast("New update arrived — reloading onto it. Press Publish again once it loads.", "info");
+        fireToast("Reloading new update.", "info");
         try {
           window.location.reload();
         } catch {}
@@ -2720,21 +2723,14 @@ export async function runPublishAction(
       /* One click reaches every visitor (unlimited browsers/devices): the
          words ride the office server, the live relay, the feed and the
          rebuild — no maintenance hold to clear with a second click. */
-      fireToast(
-        res.local
-          ? "Saved on this device. The shared server was unreachable, so other visitors follow when it returns — no second click needed."
-          : res.live === false
-          ? res.relayMsg || "Published here. The live site follows within a minute — no second click needed."
-          : "Published. Every visitor sees the new content right away — no second click needed.",
-        res.local || res.live === false ? "info" : "success"
-      );
+      fireToast(res.local ? "Saved on this device." : "Published.", res.local || res.live === false ? "info" : "success");
       return true;
     }
     if (res.error === "stale-reload") {
       /* A newer build landed mid-click: the pre-click check already reloaded
          when it may — this covers the race, so say so and reload instead of
          failing quietly. One toast only (toasts show a single word). */
-      fireToast("New deploy arrived — reloading onto it. Press Publish again once it loads.", "info");
+      fireToast("Reloading new update.", "info");
       try {
         window.location.reload();
       } catch {}
@@ -2742,10 +2738,10 @@ export async function runPublishAction(
     }
     fireToast(
       res.error === "idle-expired"
-        ? "Your session ended — sign in again, then publish."
+        ? "Session ended. Sign in."
         : res.error === "unauthorized"
-        ? "Your session expired — unlock the console again, then publish."
-        : `Could not publish (${res.error}). Nothing on the site changed.`,
+        ? "Session expired. Sign in."
+        : "Publish failed.",
       "error"
     );
     return false;
@@ -2757,7 +2753,7 @@ export async function runPublishAction(
        failure that rejects instead of returning {ok:false}) reports and
        releases, so the buttons never stick on "Publishing…". */
     console.error("publish failed", err);
-    fireToast("Could not publish (connection error). Nothing on the site changed.", "error");
+    fireToast("Publish failed.", "error");
     return false;
   }
 }
@@ -2963,14 +2959,14 @@ export function ToolsPage() {
     const res = await cms.undoLastPublish();
     setBusy(false);
     if (!res.ok && res.error === "stale-reload") {
-      fireToast("New deploy arrived — reloading onto it. Undo again once it loads.", "info");
+      fireToast("Reloading new update.", "info");
       try {
         window.location.reload();
       } catch {}
       return;
     }
     if (!res.ok) {
-      fireToast(`Could not undo (${res.error}).`, "error");
+      fireToast("Undo failed.", "error");
     }
     /* Silent by office request: no success toast — the undone words show as
        pending in Publish. */
@@ -3000,29 +2996,21 @@ export function ToolsPage() {
       a.click();
       a.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 5000);
-      let extra = "";
       try {
         const parsed = JSON.parse(text);
-        const files = parsed?.files;
-        const nf = Array.isArray(files) ? files.length : 0;
-        if (nf) extra = ` with ${nf} uploaded ${nf === 1 ? "file" : "files"}`;
         /* Missing uploads must shout (note 346): a backup that skipped
            photos/videos used to look complete, and the restore then showed
            them blank on the new copy. */
         const missing = parsed?.missingFiles;
         if (Array.isArray(missing) && missing.length) {
-          const names = missing.map((m: any) => String(m)).slice(0, 3).join(", ");
-          fireToast(
-            `Backup downloaded, but ${missing.length} uploaded ${missing.length === 1 ? "file is" : "files are"} missing from it (${names}${missing.length > 3 ? "…" : ""}) — those will be blank after a restore. Publish first (or re-upload them), then back up again.`,
-            "error"
-          );
+          fireToast("Backup missing files.", "error");
         }
       } catch {
         /* the file still downloaded — the count is only a nicety */
       }
-      fireToast(`Backup downloaded — the latest published content${extra}.`, "success");
+      fireToast("Backup downloaded.", "success");
     } catch {
-      fireToast("Could not build the backup.", "error");
+      fireToast("Backup failed.", "error");
     }
     setBusy(false);
   };
@@ -3035,38 +3023,13 @@ export function ToolsPage() {
     try {
       const res = await cms.importBackup(await file.text());
       if (!res.ok) {
-        fireToast(`Could not restore (${res.error}).`, "error");
+        fireToast("Restore failed.", "error");
       } else {
-        const n = res.restored?.length || 0;
         const left = res.skipped?.length || 0;
-        const imgs = res.filesRestored || 0;
-        const poisonedList = (res as any).filesPoisoned as string[] | undefined;
-        const missed = [...(res.filesMissing || []), ...(res.filesFailed || [])].filter((x) => !(poisonedList || []).includes(x));
-        const imgBit = imgs ? ` ${imgs} uploaded ${imgs === 1 ? "file" : "files"} brought back too.` : "";
-        const missBit = missed.length
-          ? ` ${missed.length} uploaded ${missed.length === 1 ? "file is" : "files are"} missing on the server (${missed.slice(0, 3).join(", ")}${missed.length > 3 ? "…" : ""}).`
-          : "";
-        const poisonBit = poisonedList && poisonedList.length
-          ? ` ${poisonedList.length} uploaded ${poisonedList.length === 1 ? "file was" : "files were"} blank pages inside the backup itself (taken while those uploads were missing), so they were skipped and your current photos were kept — re-upload them to fill the blanks (${poisonedList.slice(0, 3).join(", ")}${poisonedList.length > 3 ? "…" : ""}).`
-          : "";
-        const chanBit = res.channelMoved
-          ? ` Channel in the backup was ${res.channelMoved} — cleared (empty watches the church; paste a livestream link back in the Live stream console if that was intentional).`
-          : "";
-        const guestBit = res.guestCleared
-          ? ` Guest channel in the backup was ${res.guestCleared} — cleared, since every update arrives with an empty guest slot (paste it back in the Live stream console if that event is still on).`
-          : "";
-        const migBit = res.migratedPhotos
-          ? ` ${res.migratedPhotos} older ${res.migratedPhotos === 1 ? "photo" : "photos"} from a retired section moved straight into the current Photos & banners frames.`
-          : "";
-        fireToast(
-          left
-            ? `Brought back ${n} ${n === 1 ? "section" : "sections"} — review, then Publish. ${left} ${left === 1 ? "section" : "sections"} from the backup no longer exist in this update and ${left === 1 ? "was" : "were"} left out.${imgBit}${missBit}${poisonBit}${chanBit}${guestBit}${migBit}`
-            : `Brought back ${n} ${n === 1 ? "section" : "sections"} — review, then Publish to put it live.${imgBit}${missBit}${poisonBit}${chanBit}${guestBit}${migBit}`,
-          "success"
-        );
+        fireToast(left ? "Restored with skips." : "Backup restored.", "success");
       }
     } catch {
-      fireToast("Could not read that file.", "error");
+      fireToast("Cannot read file.", "error");
     }
     setBusy(false);
     if (restoreRef.current) restoreRef.current.value = "";
@@ -3104,7 +3067,7 @@ export function ToolsPage() {
             icon="lock"
             onClick={() => {
               cms.logout();
-              fireToast("Signed out — sign in again to keep editing.", "info");
+              fireToast("Signed out.", "info");
             }}
           >
             Sign out
@@ -3240,7 +3203,7 @@ function Authenticator() {
       setChA("");
       setProof("");
       setStatus({ enabled: false, hasQ: false, q: "" });
-      fireToast("Two-factor is off — the password alone signs in again.", "info");
+      fireToast("Two-factor off.", "info");
       refresh();
     } else {
       setError(
@@ -3265,7 +3228,7 @@ function Authenticator() {
       setVerify("");
       setQuestion("");
       setAnswer("");
-      fireToast("Two-factor is on — the security question is saved.", "info");
+      fireToast("Two-factor on.", "info");
       refresh();
       return;
     }
@@ -3548,7 +3511,7 @@ function ChangePassword() {
     setBusy(false);
     if (res.ok) {
       close();
-      fireToast("Password changed — use the new one from now on.", "info");
+      fireToast("Password changed.", "info");
       return;
     }
     if (res.error === "need-2fa") setTwo({ on: false, q: "" });
@@ -3661,9 +3624,9 @@ export function MainSigninState() {
           setBusy(false);
           if (res.ok) {
             setOff(false);
-            fireToast("Main password sign-in is back on.", "success");
+            fireToast("Main sign-in restored.", "success");
           } else {
-            fireToast("Could not switch it back on — please try again.", "error");
+            fireToast("Please try again.", "error");
           }
         }}
       >
@@ -3743,26 +3706,26 @@ function SubAdmins() {
   const removeSub = async (sub: string) => {
     const res = await cms.deleteSub(sub);
     if (res.ok) {
-      fireToast(`${sub} can no longer sign in.`, "info");
+      fireToast("Sub-admin removed.", "info");
       refresh();
     } else {
-      fireToast("Could not delete that sub-admin — please try again.", "error");
+      fireToast("Sub-admin delete failed.", "error");
     }
   };
 
   const revoke = async (sub: string) => {
     const res = await cms.revokeInvite(sub);
     if (res.ok) refresh();
-    else fireToast("Could not revoke that invite — please try again.", "error");
+    else fireToast("Invite revoke failed.", "error");
   };
 
   const copyCode = async () => {
     if (!freshCode) return;
     try {
       await navigator.clipboard.writeText(cms.formatInviteCode(freshCode.code));
-      fireToast(`Copied — share it with ${freshCode.name}.`, "success");
+      fireToast("Copied.", "success");
     } catch {
-      fireToast("Copying failed — long-press the code to copy it by hand.", "error");
+      fireToast("Copy failed.", "error");
     }
   };
 

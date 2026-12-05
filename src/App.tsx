@@ -9,7 +9,13 @@ import {
   PreviewBanner,
 } from "./components/layout";
 import { Toaster } from "./components/ui";
-import { SafeFrame } from "./components/SafeFrame";
+import { SafeFrame as UnsafeSafeFrame } from "./components/SafeFrame";
+
+// Keep SafeFrame's runtime implementation with the props shape declared
+// by its component (children is required).
+const SafeFrame = UnsafeSafeFrame as unknown as React.ComponentType<{
+  children: React.ReactNode;
+}>;
 import {
   startCms,
   useCmsVersion,
@@ -52,12 +58,6 @@ const Admin = React.lazy(
     import("./pages/Admin").then((m) => ({ default: m.Admin })),
   ),
 );
-/* SafeFrame's catch signature predates one of the React type variants used
-   by this build. Cast only the JSX boundary; the class still supplies the
-   same self-healing behavior at runtime. */
-const SafeFrameComponent = SafeFrame as unknown as React.ComponentType<{
-  children?: React.ReactNode;
-}>;
 
 /* Explicit local preview only (?maintenance=1): the office's way to see the
    notice on demand. Visitors on a fresh deploy see it until Publish clears it. */
@@ -234,11 +234,11 @@ export function App() {
         {/* Never a loader page: nothing flashes while the admin chunk arrives —
             the site shell stays on screen, and a crash inside it lands on the
             error card — not a white page. */}
-        <SafeFrameComponent>
+        <SafeFrame>
           <React.Suspense fallback={null}>
             <Admin />
           </React.Suspense>
-        </SafeFrameComponent>
+        </SafeFrame>
         <LangAsk />
       </>
     );
@@ -372,9 +372,9 @@ function SiteApp() {
       {previewing && <PreviewBanner />}
       <Header />
       <main id="main" key={to}>
-        <SafeFrameComponent>
+        <SafeFrame>
           <React.Suspense fallback={null}>{page}</React.Suspense>
-        </SafeFrameComponent>
+        </SafeFrame>
       </main>
       <Footer />
       <ScrollTop />

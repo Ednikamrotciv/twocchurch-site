@@ -189,7 +189,7 @@ export function Admin() {
      deploy through the same bless-only sendPatch every publish rides. */
   const performPublish = async (noteInput = "", _fromDialog = false): Promise<boolean> => {
     if (publishing || publishSaving) {
-      try { fireToast("Publishing… — your click is already sending.", "info"); } catch {}
+      try { fireToast("Publishing…", "info"); } catch {}
       return false;
     }
     /* No early authed gate here (local-dev fix): state.authed is still false
@@ -313,7 +313,7 @@ export function Admin() {
   useEffect(() => {
     if (!returnRec) return;
     clearAdminReturn();
-    fireToast("Welcome back — everything is just as you left it.", "info");
+    fireToast("Welcome back.", "info");
   }, []);
 
   const exitToSite = () => {
@@ -378,8 +378,8 @@ export function Admin() {
 
   const undoEdit = () => {
     const res = cms.undoEdit();
-    if (res.ok) fireToast(`Took back your change to ${res.label}.`, "info");
-    else fireToast("There is nothing to take back.", "info");
+    if (res.ok) fireToast("Change reverted.", "info");
+    else fireToast("Nothing to undo.", "info");
   };
 
   const askWhatToChange = () => {
@@ -603,7 +603,7 @@ function EditBar({
               }
               cms.discardDraft();
               setConfirmDiscard(false);
-              fireToast("Draft thrown away — the live site is untouched.", "info");
+              fireToast("Draft discarded.", "info");
             }}
             title="Throw away every unsaved change"
           >
@@ -1032,7 +1032,7 @@ function UnsavedView({
   /* Delete takes it off the site for real; Put back only drops the unsaved edit. */
   const putBack = (edit: cms.PendingEdit) => {
     const res = cms.revertSection(edit.sectionId);
-    if (res.ok) fireToast(`Put back — ${edit.label} is the way the live site has it.`, "info");
+    if (res.ok) fireToast("Restored.", "info");
   };
 
   /* Delete removes it for real: additions that never went live are dropped,
@@ -1044,11 +1044,11 @@ function UnsavedView({
     const surgery = cms.dropAddedAndRevertedEdits(edit.sectionId);
     if (!surgery.ok) {
       const res = (cms as any).forceClearSection ? (cms as any).forceClearSection(edit.sectionId) : cms.revertSection(edit.sectionId);
-      if (res && res.ok) fireToast(`Deleted — ${edit.label} is the way the live site has it.`, "info");
+      if (res && res.ok) fireToast("Deleted.", "info");
       else {
         const retry = cms.revertSection(edit.sectionId);
         fireToast(
-          retry.ok ? `Deleted — ${edit.label} is the way the live site has it.` : `Deleted — ${edit.label} is already as the live site has it.`,
+          retry.ok ? "Deleted." : "Deleted.",
           "info"
         );
       }
@@ -1056,33 +1056,30 @@ function UnsavedView({
     }
     if (!surgery.removed) {
       cms.revertSection(edit.sectionId);
-      fireToast("Deleted — it never went live, so the site is exactly as it was.", "info");
+      fireToast("Deleted.", "info");
       return;
     }
     const pub = await cms.publishSection(edit.sectionId, `Deleted from ${edit.label}`);
     if (pub.ok) {
       fireToast(
         pub.local
-          ? "Deleted on this device — it leaves the site everywhere once the connection returns."
+          ? "Deleted. Syncs when online."
           : pub.live === false
-          ? "Deleted here — the live site follows within a minute."
-          : "Deleted — gone from the site everywhere.",
+          ? "Deleted. Syncing live."
+          : "Deleted.",
         pub.local || pub.live === false ? "info" : "success"
       );
     } else {
       if (pub.error === "stale-reload") {
         /* A newer build landed mid-click: say so and reload onto it — the
            delete edit is staged in the draft and survives the reload. */
-        fireToast("New deploy arrived — reloading onto it. Press Delete again once it loads.", "info");
+        fireToast("Reloading new update.", "info");
         try {
           window.location.reload();
         } catch {}
         return;
       }
-      fireToast(
-        `Delete did not go through (${pub.error === "unauthorized" || pub.error === "idle-expired" ? "sign in first" : pub.error}) — nothing left the site, and Undo takes back the cleanup.`,
-        "error"
-      );
+      fireToast("Delete failed.", "error");
     }
   };
 
@@ -1311,7 +1308,7 @@ function PrayerPairBlock({
             className="pblock__reset"
             onClick={() => {
               cms.resetSection(def.id);
-              fireToast(`${def.label} is back to the original content (in your draft).`, "info");
+              fireToast("Reset to original.", "info");
             }}
           >
             Put this back to the original
@@ -1396,7 +1393,7 @@ function PhotosAllBlock({
             className="pblock__reset"
             onClick={() => {
               cms.resetSection(def.id);
-              fireToast(`${def.label} is back to the original pictures (in your draft).`, "info");
+              fireToast("Reset to original.", "info");
             }}
           >
             Put this back to the original
@@ -1538,7 +1535,7 @@ function SectionBlock({
               className="pblock__reset"
               onClick={() => {
                 cms.resetSection(def.id);
-                fireToast(`${def.label} is back to the original content (in your draft).`, "info");
+                fireToast("Reset to original.", "info");
               }}
             >
               Put this back to the original
@@ -1630,7 +1627,7 @@ function ListBlock({
     const item = def.makeNewFor ? def.makeNewFor(list) : def.makeNew ? def.makeNew() : {};
     patch((next) => next.push(item));
     setOpenItem(list.length);
-    fireToast("Added — fill in the details, then publish.", "success");
+    fireToast("Added.", "success");
   };
 
   /* *Add a country* makes that country's first branch (note 81). */
@@ -1639,14 +1636,14 @@ function ListBlock({
     if (!spec?.makeCountry) return;
     const name = newCountry.trim();
     if (!name) {
-      fireToast("Type the country's name first.", "error");
+      fireToast("Enter country name.", "error");
       return;
     }
     patch((next) => next.push(spec.makeCountry!(name)));
     setOpenItem(list.length);
     setNewCountry("");
     setAddForm(null);
-    fireToast(spec.countryToast || "Added — fill in the details, then publish.", "success");
+    fireToast(spec.countryToast || "Added.", "success");
   };
 
   /* Deleting a branch deletes everything gathered under it, so nothing orphans. */
@@ -1684,9 +1681,7 @@ function ListBlock({
     });
     setOpenItem(null);
     fireToast(
-      extra.length
-        ? `Removed, with its ${extra.length} sub-branch${extra.length === 1 ? "" : "es"} — publish to make it live.`
-        : "Removed — publish to make it live.",
+      extra.length ? "Removed with sub-branches." : "Removed.",
       "info"
     );
   };

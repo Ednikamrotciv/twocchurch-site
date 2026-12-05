@@ -3849,7 +3849,7 @@ export async function pullFromLive(): Promise<LivePullResult> {
     }
     if (!sendIds.length) {
       lastLivePullAt = Date.now();
-      lastLivePullMsg = "Live matches this copy — nothing to pull.";
+      lastLivePullMsg = "Already up to date.";
       /* No words to carry, but the stamp still counts (note 420): live holds
          a same-update publish with real words and this copy already speaks
          them — yet without adopting the stamp this copy keeps waiting until
@@ -3923,7 +3923,7 @@ export async function pullFromLive(): Promise<LivePullResult> {
          already follows live, so the publish is showing, not owed. */
       if (painted) {
         lastLivePullAt = Date.now();
-        lastLivePullMsg = `Live publish showing here — ${ids.length} ${ids.length === 1 ? "section" : "sections"} (records on your next Publish).`;
+        lastLivePullMsg = "Live publish shown.";
         fireToast(lastLivePullMsg + ".", "success");
         notify();
         return { ok: true, pulled: ids };
@@ -3936,7 +3936,7 @@ export async function pullFromLive(): Promise<LivePullResult> {
     if ((!socket || status !== "online") && !(await ensureOnline())) {
       if (painted) {
         lastLivePullAt = Date.now();
-        lastLivePullMsg = `Live publish showing here — ${ids.length} ${ids.length === 1 ? "section" : "sections"} (records itself when the server returns).`;
+        lastLivePullMsg = "Live publish shown.";
         fireToast(lastLivePullMsg + ".", "success");
         notify();
         return { ok: true, pulled: ids };
@@ -3953,7 +3953,7 @@ export async function pullFromLive(): Promise<LivePullResult> {
         if ((res as any).error === "denied") clearSession();
         if (painted) {
           lastLivePullAt = Date.now();
-          lastLivePullMsg = `Live publish showing here — ${ids.length} ${ids.length === 1 ? "section" : "sections"} (records itself once you sign in).`;
+          lastLivePullMsg = "Live publish shown.";
           fireToast(lastLivePullMsg + ".", "success");
           notify();
           return { ok: true, pulled: ids };
@@ -3989,11 +3989,7 @@ export async function pullFromLive(): Promise<LivePullResult> {
     }
     const files = read.base ? await backfillUploadsFrom(read.base) : { restored: 0, failed: [] as string[] };
     lastLivePullAt = Date.now();
-    const imgBit = files.restored ? ` and ${files.restored} uploaded ${files.restored === 1 ? "file" : "files"} came home` : "";
-    const missBit = files.failed.length ? ` (${files.failed.length} uploaded ${files.failed.length === 1 ? "file is" : "files are"} missing on live: ${files.failed.slice(0, 3).join(", ")}${files.failed.length > 3 ? "…" : ""})` : "";
-    lastLivePullMsg = stageInbound
-      ? `Live publish saved here — ${sendIds.length} ${sendIds.length === 1 ? "section" : "sections"}${imgBit}${missBit}`
-      : `Live publish recorded in the office — ${sendIds.length} ${sendIds.length === 1 ? "section" : "sections"}${imgBit}${missBit} (staged clean until Recover)`;
+    lastLivePullMsg = stageInbound ? "Live publish saved." : "Live publish recorded.";
     fireToast(lastLivePullMsg + ".", "success");
     notify();
     return { ok: true, pulled: sendIds, filesRestored: files.restored, filesFailed: files.failed };
@@ -4089,15 +4085,9 @@ async function foldLiveInto(target: Snapshot | null, onlyId?: string, boundedMs 
   }
   /* Cancelled late answer: no uploads, no toast — the publish already went. */
   if (gen !== foldGen) return { snapshot: target, folded: [] };
-  const files = await backfillUploadsFrom(read.base, snap);
+  await backfillUploadsFrom(read.base, snap);
   lastLivePullAt = Date.now();
-  const names = folded.map((id) => sectionById(id)?.label || id);
-  const shown = names.slice(0, 3).join(", ") + (names.length > 3 ? "…" : "");
-  const imgBit = files.restored ? ` ${files.restored} uploaded ${files.restored === 1 ? "file" : "files"} came home too.` : "";
-  const missBit = files.failed.length
-    ? ` ${files.failed.length} uploaded ${files.failed.length === 1 ? "file is" : "files are"} missing on live (${files.failed.slice(0, 3).join(", ")}${files.failed.length > 3 ? "…" : ""}).`
-    : "";
-  lastLivePullMsg = `Live had newer ${tally(folded.length, "section", "sections")} — folded into this publish (${shown}).${imgBit}${missBit}`;
+    lastLivePullMsg = "Live updates merged.";
   fireToast(lastLivePullMsg, "success");
   return { snapshot: snap, folded };
 }
@@ -4654,7 +4644,7 @@ export async function startCms() {
       applied = clone(defaults);
       if (!cleanStageToastShown) {
         cleanStageToastShown = true;
-        try { fireToast("New deploy — staged clean until Recover.", "info"); } catch {}
+        try { fireToast("New deploy staged.", "info"); } catch {}
       }
     }
   } catch { /* staging falls back to the normal path */ }
@@ -6608,7 +6598,7 @@ export function resetSlidesForNewDeploy(): boolean {
       } catch {}
     }
     mark();
-    fireToast("New deploy — announcement slides start over with the welcome card only.", "info");
+    fireToast("Slides reset to welcome.", "info");
     notify();
     return true;
   } catch {
@@ -8074,7 +8064,7 @@ async function attemptRelayRetry(): Promise<boolean> {
       /* A retry that lands after the click told the office "within a minute":
          say so out loud so the office knows live visitors are updated. */
       try {
-        fireToast("Live site updated with your publish.", "success");
+        fireToast("Site updated.", "success");
       } catch {}
       return true;
     }
@@ -8215,19 +8205,19 @@ function ensureRetryLoop(): void {
 export async function submitLivePassword(pw: string): Promise<{ ok: boolean; msg: string }> {
   try {
     const clean = String(pw || "");
-    if (!clean) return { ok: false, msg: "Type the live admin password first." };
+    if (!clean) return { ok: false, msg: "Enter live password." };
     const base = await relayLiveBase().catch(() => "");
-    if (!base) return { ok: false, msg: "No live address is configured for this copy." };
+    if (!base) return { ok: false, msg: "No live address." };
     try {
       localStorage.setItem(LIVEPW_KEY, JSON.stringify({ base, pw: clean }));
     } catch {
-      return { ok: false, msg: "This browser refused to keep it — type it again after your next publish." };
+      return { ok: false, msg: "Password not saved." };
     }
     relayNeedsLivePw = false;
     if (!relayRetryPayload) restorePersistedPayload();
     if (!relayRetryPayload) {
       noteRelay("Live password saved — your next publish sends to the live site at once.");
-      return { ok: true, msg: "Live password saved — your next publish sends to the live site at once." };
+      return { ok: true, msg: "Live password saved." };
     }
     ensureRetryLoop();
     let done = false;
@@ -8237,11 +8227,11 @@ export async function submitLivePassword(pw: string): Promise<{ ok: boolean; msg
       done = false;
     }
     if (done && !relayRetryPayload) {
-      return { ok: true, msg: "Live site updated with your publish." };
+      return { ok: true, msg: "Live site updated." };
     }
     return { ok: false, msg: relayStatus().msg || "Still owed to the live site — retrying in the background." };
   } catch {
-    return { ok: false, msg: "Could not send — retrying in the background." };
+    return { ok: false, msg: "Sending in background." };
   }
 }
 /* The owed words, durable across reloads (office request: one click lands
@@ -8960,18 +8950,18 @@ async function resumePlannedPublish() {
   if (res.ok) {
     fireToast(
       res.local
-        ? "The website is saved. The shared server was unreachable, so your changes are on this device until it is back."
-        : "The website is saved, and your changes are live for everyone.",
+        ? "Saved on this device."
+        : "Saved. Now live.",
       res.local ? "info" : "success"
     );
   } else if (res.error === "unauthorized" || res.error === "idle-expired") {
-    fireToast("The website is saved. Sign in to the editor again, then press Publish.", "info");
+    fireToast("Saved. Sign in again.", "info");
   } else if (res.error === "stale-reload") {
     /* The tab is reloading onto the new build (or waiting on it): the plan
        rides along in localStorage and finishes there by itself — stay quiet
        instead of reporting a failure. */
   } else {
-    fireToast(`The website is saved, but your changes did not go through (${res.error}). Press Publish again.`, "error");
+    fireToast("Saved. Publish again.", "error");
   }
 }
 
@@ -9024,7 +9014,7 @@ export async function flushPending(): Promise<boolean> {
   /* One click publishes to visitors: a device-only publish that finally lands
      says so out loud — otherwise the office never knows the visitors caught
      up. Only on a real send (the empty-queue clear above stays quiet). */
-  fireToast("Connection is back — your queued changes are now live for every visitor.", "success");
+  fireToast("Back online. Changes live.", "success");
   notify();
   return true;
 }
