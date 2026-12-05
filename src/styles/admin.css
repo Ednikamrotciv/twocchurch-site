@@ -138,6 +138,8 @@
   padding: 0;
   display: grid;
   gap: 0.6rem;
+  container-type: inline-size;
+  container-name: admin-log;
 }
 .admin__log li.admin__log-card {
   display: grid;
@@ -219,7 +221,10 @@
 .admin__log-del-label {
   margin-left: 0.3rem;
 }
-@media (max-width: 900px) {
+/* History rows follow the list's own width, not the window: the admin content
+   column can be much narrower than the viewport, and that squeeze is what
+   crushed the title into one letter per line. */
+@container admin-log (max-width: 46rem) {
   .admin__log li.admin__log-card {
     grid-template-columns: auto minmax(0, 1fr);
   }
@@ -228,7 +233,7 @@
     justify-content: flex-start;
   }
 }
-@media (max-width: 640px) {
+@container admin-log (max-width: 40rem) {
   .admin__log-main {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -246,6 +251,35 @@
   }
   .admin__log-del .admin__log-del-label {
     display: none;
+  }
+}
+/* Fallback for browsers without container queries: same stacking by window. */
+@supports not (container-type: inline-size) {
+  @media (max-width: 900px) {
+    .admin__log li.admin__log-card {
+      grid-template-columns: auto minmax(0, 1fr);
+    }
+    .admin__log-actions {
+      grid-column: 1 / -1;
+      justify-content: flex-start;
+    }
+  }
+  @media (max-width: 640px) {
+    .admin__log-main {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .admin__log .admin__log-title {
+      grid-column: 1;
+      grid-row: auto;
+    }
+    .admin__log .admin__log-time {
+      grid-column: 1;
+      grid-row: auto;
+      justify-self: start;
+    }
+    .admin__log-del .admin__log-del-label {
+      display: none;
+    }
   }
 }
 .admin__rot90 {
