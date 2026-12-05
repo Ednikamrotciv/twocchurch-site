@@ -2842,4 +2842,40 @@ self.rpc = {
     writeHeader();
     return ok({});
   },
+  /* Forget one history row. Content is untouched. Main admin only. */
+  deleteLogEntry: function (info, raw) {
+    var denySess = sessionDeny(info.conn);
+    if (denySess || !isMain(info.conn)) return fail(denySess || "unauthorized");
+    var payload;
+    try {
+      payload = JSON.parse(raw);
+    } catch (e) {
+      return fail("bad-payload");
+    }
+    var key = payload && typeof payload.key === "string" ? payload.key : "";
+    if (!key) return fail("bad-payload");
+    var kept = [];
+    var droppedRb = "";
+    for (var i = 0; i < LOG.length; i++) {
+      var e = LOG[i];
+      var ek = e && e.rb ? String(e.rb) : String(e && e.rev) + ":" + String(e && e.at);
+      if (!droppedRb && ek === key) {
+        if (e && e.rb) droppedRb = String(e.rb);
+        continue;
+      }
+      kept.push(e);
+    }
+    if (kept.length === LOG.length) return fail("unknown");
+    LOG = kept;
+    if (droppedRb) {
+      var rest = [];
+      for (var j = 0; j < ROLLBACKS.length; j++) {
+        if (ROLLBACKS[j] && String(ROLLBACKS[j].id) !== droppedRb) rest.push(ROLLBACKS[j]);
+      }
+      ROLLBACKS = rest;
+    }
+    writeMeta();
+    writeHeader();
+    return ok({});
+  },
 };

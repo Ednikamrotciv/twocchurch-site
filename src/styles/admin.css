@@ -142,7 +142,8 @@
 .admin__log li {
   display: flex;
   gap: 0.7rem;
-  align-items: baseline;
+  align-items: flex-start;
+  flex-wrap: wrap;
   padding-bottom: 0.5rem;
   border-bottom: 1px solid var(--line-2);
 }
@@ -170,6 +171,41 @@
   color: var(--gold);
   font-weight: 700;
   letter-spacing: 0.04em;
+}
+/* History row actions: who + rollback + per-row delete. Wraps instead of
+   running off the card on a phone (the cut-off Roll back in the report). */
+.admin__log-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-left: auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
+}
+@media (max-width: 640px) {
+  .admin__log-main {
+    flex: 1 1 100%;
+  }
+  .admin__log-dot {
+    display: none;
+  }
+  .admin__log-actions {
+    margin-left: 0;
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .admin__log-by {
+    padding-left: 0;
+  }
+  /* Phones get icon-only per-row delete: the label hides, the trash stays. */
+  .admin__log-del .admin__log-del-label {
+    display: none;
+  }
+  .admin__log-del {
+    padding-left: 0.55rem;
+    padding-right: 0.55rem;
+  }
 }
 .admin__log b {
   display: block;

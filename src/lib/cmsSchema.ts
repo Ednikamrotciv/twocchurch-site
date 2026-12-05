@@ -672,7 +672,7 @@ const CORE_SECTIONS: SectionDef[] = [
       { path: "time", label: "Start time", type: "time" },
       { path: "durationMin", label: "Minutes long", type: "number", min: 15, max: 1440, step: 15 },
       { path: "location", label: "Where", type: "text" },
-      { path: "branchId", label: "Host branch", type: "select", optionsFrom: "branches" },
+      { path: "branchId", label: "Host branch", type: "select", optionsFrom: "branches", placeholderOption: "None" },
       { path: "image", label: "Photo", type: "image", hint: "The picture on this activity's card — and on the home page when it is featured. If this replaces a shared photo, the matching picture in Photos and Banners follows it automatically.", fallbackPhoto: "welcome" },
       { path: "cost", label: "Cost", type: "text" },
       { path: "featured", label: "Feature on the home page", type: "boolean" },

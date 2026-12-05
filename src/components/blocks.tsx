@@ -1915,17 +1915,19 @@ export function BranchCard({
             );
           })}
         </div>
-        <button
-          type="button"
-          className="branch-card__subs"
-          onClick={() => setSubsOpen(true)}
-          aria-haspopup="dialog"
-        >
-          <Icon name="people" size={14} />
-          <span className="branch-card__subs-btn">{ct("auto.site.a8527719df5a9170")}</span>
-          {subs.length > 0 && <em className="branch-card__subs-count">{subs.length}</em>}
-          <Icon name="chevronRight" size={14} className="branch-card__subs-chev" />
-        </button>
+        {subs.length > 0 && (
+          <button
+            type="button"
+            className="branch-card__subs"
+            onClick={() => setSubsOpen(true)}
+            aria-haspopup="dialog"
+          >
+            <Icon name="people" size={14} />
+            <span className="branch-card__subs-btn">{ct("auto.site.a8527719df5a9170")}</span>
+            <em className="branch-card__subs-count">{subs.length}</em>
+            <Icon name="chevronRight" size={14} className="branch-card__subs-chev" />
+          </button>
+        )}
         <div className="branch-card__actions">
           <Btn onClick={() => setMapOpen(true)} variant="gold" size="sm" icon="compass">
             {ct("auto.site.c0e60f7cb5d423cd")}</Btn>
@@ -2222,10 +2224,12 @@ export function BranchPanel({
         <div className="branch-panel__actions">
           <Btn onClick={() => setMapOpen(true)} icon="compass" size="sm">
             {ct("auto.site.c1e6110f59709a36")}</Btn>
-          <Btn onClick={() => setSubsOpen(true)} variant="quiet" size="sm" icon="people">
-            <span className="branch-panel__subs-btn">{ct("auto.site.a8527719df5a9170")}</span>
-            {subs.length > 0 && <em className="branch-panel__subs-count">{subs.length}</em>}
-          </Btn>
+          {subs.length > 0 && (
+            <Btn onClick={() => setSubsOpen(true)} variant="quiet" size="sm" icon="people">
+              <span className="branch-panel__subs-btn">{ct("auto.site.a8527719df5a9170")}</span>
+              <em className="branch-panel__subs-count">{subs.length}</em>
+            </Btn>
+          )}
           <Btn onClick={() => copyText(branch.address, ct("auto.site.8767f57484dee665"))} variant="ghost" size="sm" icon="copy">
             {ct("auto.site.e2e08e5902c4d3e0")}</Btn>
           <Btn href={`https://www.openstreetmap.org/?mlat=${branch.lat}&mlon=${branch.lng}#map=15/${branch.lat}/${branch.lng}`} variant="quiet" size="sm" icon="external">
@@ -2248,7 +2252,7 @@ export function BranchPanel({
               return (
                 <button type="button" key={o.branch.id} className="nearby-row nearby-row--link" onClick={() => onSelect?.(o.branch)}>
                   <Icon name="pin" size={13} />
-                  <span>{o.branch.city}</span>
+                  <span>{o.branch.name || o.branch.city}<em className="nearby-row__state"> · {o.branch.city}</em></span>
                   {tag && <em>{tag}</em>}
                 </button>
               );

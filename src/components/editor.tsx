@@ -781,8 +781,11 @@ export function Dashboard({
                     </span>
                   ) : null}
                 </div>
-                <span className={"admin__log-by" + (isMain ? " admin__log-by--main" : "")}>{who}</span>
-                <RollbackButton entry={entry} />
+                <span className="admin__log-actions">
+                  <span className={"admin__log-by" + (isMain ? " admin__log-by--main" : "")}>{who}</span>
+                  <RollbackButton entry={entry} />
+                  {state.role === "main" && <DeleteLogButton entry={entry} />}
+                </span>
             </li>
               );
             })}
@@ -873,6 +876,41 @@ function RollbackButton({ entry }: { entry: cms.LogEntry }) {
       }}
     >
       {busy ? "Rolling back…" : armed ? "Click again to confirm" : `Roll back (${hours}h left)`}
+    </Btn>
+  );
+}
+
+/* One history row's own delete: main admin only (the Status tab hides it from
+   sub-admins and the server enforces it too). Content is untouched. */
+function DeleteLogButton({ entry }: { entry: cms.LogEntry }) {
+  const [armed, setArmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const t = window.setTimeout(() => setArmed(false), 4000);
+    return () => window.clearTimeout(t);
+  }, [armed]);
+  return (
+    <Btn
+      size="sm"
+      variant="ghost"
+      icon="trash"
+      disabled={busy}
+      className="admin__log-del"
+      title={armed ? "Click again to confirm" : "Delete this history entry"}
+      onClick={async () => {
+        if (!armed) {
+          setArmed(true);
+          return;
+        }
+        setArmed(false);
+        setBusy(true);
+        const res = await cms.deleteLogEntry(entry);
+        setBusy(false);
+        fireToast(res.ok ? "History entry deleted." : `Could not delete (${res.error || "error"}).`, res.ok ? "success" : "error");
+      }}
+    >
+      <span className="admin__log-del-label">{busy ? "Deleting…" : armed ? "Confirm" : "Delete"}</span>
     </Btn>
   );
 }
@@ -3841,8 +3879,10 @@ export function resolveOptions(def: FieldDef, draft: cms.Snapshot): { value: str
       : opts;
   if (def.optionsFrom === "branches") {
     const list = (draft.branches || []) as any[];
-    const out = list.map((b) => ({ value: String(b.id || ""), label: b.name || b.id || "(unnamed branch)" }));
-    return withEmpty(out.length ? out : [{ value: "", label: "No branches yet" }]);
+    const named = (list || []).filter((b) => String(b?.id || "").trim() || String(b?.name || "").trim());
+    const out = named.map((b) => ({ value: String(b.id || ""), label: String(b.name || b.id || "").trim() }));
+    const clean = out.filter((o) => o.value || o.label);
+    return withEmpty(clean.length ? clean : [{ value: "", label: "No branches yet" }]);
   }
   if (def.optionsFrom === "testimonyCategories") {
     /* The wall entry's Kind dropdown follows the Filters list live — a kind

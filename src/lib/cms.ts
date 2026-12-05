@@ -8864,6 +8864,31 @@ export async function clearLog(): Promise<{ ok: boolean; error?: string }> {
   return { ok: true };
 }
 
+/** Delete one history row (main admin only, server-enforced). The rollback
+    net for that row goes with it; content itself is untouched. */
+export async function deleteLogEntry(entry: LogEntry): Promise<{ ok: boolean; error?: string }> {
+  if (!entry) return { ok: false, error: "unknown" };
+  if (!(await requireSignedIn())) return { ok: false, error: authDenyReason() };
+  if ((!socket || status !== "online") && !(await ensureOnline())) return { ok: false, error: "offline" };
+  const key = String((entry as any).rb || `${entry.rev}:${entry.at}`);
+  try {
+    const res = JSON.parse(await socket.rpc.deleteLogEntry(JSON.stringify({ key })));
+    if (!res?.ok) {
+      if (res?.err === "unauthorized") clearSession();
+      else if (res?.err === "idle-expired") clearSession("idle");
+      return { ok: false, error: res?.err || "failed" };
+    }
+  } catch (err: any) {
+    return { ok: false, error: err?.message || "error" };
+  }
+  try {
+    log = log.filter((e) => String((e as any).rb || `${e.rev}:${e.at}`) !== key);
+    writeCache();
+    notify();
+  } catch {}
+  return { ok: true };
+}
+
 function pick(snap: Snapshot, ids: string[]): Snapshot {
   const out: Snapshot = {};
   for (const id of ids) out[id] = clone(snap[id]);

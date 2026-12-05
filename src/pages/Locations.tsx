@@ -9,7 +9,7 @@ import { KEYS, haversineKm, fmtDistance, copyText, nextService, countdownParts, 
 import { Badge, Btn, Card, Chip, Eyebrow, Icon, Reveal, Rich, Section, SectionHeading, Notice } from "../components/ui";
 import { ct } from "../data/copy";
 import { PageHead } from "../components/layout";
-import { BranchCard, BranchMapPopup, BranchPanel, ServiceTimesList, NextServiceCard, SearchBox, daysUntil } from "../components/blocks";
+import { BranchCard, BranchMapPopup, BranchPanel, ServiceTimesList, SearchBox, daysUntil } from "../components/blocks";
 
 export function Locations() {
   const { query } = useRoute();
@@ -215,9 +215,6 @@ export function Locations() {
           <Card className="branch-detail__times">
             <h3>{ct("locations.times.title")}</h3>
             <ServiceTimesList branch={selected} />
-          </Card>
-          <Card className="branch-detail__next">
-            <NextServiceCard />
           </Card>
           <Card className="branch-detail__ministries">
             <h3>{ct("locations.at.title")}</h3>

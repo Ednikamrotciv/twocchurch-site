@@ -178,8 +178,8 @@ export function Visit() {
                     {BRANCHES.map((b) => (
                       <button key={b.id} type="button" className={"branch-choose__item" + (branchId === b.id ? " is-active" : "")} onClick={() => { setBranchId(b.id); setServiceIdx(0); }}>
                         <span className="branch-choose__flag">{branchFlag(b)}</span>
-                        <b>{b.city}</b>
-                        <em>{b.country} · {sundayServices.length || b.schedule.filter((s) => s.day === 0).length} {ct("auto.visit.38177e66cc15039f")}</em>
+                        <b>{b.name || b.city}</b>
+                        <em>{b.city}, {b.country} · {sundayServices.length || b.schedule.filter((s) => s.day === 0).length} {ct("auto.visit.38177e66cc15039f")}</em>
                       </button>
                     ))}
                   </div>

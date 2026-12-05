@@ -48,6 +48,7 @@ export const PRIVILEGED_RPCS = new Set([
   "noteFileDelete",
   "noteActivity",
   "clearLog",
+  "deleteLogEntry",
   "liveReport",
   "totpSetup",
   "totpDisable",
