@@ -52,8 +52,13 @@ const Admin = React.lazy(
     import("./pages/Admin").then((m) => ({ default: m.Admin })),
   ),
 );
-const SafeFrameView = SafeFrame as React.ComponentType<
-  React.PropsWithChildren<Record<string, unknown>>
+
+// SafeFrame is an error boundary class. Cast it to the public React component
+// shape at this JSX boundary to keep duplicate/class-component React type
+// revisions (which differ only in ErrorInfo.componentStack nullability) from
+// leaking into App.tsx's JSX compatibility check.
+const SafeFrameComponent = SafeFrame as unknown as React.ComponentType<
+  React.PropsWithChildren<object>
 >;
 
 /* Explicit local preview only (?maintenance=1): the office's way to see the
@@ -231,11 +236,11 @@ export function App() {
         {/* Never a loader page: nothing flashes while the admin chunk arrives —
             the site shell stays on screen, and a crash inside it lands on the
             error card — not a white page. */}
-        <SafeFrameView>
+        <SafeFrameComponent>
           <React.Suspense fallback={null}>
             <Admin />
           </React.Suspense>
-        </SafeFrameView>
+        </SafeFrameComponent>
         <LangAsk />
       </>
     );
@@ -369,9 +374,9 @@ function SiteApp() {
       {previewing && <PreviewBanner />}
       <Header />
       <main id="main" key={to}>
-        <SafeFrameView>
+        <SafeFrameComponent>
           <React.Suspense fallback={null}>{page}</React.Suspense>
-        </SafeFrameView>
+        </SafeFrameComponent>
       </main>
       <Footer />
       <ScrollTop />

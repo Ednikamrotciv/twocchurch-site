@@ -67,10 +67,19 @@ import { SCRIPTURES, TESTIMONY_CATEGORIES, type ChurchEvent } from "../data/cont
 import { Badge, Btn, Card, Icon, IconBtn, Modal, Notice, Reveal, Stat, TagList, Eyebrow, Field, Input, Monogram, ShareRow } from "./ui";
 import type { Testimony } from "../lib/store";
 
-/* Gestures that unmute/resume a live anywhere on the page. NOW fires at
-   once (tap, click, key); SOON is throttled (hover drift, scroll storms). */
-const GESTURE_NOW = ["pointerdown", "pointerup", "touchstart", "touchend", "touchcancel", "click", "dblclick", "keydown", "keyup", "mousedown", "mouseup", "focus", "contextmenu"] as const;
-const GESTURE_SOON = ["touchmove", "wheel", "mouseover", "mouseenter", "mousemove", "scroll"] as const;
+/* Sound-on rule (always audible, unmute once and for all): the live opens
+   audible and stays audible. ONE real user gesture (tap/click/key) unlocks a
+   browser-blocked audible autoplay; after that no window listeners remain, so
+   an intentional pause stays paused. Pause -> Play always resumes WITH sound
+   via the YT PLAYING handler (iframe-internal taps never reach window) and
+   the <video> onPlay path — never via repeated gestures. Hover/mousemove/
+   scroll/wheel are NOT gestures and never unmute or resume. */
+const UNLOCK_GESTURES = ["pointerdown", "touchstart", "click", "keydown"] as const;
+const GESTURE_NOW = UNLOCK_GESTURES;
+const GESTURE_SOON: readonly string[] = [];
+const SOUND_UNLOCK_KEY = "wom.soundUnlocked";
+function markSoundUnlocked() { try { localStorage.setItem(SOUND_UNLOCK_KEY, "1"); } catch {} }
+function soundWasUnlocked(): boolean { try { return localStorage.getItem(SOUND_UNLOCK_KEY) === "1"; } catch { return false; } }
 
 /* ------------------------------------------------------------------ dates for events */
 
@@ -374,7 +383,7 @@ export function VideoPlayer({
      player sits cued/unstarted instead of playing does this flip. No pill is
      shown: the first gesture anywhere on the page — hover, click, tap,
      touch, key, scroll — hands the browser its gesture and the live opens
-     WITH sound by itself (see the auto-unblock effect beside unmutePlay). */
+     WITH sound by itself (see the one-time sound unlock below). */
   const [blocked, setBlocked] = useState(false);
   const playerRef = useRef<any>(null);
   /* One-shot auto-recovery guard (see the auto-fallback effect below): which
@@ -466,23 +475,23 @@ export function VideoPlayer({
   const retry = () => {
     repair();
   };
-  /* Blocked-autoplay escape: browsers may hold the audible open for want of
-     a gesture — the first gesture anywhere hands it that gesture: unmute at
-     full volume + play. Gestures, hover, click or tap on the page all start
-     sound automatically. Never autoplays muted. Runs without any pill. */
+  /* Sound-on, unmute-once: one real gesture unlocks a blocked audible autoplay
+     (unMute + volume 100 + play). After it fires the listeners detach for good
+     and the unlock is remembered — later gestures never force-play, so pause
+     stays paused. Every pause -> play resumes WITH sound via the YT PLAYING
+     handler below (iframe taps never reach window) and the file-video onPlay
+     path. Hover / mousemove / scroll never trigger anything. */
   const plainFrameRef = useRef<HTMLIFrameElement | null>(null);
   const fileVideoRef = useRef<HTMLVideoElement | null>(null);
-  const unmutePlay = () => {
+  const unlockedRef = useRef(false);
+  function forceAudible() {
     try {
       const p = playerRef.current;
       if (p) {
         try { if (typeof p.unMute === "function") p.unMute(); } catch {}
         try { if (typeof p.setVolume === "function") p.setVolume(100); } catch {}
-        try { if (typeof p.playVideo === "function") p.playVideo(); } catch {}
       }
     } catch {}
-    /* API object not ready yet (or plain frame): talk to the iframe
-       directly — enablejsapi frames answer unMute/setVolume/playVideo. */
     try {
       const hosts: Array<HTMLIFrameElement | null> = [plainFrameRef.current];
       try {
@@ -494,127 +503,67 @@ export function VideoPlayer({
         if (!w) continue;
         try { w.postMessage(JSON.stringify({ event: "command", func: "unMute", args: [] }), "*"); } catch {}
         try { w.postMessage(JSON.stringify({ event: "command", func: "setVolume", args: [100] }), "*"); } catch {}
-        try { w.postMessage(JSON.stringify({ event: "command", func: "playVideo", args: [] }), "*"); } catch {}
       }
     } catch {}
-    /* Uploaded-file live: a held <video> resumes on the same gesture. */
     try {
       const v = fileVideoRef.current;
-      if (v && v.paused) { try { const r = v.play() as any; if (r && typeof r.catch === "function") r.catch(() => {}); } catch {} }
-      if (v) { try { v.muted = false; } catch {} }
+      if (v) { try { v.muted = false; } catch {} try { (v as any).volume = 1; } catch {} }
     } catch {}
     try { setBlocked(false); } catch {}
-    try { onPlay?.(); } catch {}
-  };
-  /* Gesture storm guard: mousemove/touchmove/scroll fire dozens of times a
-     second — each would resend the unmute+play commands. Discrete gestures
-     (tap, click, key) fire at once; the continuous ones at most every 1.5s,
-     so sound still starts on the very first hover, click or tap. */
-  const lastGestureRef = useRef(0);
-  const gestureResume = (atOnce: boolean) => {
+  }
+  function detachUnlock() {
     try {
-      if (!atOnce) {
-        const now = Date.now();
-        if (now - lastGestureRef.current < 1500) return;
-        lastGestureRef.current = now;
+      for (const ev of UNLOCK_GESTURES as unknown as string[]) {
+        try { window.removeEventListener(ev as any, unlockSoundOnce as any); } catch {}
       }
-      unmutePlay();
     } catch {}
-  };
-  /* No "Tap for sound" pill: while the live plays (or waits blocked), the
-     first gesture anywhere on the page resumes it WITH sound automatically:
-     tap, click, touch, hover/mouse move, key, wheel/scroll. Active from the
-     moment the live mounts — even before the frame opens — so an early
-     hover/click/tap on mobile hands the browser its gesture and sound starts
-     immediately. Harmless once already playing with sound (idempotent). */
+  }
+  function unlockSoundOnce() {
+    if (unlockedRef.current) return;
+    unlockedRef.current = true;
+    try { markSoundUnlocked(); } catch {}
+    try { forceAudible(); } catch {}
+    /* This first gesture alone may press play (to release blocked autoplay).
+       Nothing after it ever calls play — pause stays paused. */
+    try {
+      const p = playerRef.current;
+      if (p && typeof p.getPlayerState === "function") {
+        const st = Number(p.getPlayerState());
+        if (st !== 1 && st !== 3) {
+          try { if (typeof p.playVideo === "function") p.playVideo(); } catch {}
+        }
+      } else if (p && typeof p.playVideo === "function" && (live || autoPlay)) {
+        try { p.playVideo(); } catch {}
+      } else {
+        try {
+          const v = fileVideoRef.current;
+          if (v && v.paused && (live || autoPlay)) { try { const r = v.play() as any; if (r && typeof r.catch === "function") r.catch(() => {}); } catch {} }
+        } catch {}
+      }
+    } catch {}
+    try { onPlay?.(); } catch {}
+    detachUnlock();
+  }
+  /* One-time unlock while a live (or autoplay file) is mounted. Skipped
+     entirely when sound was already unlocked on a prior visit — the PLAYING
+     handler keeps every resume audible with no gestures at all. */
   useEffect(() => {
     if (dead) return;
     if (!live && !autoPlay) return;
-    const resumeNow = () => gestureResume(true);
-    const resumeSoon = () => gestureResume(false);
+    if (soundWasUnlocked() || unlockedRef.current) { unlockedRef.current = true; return; }
     const add = (ev: string, fn: () => void) => {
-      try { window.addEventListener(ev as any, fn, { passive: true } as AddEventListenerOptions); } catch { try { window.addEventListener(ev as any, fn); } catch {} }
-    };
-    const drop = (ev: string, fn: () => void) => {
-      try { window.removeEventListener(ev as any, fn); } catch {}
+      try { window.addEventListener(ev as any, fn, { once: true, passive: true } as AddEventListenerOptions); } catch { try { window.addEventListener(ev as any, fn); } catch {} }
     };
     try {
-      for (const ev of GESTURE_NOW) add(ev, resumeNow);
-      for (const ev of GESTURE_SOON) add(ev, resumeSoon);
+      for (const ev of UNLOCK_GESTURES as unknown as string[]) add(ev, unlockSoundOnce);
     } catch {}
-    return () => {
-      try {
-        for (const ev of GESTURE_NOW) drop(ev, resumeNow);
-        for (const ev of GESTURE_SOON) drop(ev, resumeSoon);
-      } catch {}
-    };
+    return () => { try { detachUnlock(); } catch {} };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playing, dead, live, autoPlay, liveVideoId, ytId, sourceKey, iframeKey]);
-  /* No host ref, no innerHTML: the frame below is a plain React iframe, so
-     nothing outside React ever replaces or removes a node it owns. */
-  /* Sound on (note 388): every opening plays with its audio — a tap, or a
-     broadcast the site starts by itself the moment it goes live. Every live
-     from a channel carries its sound. */
-  const shown = tx(title);
-  const src = liveVideoId ? embedSrc({ platform: "youtube", youtubeId: liveVideoId }, true) : sourceKey;
-  /* Force-fresh address: after a repair the plain frame must load again, not
-     repaint a cached blank — the dummy query makes each repair an address the
-     browser has never seen. The API-managed frame takes the id, not a URL, so
-     its remount is already fresh. */
-  const freshSrc = forceKey > 0 && src ? src + (src.indexOf("?") === -1 ? "?" : "&") + "womfresh=" + forceKey : src;
-  const file = fileSrc(source);
-  /* Fresh-upload walk (blank-upload fix): the player tries every copy that
-     could hold the film — this tab's own bytes, the browser cache, the
-     stored address, this copy's disk, then the repo mirrors — before it
-     admits defeat. Only an exhausted walk lands on the dead view (grey
-     arrow over the latest thumbnail), never a black box. */
-  const sessionFile = useUploadPreviewUrl(file);
-  const cachedFile = useCachedUploadUrl(file);
-  const localFile = localUploadFallback(file);
-  const feedFiles = useFeedUploadUrls(file);
-  const fileAddrs = useMemo(() => {
-    const list: string[] = [];
-    for (const c of [sessionFile, cachedFile, file, localFile, ...feedFiles]) {
-      const s = String(c || "");
-      if (s && !list.includes(s)) list.push(s);
-    }
-    return list;
-  }, [sessionFile, cachedFile, file, localFile, feedFiles]);
-  const [fileIdx, setFileIdx] = useState(0);
+  /* No second gesture net: the file-video path shares the same one-time
+     unlock above. Its pause -> play resumes with sound via onPlay below. */
   useEffect(() => {
-    setFileIdx(0);
-  }, [fileAddrs.join("\0")]);
-  useEffect(() => {
-    /* Repair replays the whole walk from the first copy (a re-uploaded or
-       restored file heals without another page load). */
-    if (!dead) setFileIdx(0);
-  }, [dead]);
-  const playableFile = fileAddrs[Math.min(fileIdx, fileAddrs.length - 1)] || "";
-  /* Uploaded-file live held by autoplay policy: the main gesture effect above
-     only runs while `playing` (YouTube path) — a file live starts unjudged
-     (`playing` false), so this keeps the same first-gesture resume alive for
-     it: hover/click/tap anywhere plays it WITH sound. */
-  useEffect(() => {
-    if (!file || dead) return;
-    if (!live && !autoPlay) return;
-    const resumeNow = () => gestureResume(true);
-    const resumeSoon = () => gestureResume(false);
-    const add = (ev: string, fn: () => void) => {
-      try { window.addEventListener(ev as any, fn, { passive: true } as AddEventListenerOptions); } catch { try { window.addEventListener(ev as any, fn); } catch {} }
-    };
-    const drop = (ev: string, fn: () => void) => {
-      try { window.removeEventListener(ev as any, fn); } catch {}
-    };
-    try {
-      for (const ev of GESTURE_NOW) add(ev, resumeNow);
-      for (const ev of GESTURE_SOON) add(ev, resumeSoon);
-    } catch {}
-    return () => {
-      try {
-        for (const ev of GESTURE_NOW) drop(ev, resumeNow);
-        for (const ev of GESTURE_SOON) drop(ev, resumeSoon);
-      } catch {}
-    };
+    if (soundWasUnlocked()) unlockedRef.current = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [file, dead, live, autoPlay, playableFile, iframeKey]);
   /* No blank screen: every branch below paints the latest previous thumbnail
@@ -1049,7 +998,10 @@ export function VideoPlayer({
             events: {
               onReady: (e: any) => {
                 /* Ready is not healthy — an unavailable video also becomes
-                   ready before it errors — so the cover stays until PLAYING. */
+                   ready before it errors — so the cover stays until PLAYING.
+                   Always sound on: unmute at full volume the moment the API
+                   hands us the player. */
+                try { try { e?.target?.unMute?.(); } catch {} try { e?.target?.setVolume?.(100); } catch {} } catch {}
                 try {
                   const st = Number(e && e.target && typeof e.target.getPlayerState === "function" ? e.target.getPlayerState() : -99);
                   if (st === 1) {
@@ -1058,12 +1010,19 @@ export function VideoPlayer({
                     try { window.clearTimeout(blockedTimer); } catch {}
                     try { setFrameConfirmed(true); } catch {}
                     try { setBlocked(false); } catch {}
+                    try { e?.target?.unMute?.(); } catch {}
+                    try { e?.target?.setVolume?.(100); } catch {}
+                    try { markSoundUnlocked(); } catch {}
                   }
                 } catch {}
               },
               onStateChange: (e: any) => {
                 /* PLAYING (1) is the only proof the video is really there:
-                   the cover lifts on this and nothing else. */
+                   the cover lifts on this and nothing else. Pause -> Play
+                   always resumes WITH sound here — including play-button taps
+                   INSIDE the iframe, which never reach window listeners — so
+                   no gesture is ever needed after the first unlock. Never
+                   calls play (only unmutes). */
                 try {
                   if (Number(e && (e as any).data) === 1) {
                     settled = true;
@@ -1071,6 +1030,9 @@ export function VideoPlayer({
                     try { window.clearTimeout(blockedTimer); } catch {}
                     try { setFrameConfirmed(true); } catch {}
                     try { setBlocked(false); } catch {}
+                    try { (e?.target as any)?.unMute?.(); } catch {}
+                    try { (e?.target as any)?.setVolume?.(100); } catch {}
+                    try { markSoundUnlocked(); } catch {}
                   }
                 } catch {}
               },
@@ -1278,7 +1240,7 @@ export function VideoPlayer({
     /* A video the office uploaded plays in the browser itself. Any failure
        lands on the same grey arrow above (error-only) — one click repairs.
        Live opens by itself when asked; a gesture-held autoplay resumes with
-       sound on the first gesture anywhere (same unmutePlay effect above). */
+       sound on the first gesture anywhere (same one-time sound unlock above). */
     return (
       <div className={shell + " player--file"}>
         <video
@@ -1290,8 +1252,9 @@ export function VideoPlayer({
           controls
           playsInline
           preload="metadata"
+          muted={false}
           autoPlay={!!autoPlay}
-          onPlay={() => onPlay?.()}
+          onPlay={(e) => { try { const v = e.currentTarget as HTMLVideoElement; v.muted = false; try { v.volume = 1; } catch {} } catch {} try { markSoundUnlocked(); } catch {} try { onPlay?.(); } catch {} }}
           onError={() => {
             if (fileIdx + 1 >= fileAddrs.length) {
               try {
