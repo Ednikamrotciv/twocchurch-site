@@ -66,9 +66,11 @@ export function Locations() {
 
   const selected = BRANCHES.find((b) => b.id === selectedId) || BRANCHES[0];
 
-  /* The rest of the family, for the panel beside the map. */
+  /* The rest of the family, for the panel beside the map — main branches
+     only, so other states stay visible. Sub-branches live behind the
+     Sub-branches button, never in this list. */
   const others = useMemo(() => {
-    const rest = ranked.filter((r) => r.branch.id !== selected.id);
+    const rest = ranked.filter((r) => r.branch.id !== selected.id && !r.branch.isSub);
     if (coords) return rest.map((r) => ({ branch: r.branch, km: r.km }));
     const siblings = rest.filter((r) => r.branch.country === selected.country);
     return (siblings.length ? siblings : rest).map((r) => ({ branch: r.branch, km: null }));
