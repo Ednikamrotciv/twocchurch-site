@@ -47,15 +47,17 @@ import { SITE } from "./data/site";
 import { BRANCHES, HQ } from "./data/branches";
 import { EVENTS } from "./data/content";
 
-const SafeFrameComponent = SafeFrame as unknown as React.ComponentType<{
-  children: React.ReactNode;
-}>;
-
 const Admin = React.lazy(
   lazyPage("Admin", () =>
     import("./pages/Admin").then((m) => ({ default: m.Admin })),
   ),
 );
+/* SafeFrame's catch signature predates one of the React type variants used
+   by this build. Cast only the JSX boundary; the class still supplies the
+   same self-healing behavior at runtime. */
+const SafeFrameComponent = SafeFrame as unknown as React.ComponentType<{
+  children?: React.ReactNode;
+}>;
 
 /* Explicit local preview only (?maintenance=1): the office's way to see the
    notice on demand. Visitors on a fresh deploy see it until Publish clears it. */

@@ -43,26 +43,19 @@ export function Locations() {
 
   const filtered = ranked.filter(({ branch }) => {
     if (country && branch.country !== country) return false;
-    if (!q.trim()) return true;
+    /* Browsing shows main branches only — sub-branches live behind the
+       Sub-branches button. But a typed search matches everything, so a
+       sub-branch name finds its card instead of a "no matches" notice. A
+       parent id alone makes it a sub-branch, even if the flag lagged. */
+    if (!q.trim()) return !branch.isSub && !branch.parentId;
     const hay = `${branch.city} ${branch.country} ${branch.name} ${branch.address} ${branch.pastor} ${branch.languages.join(" ")}`.toLowerCase();
     return hay.includes(q.trim().toLowerCase());
   });
 
-  /* One block per country: its branches, then sub-branches under their parents (note 87). */
-  const groups = useMemo(
-    () =>
-      groupByCountry(filtered).map((g) => {
-        const rows = coords ? g.rows : [...g.rows].sort((a, b) => Number(!!a.branch.isSub) - Number(!!b.branch.isSub));
-        const childrenOf = (row: { branch: Branch }) =>
-          rows.filter((s) => s.branch.isSub && !!s.branch.parentId && s.branch.parentId === row.branch.id);
-        const families = rows.map((row) => ({ parent: row, subs: childrenOf(row) })).filter((f) => f.subs.length > 0);
-        const loose = rows.filter((r) => r.branch.isSub && !families.some((f) => f.subs.includes(r)));
-        return { ...g, mains: rows.filter((r) => !r.branch.isSub), families, loose };
-      }),
-    [filtered, coords]
-  );
+  /* One block per country: its main branches only. */
+  const groups = useMemo(() => groupByCountry(filtered), [filtered]);
 
-  const subBranches = BRANCHES.filter((b) => b.isSub).length;
+  const subBranches = BRANCHES.filter((b) => b.isSub || b.parentId).length;
 
   const selected = BRANCHES.find((b) => b.id === selectedId) || BRANCHES[0];
 
@@ -70,7 +63,7 @@ export function Locations() {
      only, so other states stay visible. Sub-branches live behind the
      Sub-branches button, never in this list. */
   const others = useMemo(() => {
-    const rest = ranked.filter((r) => r.branch.id !== selected.id && !r.branch.isSub);
+    const rest = ranked.filter((r) => r.branch.id !== selected.id && !r.branch.isSub && !r.branch.parentId);
     if (coords) return rest.map((r) => ({ branch: r.branch, km: r.km }));
     const siblings = rest.filter((r) => r.branch.country === selected.country);
     return (siblings.length ? siblings : rest).map((r) => ({ branch: r.branch, km: null }));
@@ -185,17 +178,7 @@ export function Locations() {
                   </p>
                 </div>
               </div>
-              {g.mains.length > 0 && branchCards(g.mains)}
-              {g.families.map((f) => (
-                <div className="branch-sub" key={`subs-${f.parent.branch.id}`}>
-                  {branchCards(f.subs)}
-                </div>
-              ))}
-              {g.loose.length > 0 && (
-                <div className="branch-sub">
-                  {branchCards(g.loose)}
-                </div>
-              )}
+              {branchCards(g.rows)}
             </div>
           ))
         )}

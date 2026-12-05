@@ -264,11 +264,13 @@ export function parentOf(branch: Branch | undefined): Branch | undefined {
   return id ? BRANCHES.find((b) => b.id === id) : undefined;
 }
 
-/** A branch's sub-branches, for its *Sub-branches* button (note 86). */
+/** A branch's sub-branches, for its *Sub-branches* button (note 86). A parent id
+    alone makes it a sub-branch — the flag is derived from it, so a lagging
+    flag must not hide the branch from its parent's popup. */
 export function subBranchesOf(branch: Branch | undefined): Branch[] {
   const id = branch?.id;
   if (!id) return [];
-  return BRANCHES.filter((b) => !!b.isSub && b.parentId === id);
+  return BRANCHES.filter((b) => b.parentId === id);
 }
 
 /** The countries, in the order their first branch appears above. */
