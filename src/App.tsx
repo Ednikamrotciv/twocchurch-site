@@ -10,6 +10,7 @@ import {
 } from "./components/layout";
 import { Toaster } from "./components/ui";
 import { SafeFrame } from "./components/SafeFrame";
+const SafeFrameCompat = SafeFrame as unknown as React.ComponentType<any>;
 import {
   startCms,
   useCmsVersion,
@@ -52,12 +53,6 @@ const Admin = React.lazy(
     import("./pages/Admin").then((m) => ({ default: m.Admin })),
   ),
 );
-
-// React versions can disagree on ErrorInfo.componentStack being nullable.
-// Keep that implementation mismatch behind a local component-type boundary.
-const SafeFrameView = SafeFrame as unknown as React.ComponentType<{
-  children: React.ReactNode;
-}>;
 
 /* Explicit local preview only (?maintenance=1): the office's way to see the
    notice on demand. Visitors on a fresh deploy see it until Publish clears it. */
@@ -234,11 +229,11 @@ export function App() {
         {/* Never a loader page: nothing flashes while the admin chunk arrives —
             the site shell stays on screen, and a crash inside it lands on the
             error card — not a white page. */}
-        <SafeFrameView>
+        <SafeFrameCompat>
           <React.Suspense fallback={null}>
             <Admin />
           </React.Suspense>
-        </SafeFrameView>
+        </SafeFrameCompat>
         <LangAsk />
       </>
     );
@@ -372,9 +367,9 @@ function SiteApp() {
       {previewing && <PreviewBanner />}
       <Header />
       <main id="main" key={to}>
-        <SafeFrameView>
+        <SafeFrameCompat>
           <React.Suspense fallback={null}>{page}</React.Suspense>
-        </SafeFrameView>
+        </SafeFrameCompat>
       </main>
       <Footer />
       <ScrollTop />

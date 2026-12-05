@@ -139,11 +139,10 @@
   display: grid;
   gap: 0.6rem;
 }
-.admin__log li,
 .admin__log li.admin__log-card {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 0.15rem 0.7rem;
+  gap: 0.4rem 0.7rem;
   align-items: start;
   padding: 0.8rem 0.9rem;
   border: 1px solid var(--line-2);
@@ -152,21 +151,16 @@
   min-width: 0;
   overflow: hidden;
 }
-.admin__log li:last-child {
-  border-bottom: 1px solid var(--line-2);
-  padding-bottom: 0.8rem;
-}
 .admin__log-dot {
   font-size: 0.9rem;
   color: var(--gold);
-  line-height: 1.5;
+  line-height: 1.6;
 }
 .admin__log-main {
-  flex: 1;
   min-width: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.2rem 0.6rem;
+  gap: 0.35rem 0.6rem;
   align-items: baseline;
 }
 .admin__log-actions {
@@ -177,9 +171,11 @@
   flex-wrap: wrap;
   min-width: 0;
   max-width: 100%;
+  line-height: 1.5;
 }
 .admin__log-by {
   font-size: 0.74rem;
+  line-height: 1.5;
   color: var(--faint);
   white-space: nowrap;
 }
@@ -188,7 +184,6 @@
   font-weight: 700;
   letter-spacing: 0.04em;
 }
-.admin__log b,
 .admin__log .admin__log-title {
   display: block;
   grid-column: 1;
@@ -196,26 +191,24 @@
   font-size: 0.88rem;
   font-weight: 500;
   text-align: justify;
-  line-height: 1.55;
-  overflow-wrap: anywhere;
-  word-break: break-word;
+  text-justify: inter-word;
+  line-height: 1.6;
+  overflow-wrap: break-word;
   hyphens: auto;
-}
-.admin__log em {
-  font-style: normal;
-  font-size: 0.74rem;
-  color: var(--faint);
-  overflow-wrap: anywhere;
 }
 .admin__log .admin__log-time {
   grid-column: 2;
   grid-row: 1;
   justify-self: end;
+  font-style: normal;
+  font-size: 0.74rem;
+  line-height: 1.6;
+  color: var(--faint);
   white-space: nowrap;
 }
 .admin__log .admin__chips--log {
   grid-column: 1 / -1;
-  margin-top: 0.35rem;
+  margin-top: 0.1rem;
   gap: 0.3rem;
 }
 .admin__log-id {
@@ -226,11 +219,16 @@
 .admin__log-del-label {
   margin-left: 0.3rem;
 }
-@media (max-width: 640px) {
-  .admin__log li,
+@media (max-width: 900px) {
   .admin__log li.admin__log-card {
     grid-template-columns: auto minmax(0, 1fr);
   }
+  .admin__log-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+}
+@media (max-width: 640px) {
   .admin__log-main {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -244,9 +242,7 @@
     justify-self: start;
   }
   .admin__log-actions {
-    grid-column: 1 / -1;
-    justify-content: flex-start;
-    margin-top: 0.5rem;
+    margin-top: 0.15rem;
   }
   .admin__log-del .admin__log-del-label {
     display: none;
