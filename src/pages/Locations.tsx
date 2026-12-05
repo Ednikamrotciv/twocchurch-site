@@ -202,8 +202,8 @@ export function Locations() {
       <Section tone="raised" id="branch-detail">
         <SectionHeading
           eyebrow={ct("locations.detail.eyebrow")}
-          title={selected.city}
-          lede={selected.name}
+          title={selected.name}
+          lede={`${selected.city}, ${selected.country}`}
           actions={
             <Btn onClick={() => { setBranchId(selected.id); fireToast(ct("auto.locations.13dbd0dfc8a61ece", { "city": selected.city }), "success"); }} variant={branchId === selected.id ? "quiet" : "gold"} icon="star" size="sm">
               {branchId === selected.id ? ct("locations.detail.isBranch") : ct("locations.detail.setBranch")}

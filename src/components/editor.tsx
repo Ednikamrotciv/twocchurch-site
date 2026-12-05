@@ -756,13 +756,14 @@ export function Dashboard({
             {state.log.map((entry) => {
               const isMain = entry.role !== "sub";
               const who = isMain ? "Admin" : entry.by || "Admin";
+              const canDelete = state.role === "main";
               return (
-              <li key={`${entry.rev}-${entry.at}`}>
+              <li key={`${entry.rev}-${entry.at}`} className="admin__log-card">
                 <span className="admin__log-dot" aria-hidden="true">
                   •
                 </span>
                 <div className="admin__log-main">
-                  <b>{entry.note || "Content updated"}</b>
+                  <b className="admin__log-title">{entry.note || "Content updated"}</b>
                   <em>{cms.timeAgo(entry.at)}</em>
                   {entry.changed?.length ? (
                     <span className="admin__chips admin__chips--log">
@@ -781,11 +782,11 @@ export function Dashboard({
                     </span>
                   ) : null}
                 </div>
-                <span className="admin__log-actions">
+                <div className="admin__log-actions">
                   <span className={"admin__log-by" + (isMain ? " admin__log-by--main" : "")}>{who}</span>
                   <RollbackButton entry={entry} />
-                  {state.role === "main" && <DeleteLogButton entry={entry} />}
-                </span>
+                  {canDelete && <HistoryDeleteButton entry={entry} />}
+                </div>
             </li>
               );
             })}
@@ -875,14 +876,15 @@ function RollbackButton({ entry }: { entry: cms.LogEntry }) {
         go();
       }}
     >
-      {busy ? "Rolling back…" : armed ? "Click again to confirm" : `Roll back (${hours}h left)`}
+      {busy ? "Rolling back…" : armed ? "Click again to confirm" : "Roll back"}
     </Btn>
   );
 }
 
-/* One history row's own delete: main admin only (the Status tab hides it from
-   sub-admins and the server enforces it too). Content is untouched. */
-function DeleteLogButton({ entry }: { entry: cms.LogEntry }) {
+/* Per-history delete (main admin only): removes this one row. The whole
+   history clear stays beside it. Rendered with a text label on desktop and
+   icon-only on phones (CSS hides the label under 640px). */
+function HistoryDeleteButton({ entry }: { entry: cms.LogEntry }) {
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -907,7 +909,7 @@ function DeleteLogButton({ entry }: { entry: cms.LogEntry }) {
         setBusy(true);
         const res = await cms.deleteLogEntry(entry);
         setBusy(false);
-        fireToast(res.ok ? "History entry deleted." : `Could not delete (${res.error || "error"}).`, res.ok ? "success" : "error");
+        if (!res.ok) fireToast(`Could not delete that entry (${res.error || "error"}).`, "error");
       }}
     >
       <span className="admin__log-del-label">{busy ? "Deleting…" : armed ? "Confirm" : "Delete"}</span>
@@ -3879,10 +3881,17 @@ export function resolveOptions(def: FieldDef, draft: cms.Snapshot): { value: str
       : opts;
   if (def.optionsFrom === "branches") {
     const list = (draft.branches || []) as any[];
-    const named = (list || []).filter((b) => String(b?.id || "").trim() || String(b?.name || "").trim());
-    const out = named.map((b) => ({ value: String(b.id || ""), label: String(b.name || b.id || "").trim() }));
-    const clean = out.filter((o) => o.value || o.label);
-    return withEmpty(clean.length ? clean : [{ value: "", label: "No branches yet" }]);
+    /* Only id'd branches can be a parent — id-less drafts can't be pointed at.
+       No "(unnamed branch)" rows: unnamed drafts are skipped, and every label
+       carries the branch name plus its city/state. */
+    const out = list
+      .filter((b) => String(b?.id || "").trim())
+      .map((b) => {
+        const name = String(b.name || b.city || b.id || "").trim() || "New branch";
+        const place = String(b.city || b.country || "").trim();
+        return { value: String(b.id || ""), label: place && place !== name ? `${name} — ${place}` : name };
+      });
+    return withEmpty(out.length ? out : [{ value: "", label: "No branches yet" }]);
   }
   if (def.optionsFrom === "testimonyCategories") {
     /* The wall entry's Kind dropdown follows the Filters list live — a kind

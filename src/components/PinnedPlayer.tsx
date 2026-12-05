@@ -70,18 +70,27 @@ export function PinnedLivePlayer({
         }
       } catch {}
     };
+    /* Sound on for the first gesture anywhere: hover, click, tap, touch. */
     const events: Array<keyof WindowEventMap> = [
       "pointerdown",
+      "pointerup",
       "touchstart",
       "touchmove",
       "touchend",
+      "touchcancel",
       "click",
+      "dblclick",
       "keydown",
+      "keyup",
       "wheel",
       "scroll",
       "mouseover",
+      "mouseenter",
       "mousemove",
+      "mousedown",
+      "mouseup",
       "focus",
+      "contextmenu",
     ];
     for (const ev of events) {
       try { window.addEventListener(ev, unmute, { passive: true } as AddEventListenerOptions); } catch {}

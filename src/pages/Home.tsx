@@ -249,9 +249,9 @@ export function Home() {
               <Link key={b.id} to="/locations" query={{ branch: b.id }} className="branch-chip">
                 <span className="branch-chip__flag">{branchFlag(b)}</span>
                 <span className="branch-chip__body">
-                  <b>{b.name || b.city}</b>
+                  <b>{b.city}</b>
                   <em>
-                    {b.city} · {tx(DAY_NAMES[c.day])} {to12h(c.time)}
+                    {tx(DAY_NAMES[c.day])} {to12h(c.time)}
                   </em>
                 </span>
                 <Icon name="chevronRight" size={15} />

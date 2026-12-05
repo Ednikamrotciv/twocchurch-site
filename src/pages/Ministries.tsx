@@ -124,7 +124,7 @@ export function Ministries() {
                   <Input value={form.phone} onChange={(e) => set({ phone: e.target.value })} placeholder="+1 214 555 0147" />
                 </Field>
                 <Field label={ct("auto.ministries.716385bd8210f38c")}>
-                  <Select value={form.branch} onChange={(e) => set({ branch: e.target.value })} options={BRANCHES.map((b) => ({ value: b.id, label: `${b.name || b.city} — ${b.city}, ${b.country}` }))} />
+                  <Select value={form.branch} onChange={(e) => set({ branch: e.target.value })} options={BRANCHES.map((b) => ({ value: b.id, label: `${b.city} (${b.country})` }))} />
                 </Field>
                 <Field label={ct("auto.ministries.7a13bb80b8c58c31")}>
                   <Select value={form.area} onChange={(e) => set({ area: e.target.value })} options={SERVING_TEAMS.map((t) => ({ value: t.name, label: tx(t.name) }))} />

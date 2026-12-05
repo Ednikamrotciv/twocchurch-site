@@ -504,15 +504,14 @@ export function VideoPlayer({
   /* No "Tap for sound" pill: while the live plays (or waits blocked), the
      first gesture anywhere on the page resumes it WITH sound automatically:
      tap, click, touch, hover/mouse move, key, wheel/scroll. Active from the
-     moment the frame opens — not only after the blocked flag flips — so an
-     early hover/click before the 2.5s probe still hands the browser its
-     gesture. Harmless once already playing with sound (unMute+play are
-     idempotent). */
+     moment the live mounts — even before the frame opens — so an early
+     hover/click/tap on mobile hands the browser its gesture and sound starts
+     immediately. Harmless once already playing with sound (idempotent). */
   useEffect(() => {
-    if (!playing || dead) return;
+    if (dead) return;
     if (!live && !autoPlay) return;
     const resume = () => { try { unmutePlay(); } catch {} };
-    const events = ["pointerdown", "touchstart", "touchend", "click", "keydown", "wheel", "mouseover", "mousemove", "scroll", "touchmove", "focus"] as const;
+    const events = ["pointerdown", "pointerup", "touchstart", "touchend", "touchcancel", "touchmove", "click", "dblclick", "keydown", "keyup", "wheel", "mouseover", "mouseenter", "mousemove", "mousedown", "mouseup", "scroll", "focus", "contextmenu"] as const;
     try {
       for (const ev of events) {
         try { window.addEventListener(ev as any, resume, { passive: true } as AddEventListenerOptions); } catch { try { window.addEventListener(ev as any, resume); } catch {} }
@@ -575,7 +574,7 @@ export function VideoPlayer({
     if (!file || dead) return;
     if (!live && !autoPlay) return;
     const resume = () => { try { unmutePlay(); } catch {} };
-    const events = ["pointerdown", "touchstart", "touchend", "click", "keydown", "wheel", "mouseover", "mousemove", "scroll", "touchmove", "focus"] as const;
+    const events = ["pointerdown", "pointerup", "touchstart", "touchend", "touchcancel", "touchmove", "click", "dblclick", "keydown", "keyup", "wheel", "mouseover", "mouseenter", "mousemove", "mousedown", "mouseup", "scroll", "focus", "contextmenu"] as const;
     try {
       for (const ev of events) {
         try { window.addEventListener(ev as any, resume, { passive: true } as AddEventListenerOptions); } catch { try { window.addEventListener(ev as any, resume); } catch {} }
@@ -1821,8 +1820,8 @@ export function SubBranchesPopup({
               return (
                 <div className="subbranch-pop__row" key={s.id}>
                   <div className="subbranch-pop__head">
-                    <h4>{s.city}</h4>
-                    <p>{s.name}</p>
+                    <h4>{s.name}</h4>
+                    <p>{s.city}, {s.country}</p>
                   </div>
                   <ul className="subbranch-pop__facts">
                     <li>
@@ -1893,8 +1892,8 @@ export function BranchCard({
         {typeof distanceKm === "number" && <span className="distance-tag"><Icon name="pin" size={12} /> {fmtDistance(distanceKm)}</span>}
       </div>
       <div className="branch-card__body">
-        <h3>{branch.city}</h3>
-        <p className="branch-card__name">{branch.name}</p>
+        <h3>{branch.name}</h3>
+        <p className="branch-card__name">{branch.city}, {branch.country}</p>
         <ul className="branch-card__facts">
           <li>
             <Icon name="user" size={14} />
@@ -1915,19 +1914,17 @@ export function BranchCard({
             );
           })}
         </div>
-        {subs.length > 0 && (
-          <button
-            type="button"
-            className="branch-card__subs"
-            onClick={() => setSubsOpen(true)}
-            aria-haspopup="dialog"
-          >
-            <Icon name="people" size={14} />
-            <span className="branch-card__subs-btn">{ct("auto.site.a8527719df5a9170")}</span>
-            <em className="branch-card__subs-count">{subs.length}</em>
-            <Icon name="chevronRight" size={14} className="branch-card__subs-chev" />
-          </button>
-        )}
+        <button
+          type="button"
+          className="branch-card__subs"
+          onClick={() => setSubsOpen(true)}
+          aria-haspopup="dialog"
+        >
+          <Icon name="people" size={14} />
+          <span className="branch-card__subs-btn">{ct("auto.site.a8527719df5a9170")}</span>
+          {subs.length > 0 && <em className="branch-card__subs-count">{subs.length}</em>}
+          <Icon name="chevronRight" size={14} className="branch-card__subs-chev" />
+        </button>
         <div className="branch-card__actions">
           <Btn onClick={() => setMapOpen(true)} variant="gold" size="sm" icon="compass">
             {ct("auto.site.c0e60f7cb5d423cd")}</Btn>
@@ -2212,8 +2209,8 @@ export function BranchPanel({
   return (
     <div className="branch-panel">
       <div className="branch-panel__main">
-        <h3>{branch.city}</h3>
-        <p className="muted">{branch.name}</p>
+        <h3>{branch.name}</h3>
+        <p className="muted">{branch.city}, {branch.country}</p>
         <ul className="branch-panel__facts">
           <li><Icon name="pin" size={15} /> {branch.address}</li>
           <li><Icon name="clock" size={15} /> {branch.schedule.map((s) => { const c = clockHere(s.time, s.day, zone); return `${tx(DAY_NAMES[c.day]).slice(0, 3)} ${to12h(c.time)}`; }).join(" · ")}</li>
@@ -2224,12 +2221,10 @@ export function BranchPanel({
         <div className="branch-panel__actions">
           <Btn onClick={() => setMapOpen(true)} icon="compass" size="sm">
             {ct("auto.site.c1e6110f59709a36")}</Btn>
-          {subs.length > 0 && (
-            <Btn onClick={() => setSubsOpen(true)} variant="quiet" size="sm" icon="people">
-              <span className="branch-panel__subs-btn">{ct("auto.site.a8527719df5a9170")}</span>
-              <em className="branch-panel__subs-count">{subs.length}</em>
-            </Btn>
-          )}
+          <Btn onClick={() => setSubsOpen(true)} variant="quiet" size="sm" icon="people">
+            <span className="branch-panel__subs-btn">{ct("auto.site.a8527719df5a9170")}</span>
+            {subs.length > 0 && <em className="branch-panel__subs-count">{subs.length}</em>}
+          </Btn>
           <Btn onClick={() => copyText(branch.address, ct("auto.site.8767f57484dee665"))} variant="ghost" size="sm" icon="copy">
             {ct("auto.site.e2e08e5902c4d3e0")}</Btn>
           <Btn href={`https://www.openstreetmap.org/?mlat=${branch.lat}&mlon=${branch.lng}#map=15/${branch.lat}/${branch.lng}`} variant="quiet" size="sm" icon="external">
@@ -2248,11 +2243,11 @@ export function BranchPanel({
                   ? fmtDistance(o.km)
                   : o.branch.country !== branch.country
                     ? o.branch.country
-                    : "";
+                    : o.branch.city;
               return (
                 <button type="button" key={o.branch.id} className="nearby-row nearby-row--link" onClick={() => onSelect?.(o.branch)}>
                   <Icon name="pin" size={13} />
-                  <span>{o.branch.name || o.branch.city}<em className="nearby-row__state"> · {o.branch.city}</em></span>
+                  <span className="nearby-row__text"><b>{o.branch.name}</b><i>{o.branch.city}</i></span>
                   {tag && <em>{tag}</em>}
                 </button>
               );

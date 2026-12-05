@@ -864,64 +864,6 @@ function leaveDesignPreview() {
   }
 }
 
-/** True on phones and other cheap seats: small screen, coarse pointer,
-    save-data, or little RAM. The flat swiper paints instantly there —
-    the 3D cuboid (three/fiber/drei + WebGL) would lag the box on mobile. */
-function useForceFlat(): boolean {
-  const [flat, setFlat] = useState(() => {
-    try {
-      if (typeof window === "undefined") return false;
-      if (window.matchMedia("(max-width: 939px)").matches) return true;
-      if (window.matchMedia("(pointer: coarse)").matches) return true;
-      const nav = navigator as any;
-      if (nav?.connection?.saveData) return true;
-      if (typeof nav?.deviceMemory === "number" && nav.deviceMemory <= 4) return true;
-    } catch {}
-    return false;
-  });
-  useEffect(() => {
-    let mq1: MediaQueryList | null = null;
-    let mq2: MediaQueryList | null = null;
-    const read = () => {
-      try {
-        const small = window.matchMedia("(max-width: 939px)").matches;
-        const coarse = window.matchMedia("(pointer: coarse)").matches;
-        const nav = navigator as any;
-        const save = !!nav?.connection?.saveData;
-        const lowRam = typeof nav?.deviceMemory === "number" && nav.deviceMemory <= 4;
-        setFlat(small || coarse || save || lowRam);
-      } catch {}
-    };
-    try {
-      mq1 = window.matchMedia("(max-width: 939px)");
-      mq2 = window.matchMedia("(pointer: coarse)");
-      const on = () => read();
-      try {
-        mq1.addEventListener("change", on);
-        mq2.addEventListener("change", on);
-      } catch {
-        try {
-          (mq1 as any).addListener(on);
-          (mq2 as any).addListener(on);
-        } catch {}
-      }
-    } catch {}
-    read();
-    return () => {
-      try {
-        mq1?.removeEventListener("change", read);
-        mq2?.removeEventListener("change", read);
-      } catch {
-        try {
-          (mq1 as any)?.removeListener(read);
-          (mq2 as any)?.removeListener(read);
-        } catch {}
-      }
-    };
-  }, []);
-  return flat;
-}
-
 export function AnnouncementSlides({ slides = SLIDES }: { slides?: AnnouncementSlide[] }) {
   /* Desktop browser zoom publishes --page-zoom on <html> for the box. */
   usePageZoomVar();
@@ -969,16 +911,13 @@ export function AnnouncementSlides({ slides = SLIDES }: { slides?: AnnouncementS
   /* Read once: flipping the OS setting mid-visit does not rebuild the stage. */
   const [calm] = useState(() => prefersReducedMotion());
   const webgl = useWebGLAvailable();
-  /* Phones take the flat stage: instant paint, no three.js download, no WebGL warm-up. */
-  const forceFlat = useForceFlat();
-  const want3d = !calm && webgl && !forceFlat;
-  /* Warm the 3D chunk only when the 3D stage can actually run — never on a
-     phone: the lazy import would otherwise lag the box behind a whole
-     three/fiber/drei download on slow links. Desktop keeps the warm-up. */
+  /* Warm the 3D chunk the moment the welcome band mounts — never when the
+     browser happens to idle. The lazy import below would otherwise leave the
+     box blank for the whole three/fiber/drei download on slow links. */
   useEffect(() => {
-    if (!want3d) return;
+    if (calm || !webgl) return;
     void import("./slides3d").catch(() => {});
-  }, [want3d]);
+  }, [calm, webgl]);
   /* The 3D cuboid turns itself, slowly and without steps; the arrows, swipe,
      keys or a tap just lend it speed. */
   const cuboidApi = useRef<CuboidApi | null>(null);
@@ -995,7 +934,7 @@ export function AnnouncementSlides({ slides = SLIDES }: { slides?: AnnouncementS
   const [posterGone, setPosterGone] = useState(false);
   useEffect(() => {
     if (!glReady) return;
-    const t = window.setTimeout(() => setPosterGone(true), 350);
+    const t = window.setTimeout(() => setPosterGone(true), 700);
     return () => window.clearTimeout(t);
   }, [glReady]);
   const handleGlReady = useCallback(() => setGlReady(true), []);
@@ -1032,10 +971,9 @@ export function AnnouncementSlides({ slides = SLIDES }: { slides?: AnnouncementS
     };
     const sw = new Swiper(el, {
       modules: [Autoplay, EffectCreative],
-      /* Phones use the cheap slide effect: the creative 3D glide janks on mobile GPUs. */
-      speed: calm ? 0 : forceFlat ? 300 : 640,
+      speed: calm ? 0 : 640,
       rewind: true,
-      effect: calm || forceFlat ? "slide" : "creative",
+      effect: calm ? "slide" : "creative",
       creativeEffect: {
         prev: { translate: [0, 0, -320], scale: 0.94, opacity: 0 },
         next: { translate: ["104%", 0, 0], opacity: 1 },
@@ -1066,7 +1004,7 @@ export function AnnouncementSlides({ slides = SLIDES }: { slides?: AnnouncementS
       swiperRef.current = null;
       sw.destroy(true, true);
     };
-  }, [previewing, count, calm, forceFlat]);
+  }, [previewing, count, calm]);
 
   /* A hold (hover, focus, touch) or a tap-hold freezes swiper's own timer —
      and so does a film playing on the flat face. The moment the film ends
@@ -1174,10 +1112,16 @@ export function AnnouncementSlides({ slides = SLIDES }: { slides?: AnnouncementS
     /* No announcements posted: the box keeps turning with the church logo on
        every face (see slides3d) rather than going empty — in the frame too, so
        the space is the shape it will be the moment a slide arrives. */
-    if (want3d) {
+    if (!calm && webgl) {
       return (
         <div className="aslides-wrap">
-          <div className="aslides-motion">
+          <motion.div
+            className="aslides-motion"
+            initial={{ opacity: 0, y: 26 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, margin: "-40px" }}
+            transition={{ duration: 0.6, ease: [0.22, 0.7, 0.3, 1] }}
+          >
             <div
               className={"aslides aslides--3d" + (glReady ? " is-live" : "")}
               style={shapeVar}
@@ -1187,7 +1131,7 @@ export function AnnouncementSlides({ slides = SLIDES }: { slides?: AnnouncementS
             >
               {!posterGone && (
                 <div className={"aslides__poster" + (glReady ? " is-fading" : "")}>
-                  <img className="aslide__photo" src={standIn} alt="" fetchPriority="high" />
+                  <img className="aslide__photo" src={standIn} alt="" />
                 </div>
               )}
               <SafeStage fallback={<img className="aslide__photo" src={standIn} alt="" />}>
@@ -1215,7 +1159,7 @@ export function AnnouncementSlides({ slides = SLIDES }: { slides?: AnnouncementS
                 <Icon name="chevronRight" size={18} />
               </motion.button>
             </div>
-          </div>
+          </motion.div>
         </div>
       );
     }
@@ -1253,11 +1197,17 @@ export function AnnouncementSlides({ slides = SLIDES }: { slides?: AnnouncementS
   }
 
   /* The moving stage is 3D when the visitor's motion setting and browser
-     allow it (phones stay flat for instant paint); otherwise the flat swiper below. */
-  if (want3d) {
+     allow it; otherwise the flat swiper stage below. */
+  if (!calm && webgl) {
     return (
       <div className="aslides-wrap">
-        <div className="aslides-motion">
+        <motion.div
+          className="aslides-motion"
+          initial={{ opacity: 0, y: 26 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, margin: "-40px" }}
+          transition={{ duration: 0.6, ease: [0.22, 0.7, 0.3, 1] }}
+        >
           <div
             className={"aslides aslides--3d" + (glReady ? " is-live" : "")}
             style={shapeVar}
@@ -1332,14 +1282,20 @@ export function AnnouncementSlides({ slides = SLIDES }: { slides?: AnnouncementS
               <Icon name="chevronRight" size={18} />
             </motion.button>
           </div>
-        </div>
+        </motion.div>
       </div>
     );
   }
 
   return (
     <div className="aslides-wrap">
-      <div className="aslides-motion">
+      <motion.div
+        className="aslides-motion"
+        initial={{ opacity: 0, y: 26 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, margin: "-40px" }}
+        transition={{ duration: 0.6, ease: [0.22, 0.7, 0.3, 1] }}
+      >
         <div
           className="aslides"
           style={shapeVar}
@@ -1409,7 +1365,7 @@ export function AnnouncementSlides({ slides = SLIDES }: { slides?: AnnouncementS
             <Icon name="chevronRight" size={18} />
           </motion.button>
         </div>
-      </div>
+      </motion.div>
     </div>
   );
 }

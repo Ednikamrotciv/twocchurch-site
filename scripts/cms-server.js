@@ -2825,6 +2825,56 @@ self.rpc = {
     writeMeta();
     return ok({});
   },
+  /* Forget one publish-history row. Content is untouched — the next publish
+     keeps the rest of the record. Main admin only. */
+  deleteLogEntry: function (info, raw) {
+    var denySess = sessionDeny(info.conn);
+    if (denySess || !isMain(info.conn)) return fail(denySess || "unauthorized");
+    var payload;
+    try {
+      payload = JSON.parse(raw);
+    } catch (e) {
+      return fail("bad-payload");
+    }
+    var at = Math.floor(Number(payload && payload.at)) || 0;
+    var revWant = Math.floor(Number(payload && payload.rev)) || 0;
+    if (!at) return fail("bad-payload");
+    var kept = [];
+    var dropped = null;
+    for (var li = 0; li < LOG.length; li++) {
+      var le = LOG[li];
+      if (!dropped && Math.floor(Number(le.at)) === at && Math.floor(Number(le.rev)) === revWant) {
+        dropped = le;
+        continue;
+      }
+      kept.push(le);
+    }
+    /* Fall back to timestamp-only match when the revision moved on. */
+    if (!dropped) {
+      kept = [];
+      for (var lj = 0; lj < LOG.length; lj++) {
+        var le2 = LOG[lj];
+        if (!dropped && Math.floor(Number(le2.at)) === at) {
+          dropped = le2;
+          continue;
+        }
+        kept.push(le2);
+      }
+    }
+    if (!dropped) return fail("not-found");
+    LOG = kept;
+    /* The rollback net goes with the record it annotates. */
+    if (dropped.rb) {
+      var rkept = [];
+      for (var rk = 0; rk < ROLLBACKS.length; rk++) {
+        if (ROLLBACKS[rk] && ROLLBACKS[rk].id === dropped.rb) continue;
+        rkept.push(ROLLBACKS[rk]);
+      }
+      ROLLBACKS = rkept;
+    }
+    writeMeta();
+    return ok({});
+  },
   /* Forget the publish history. Content is untouched — the next publish
      starts the record again from there. Main admin only. */
   clearLog: function (info) {
@@ -2838,42 +2888,6 @@ self.rpc = {
     /* The rollback net goes with the record it annotates. */
     ROLLBACKS = [];
     openRb = null;
-    writeMeta();
-    writeHeader();
-    return ok({});
-  },
-  /* Forget one history row. Content is untouched. Main admin only. */
-  deleteLogEntry: function (info, raw) {
-    var denySess = sessionDeny(info.conn);
-    if (denySess || !isMain(info.conn)) return fail(denySess || "unauthorized");
-    var payload;
-    try {
-      payload = JSON.parse(raw);
-    } catch (e) {
-      return fail("bad-payload");
-    }
-    var key = payload && typeof payload.key === "string" ? payload.key : "";
-    if (!key) return fail("bad-payload");
-    var kept = [];
-    var droppedRb = "";
-    for (var i = 0; i < LOG.length; i++) {
-      var e = LOG[i];
-      var ek = e && e.rb ? String(e.rb) : String(e && e.rev) + ":" + String(e && e.at);
-      if (!droppedRb && ek === key) {
-        if (e && e.rb) droppedRb = String(e.rb);
-        continue;
-      }
-      kept.push(e);
-    }
-    if (kept.length === LOG.length) return fail("unknown");
-    LOG = kept;
-    if (droppedRb) {
-      var rest = [];
-      for (var j = 0; j < ROLLBACKS.length; j++) {
-        if (ROLLBACKS[j] && String(ROLLBACKS[j].id) !== droppedRb) rest.push(ROLLBACKS[j]);
-      }
-      ROLLBACKS = rest;
-    }
     writeMeta();
     writeHeader();
     return ok({});
