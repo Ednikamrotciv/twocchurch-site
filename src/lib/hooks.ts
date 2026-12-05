@@ -132,15 +132,25 @@ let toastId = 1;
 const toastListeners = new Set<(t: ToastItem[]) => void>();
 let toasts: ToastItem[] = [];
 
+let lastToast = { message: "", kind: "" as ToastKind, at: 0 };
+
 export function fireToast(message: string, kind: ToastKind = "info") {
-  /* One-word toasts (office request): every notice is at most one word, so
-     take the first whitespace-separated token. Central enforcement — all
-     call sites stay unchanged. */
-  let one = "";
+  /* Short notices (office rule): at most four words. Central enforcement —
+     every call site passes its full sentence, the toast shows its head. */
+  let short = "";
   try {
-    one = String(message ?? "").trim().split(/\s+/)[0] || "";
-  } catch { one = ""; }
-  const item = { id: toastId++, message: one, kind };
+    short = String(message ?? "").trim().split(/\s+/).slice(0, 4).join(" ");
+  } catch { short = ""; }
+  if (!short) return;
+  /* No doubles: the same notice twice at once is one notice. The same words
+     re-fired within a breath, or still on screen, are dropped. */
+  try {
+    const now = Date.now();
+    if (short === lastToast.message && kind === lastToast.kind && now - lastToast.at < 1200) return;
+    if (toasts.some((t) => t.message === short && t.kind === kind)) return;
+    lastToast = { message: short, kind, at: now };
+  } catch {}
+  const item = { id: toastId++, message: short, kind };
   toasts = [...toasts, item];
   toastListeners.forEach((fn) => fn(toasts));
   window.setTimeout(() => {

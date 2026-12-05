@@ -67,6 +67,11 @@ import { SCRIPTURES, TESTIMONY_CATEGORIES, type ChurchEvent } from "../data/cont
 import { Badge, Btn, Card, Icon, IconBtn, Modal, Notice, Reveal, Stat, TagList, Eyebrow, Field, Input, Monogram, ShareRow } from "./ui";
 import type { Testimony } from "../lib/store";
 
+/* Gestures that unmute/resume a live anywhere on the page. NOW fires at
+   once (tap, click, key); SOON is throttled (hover drift, scroll storms). */
+const GESTURE_NOW = ["pointerdown", "pointerup", "touchstart", "touchend", "touchcancel", "click", "dblclick", "keydown", "keyup", "mousedown", "mouseup", "focus", "contextmenu"] as const;
+const GESTURE_SOON = ["touchmove", "wheel", "mouseover", "mouseenter", "mousemove", "scroll"] as const;
+
 /* ------------------------------------------------------------------ dates for events */
 
 /** An activity's clock time: instant on the church clock, time of day at the host branch (notes 84/85). */
@@ -501,6 +506,21 @@ export function VideoPlayer({
     try { setBlocked(false); } catch {}
     try { onPlay?.(); } catch {}
   };
+  /* Gesture storm guard: mousemove/touchmove/scroll fire dozens of times a
+     second — each would resend the unmute+play commands. Discrete gestures
+     (tap, click, key) fire at once; the continuous ones at most every 1.5s,
+     so sound still starts on the very first hover, click or tap. */
+  const lastGestureRef = useRef(0);
+  const gestureResume = (atOnce: boolean) => {
+    try {
+      if (!atOnce) {
+        const now = Date.now();
+        if (now - lastGestureRef.current < 1500) return;
+        lastGestureRef.current = now;
+      }
+      unmutePlay();
+    } catch {}
+  };
   /* No "Tap for sound" pill: while the live plays (or waits blocked), the
      first gesture anywhere on the page resumes it WITH sound automatically:
      tap, click, touch, hover/mouse move, key, wheel/scroll. Active from the
@@ -510,18 +530,22 @@ export function VideoPlayer({
   useEffect(() => {
     if (dead) return;
     if (!live && !autoPlay) return;
-    const resume = () => { try { unmutePlay(); } catch {} };
-    const events = ["pointerdown", "pointerup", "touchstart", "touchend", "touchcancel", "touchmove", "click", "dblclick", "keydown", "keyup", "wheel", "mouseover", "mouseenter", "mousemove", "mousedown", "mouseup", "scroll", "focus", "contextmenu"] as const;
+    const resumeNow = () => gestureResume(true);
+    const resumeSoon = () => gestureResume(false);
+    const add = (ev: string, fn: () => void) => {
+      try { window.addEventListener(ev as any, fn, { passive: true } as AddEventListenerOptions); } catch { try { window.addEventListener(ev as any, fn); } catch {} }
+    };
+    const drop = (ev: string, fn: () => void) => {
+      try { window.removeEventListener(ev as any, fn); } catch {}
+    };
     try {
-      for (const ev of events) {
-        try { window.addEventListener(ev as any, resume, { passive: true } as AddEventListenerOptions); } catch { try { window.addEventListener(ev as any, resume); } catch {} }
-      }
+      for (const ev of GESTURE_NOW) add(ev, resumeNow);
+      for (const ev of GESTURE_SOON) add(ev, resumeSoon);
     } catch {}
     return () => {
       try {
-        for (const ev of events) {
-          try { window.removeEventListener(ev as any, resume); } catch {}
-        }
+        for (const ev of GESTURE_NOW) drop(ev, resumeNow);
+        for (const ev of GESTURE_SOON) drop(ev, resumeSoon);
       } catch {}
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -573,18 +597,22 @@ export function VideoPlayer({
   useEffect(() => {
     if (!file || dead) return;
     if (!live && !autoPlay) return;
-    const resume = () => { try { unmutePlay(); } catch {} };
-    const events = ["pointerdown", "pointerup", "touchstart", "touchend", "touchcancel", "touchmove", "click", "dblclick", "keydown", "keyup", "wheel", "mouseover", "mouseenter", "mousemove", "mousedown", "mouseup", "scroll", "focus", "contextmenu"] as const;
+    const resumeNow = () => gestureResume(true);
+    const resumeSoon = () => gestureResume(false);
+    const add = (ev: string, fn: () => void) => {
+      try { window.addEventListener(ev as any, fn, { passive: true } as AddEventListenerOptions); } catch { try { window.addEventListener(ev as any, fn); } catch {} }
+    };
+    const drop = (ev: string, fn: () => void) => {
+      try { window.removeEventListener(ev as any, fn); } catch {}
+    };
     try {
-      for (const ev of events) {
-        try { window.addEventListener(ev as any, resume, { passive: true } as AddEventListenerOptions); } catch { try { window.addEventListener(ev as any, resume); } catch {} }
-      }
+      for (const ev of GESTURE_NOW) add(ev, resumeNow);
+      for (const ev of GESTURE_SOON) add(ev, resumeSoon);
     } catch {}
     return () => {
       try {
-        for (const ev of events) {
-          try { window.removeEventListener(ev as any, resume); } catch {}
-        }
+        for (const ev of GESTURE_NOW) drop(ev, resumeNow);
+        for (const ev of GESTURE_SOON) drop(ev, resumeSoon);
       } catch {}
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

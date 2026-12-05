@@ -31,7 +31,10 @@ export function PinnedLivePlayer({
   const id = parseYoutubeId(String(videoId || ""));
   const shown = String(title || "Live stream");
   const frameRef = useRef<HTMLIFrameElement | null>(null);
-  const unmutedRef = useRef(false);
+  /* No one-shot: an early gesture can fire before the frame is ready to hear
+     it, so EVERY gesture retries (hover/click/tap anywhere) — discrete ones
+     at once, drifts throttled — until the sound is on. Cheap postMessages. */
+  const lastTryRef = useRef(0);
   const reportedRef = useRef("");
 
   const src = useMemo(() => {
@@ -47,57 +50,65 @@ export function PinnedLivePlayer({
     return "https://www.youtube.com/embed/" + id + "?" + p.toString();
   }, [id, autoPlay]);
 
-  /* First interaction anywhere unmutes in place (no reload, no button). */
-  React.useEffect(() => {
-    unmutedRef.current = false;
-  }, [id]);
-
+  /* Every gesture retries the unmute in place (no reload, no button). */
   React.useEffect(() => {
     if (!id) return;
     if (reportedRef.current !== id) {
       reportedRef.current = id;
       try { onPlaying?.(id); } catch {}
     }
-    const unmute = () => {
-      if (unmutedRef.current) return;
-      unmutedRef.current = true;
+    const attempt = (atOnce: boolean) => {
       try {
-        const w = frameRef.current?.contentWindow;
-        if (w) {
-          w.postMessage(JSON.stringify({ event: "command", func: "unMute", args: [] }), "*");
-          w.postMessage(JSON.stringify({ event: "command", func: "setVolume", args: [100] }), "*");
-          w.postMessage(JSON.stringify({ event: "command", func: "playVideo", args: [] }), "*");
+        if (!atOnce) {
+          const now = Date.now();
+          if (now - lastTryRef.current < 1500) return;
+          lastTryRef.current = now;
         }
+        const w = frameRef.current?.contentWindow;
+        if (!w) return;
+        w.postMessage(JSON.stringify({ event: "command", func: "unMute", args: [] }), "*");
+        w.postMessage(JSON.stringify({ event: "command", func: "setVolume", args: [100] }), "*");
+        w.postMessage(JSON.stringify({ event: "command", func: "playVideo", args: [] }), "*");
       } catch {}
     };
-    /* Sound on for the first gesture anywhere: hover, click, tap, touch. */
-    const events: Array<keyof WindowEventMap> = [
+    /* Sound on for any gesture anywhere: hover, click, tap, touch, key. */
+    const nowEvents: Array<keyof WindowEventMap> = [
       "pointerdown",
       "pointerup",
       "touchstart",
-      "touchmove",
       "touchend",
       "touchcancel",
       "click",
       "dblclick",
       "keydown",
       "keyup",
-      "wheel",
-      "scroll",
-      "mouseover",
-      "mouseenter",
-      "mousemove",
       "mousedown",
       "mouseup",
       "focus",
       "contextmenu",
     ];
-    for (const ev of events) {
-      try { window.addEventListener(ev, unmute, { passive: true } as AddEventListenerOptions); } catch {}
+    const soonEvents: Array<keyof WindowEventMap> = [
+      "touchmove",
+      "wheel",
+      "mouseover",
+      "mouseenter",
+      "mousemove",
+      "scroll",
+    ];
+    const fireNow = () => attempt(true);
+    const fireSoon = () => attempt(false);
+    for (const ev of nowEvents) {
+      try { window.addEventListener(ev, fireNow, { passive: true } as AddEventListenerOptions); } catch {}
+    }
+    for (const ev of soonEvents) {
+      try { window.addEventListener(ev, fireSoon, { passive: true } as AddEventListenerOptions); } catch {}
     }
     return () => {
-      for (const ev of events) {
-        try { window.removeEventListener(ev, unmute); } catch {}
+      for (const ev of nowEvents) {
+        try { window.removeEventListener(ev, fireNow); } catch {}
+      }
+      for (const ev of soonEvents) {
+        try { window.removeEventListener(ev, fireSoon); } catch {}
       }
     };
   }, [id, onPlaying]);
