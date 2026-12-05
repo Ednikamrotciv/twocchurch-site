@@ -764,7 +764,7 @@ export function Dashboard({
                 </span>
                 <div className="admin__log-main">
                   <b className="admin__log-title">{entry.note || "Content updated"}</b>
-                  <em>{cms.timeAgo(entry.at)}</em>
+                  <em className="admin__log-time">{cms.timeAgo(entry.at)}</em>
                   {entry.changed?.length ? (
                     <span className="admin__chips admin__chips--log">
                       {entry.changed.map((id: string) => {

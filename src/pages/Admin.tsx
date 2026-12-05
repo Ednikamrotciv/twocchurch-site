@@ -330,6 +330,15 @@ export function Admin() {
     if (!opened) navigate("/", undefined, { plain: true });
   };
 
+  /* After sign-in the Update area comes first, like before: the drawer opens
+     on the Update tab's home, not on the page behind it. */
+  const afterSignIn = () => {
+    setSignInOpen(false);
+    setPanelOpen(true);
+    setPanelMode("list");
+    setPanelView({ kind: "home" });
+  };
+
   const openSection = (sectionId: string, entryKey?: string) => {
     setPanelOpen(true);
     setPanelMode("list");
@@ -467,7 +476,7 @@ export function Admin() {
       <Modal open={signInOpen} onClose={() => setSignInOpen(false)}>
         <LoginGate
           onExit={exitToSite}
-          onDone={() => setSignInOpen(false)}
+          onDone={afterSignIn}
         />
       </Modal>
 
