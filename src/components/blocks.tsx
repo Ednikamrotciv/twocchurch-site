@@ -560,12 +560,54 @@ export function VideoPlayer({
     return () => { try { detachUnlock(); } catch {} };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playing, dead, live, autoPlay, liveVideoId, ytId, sourceKey, iframeKey]);
-  /* No second gesture net: the file-video path shares the same one-time
-     unlock above. Its pause -> play resumes with sound via onPlay below. */
+  /* No host ref, no innerHTML: the frame below is a plain React iframe, so
+     nothing outside React ever replaces or removes a node it owns. */
+  /* Sound on (note 388): every opening plays with its audio — a tap, or a
+     broadcast the site starts by itself the moment it goes live. Every live
+     from a channel carries its sound. */
+  const shown = tx(title);
+  const src = liveVideoId ? embedSrc({ platform: "youtube", youtubeId: liveVideoId }, true) : sourceKey;
+  /* Force-fresh address: after a repair the plain frame must load again, not
+     repaint a cached blank — the dummy query makes each repair an address the
+     browser has never seen. The API-managed frame takes the id, not a URL, so
+     its remount is already fresh. */
+  const freshSrc = forceKey > 0 && src ? src + (src.indexOf("?") === -1 ? "?" : "&") + "womfresh=" + forceKey : src;
+  const file = fileSrc(source);
+  /* Fresh-upload walk (blank-upload fix): the player tries every copy that
+     could hold the film — this tab's own bytes, the browser cache, the
+     stored address, this copy's disk, then the repo mirrors — before it
+     admits defeat. Only an exhausted walk lands on the dead view (grey
+     arrow over the latest thumbnail), never a black box. */
+  const sessionFile = useUploadPreviewUrl(file);
+  const cachedFile = useCachedUploadUrl(file);
+  const localFile = localUploadFallback(file);
+  const feedFiles = useFeedUploadUrls(file);
+  const fileAddrs = useMemo(() => {
+    const list: string[] = [];
+    for (const c of [sessionFile, cachedFile, file, localFile, ...feedFiles]) {
+      const s = String(c || "");
+      if (s && !list.includes(s)) list.push(s);
+    }
+    return list;
+  }, [sessionFile, cachedFile, file, localFile, feedFiles]);
+  const [fileIdx, setFileIdx] = useState(0);
+  useEffect(() => {
+    setFileIdx(0);
+  }, [fileAddrs.join("\0")]);
+  useEffect(() => {
+    /* Repair replays the whole walk from the first copy (a re-uploaded or
+       restored file heals without another page load). */
+    if (!dead) setFileIdx(0);
+  }, [dead]);
+  const playableFile = fileAddrs[Math.min(fileIdx, fileAddrs.length - 1)] || "";
+  /* File-video path shares the one-time unlock above (no second gesture net).
+     Pause -> play resumes with sound via the <video> onPlay below. This effect
+     only carries the remembered unlock across remounts. Deps avoid file/addrs
+     so nothing here can run before those are defined. */
   useEffect(() => {
     if (soundWasUnlocked()) unlockedRef.current = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [file, dead, live, autoPlay, playableFile, iframeKey]);
+  }, [dead, live, autoPlay, iframeKey]);
   /* No blank screen: every branch below paints the latest previous thumbnail
      instead of black/blank — poster, then the source's own thumb, then the
      Watch screen's cover (latest previous service), never empty there. */
@@ -1019,9 +1061,9 @@ export function VideoPlayer({
               onStateChange: (e: any) => {
                 /* PLAYING (1) is the only proof the video is really there:
                    the cover lifts on this and nothing else. Pause -> Play
-                   always resumes WITH sound here — including play-button taps
-                   INSIDE the iframe, which never reach window listeners — so
-                   no gesture is ever needed after the first unlock. Never
+                   always resumes WITH sound here — including taps on the play
+                   button INSIDE the iframe, which never reach window listeners —
+                   so no gesture is ever needed after the first unlock. Never
                    calls play (only unmutes). */
                 try {
                   if (Number(e && (e as any).data) === 1) {

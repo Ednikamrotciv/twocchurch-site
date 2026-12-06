@@ -53,13 +53,14 @@ const Admin = React.lazy(
   ),
 );
 
-// SafeFrame is an error boundary class. Cast it to the public React component
-// shape at this JSX boundary to keep duplicate/class-component React type
-// revisions (which differ only in ErrorInfo.componentStack nullability) from
-// leaking into App.tsx's JSX compatibility check.
-const SafeFrameComponent = SafeFrame as unknown as React.ComponentType<
-  React.PropsWithChildren<object>
->;
+/* Bridge the legacy error-boundary class type to the JSX component type used
+   by this React setup. SafeFrame itself remains the rendered boundary. */
+const SafeFrameView: React.FC<React.PropsWithChildren> = ({ children }) =>
+  React.createElement(
+    SafeFrame as unknown as React.ElementType,
+    null,
+    children,
+  );
 
 /* Explicit local preview only (?maintenance=1): the office's way to see the
    notice on demand. Visitors on a fresh deploy see it until Publish clears it. */
@@ -236,11 +237,11 @@ export function App() {
         {/* Never a loader page: nothing flashes while the admin chunk arrives —
             the site shell stays on screen, and a crash inside it lands on the
             error card — not a white page. */}
-        <SafeFrameComponent>
+        <SafeFrameView>
           <React.Suspense fallback={null}>
             <Admin />
           </React.Suspense>
-        </SafeFrameComponent>
+        </SafeFrameView>
         <LangAsk />
       </>
     );
@@ -374,9 +375,9 @@ function SiteApp() {
       {previewing && <PreviewBanner />}
       <Header />
       <main id="main" key={to}>
-        <SafeFrameComponent>
+        <SafeFrameView>
           <React.Suspense fallback={null}>{page}</React.Suspense>
-        </SafeFrameComponent>
+        </SafeFrameView>
       </main>
       <Footer />
       <ScrollTop />

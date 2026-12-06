@@ -97,7 +97,13 @@ export function PinnedLivePlayer({
        listeners are removed for good — gestures never force-play again, so an
        intentional pause stays paused. Pause -> Play resumes with sound via
        the PLAYING handler below, not via gestures. */
-    const unlockOnce = () => {
+    const gestureEvents = ["pointerdown", "touchstart", "click", "keydown"] as const;
+    function detach() {
+      for (const ev of gestureEvents) {
+        try { window.removeEventListener(ev as any, unlockOnce as any); } catch {}
+      }
+    }
+    function unlockOnce() {
       if (unlockedRef.current) return;
       unlockedRef.current = true;
       markSoundUnlocked();
@@ -117,13 +123,6 @@ export function PinnedLivePlayer({
       } catch {}
       detach();
     };
-    const gestureEvents = ["pointerdown", "touchstart", "click", "keydown"] as const;
-    const detach = () => {
-      for (const ev of gestureEvents) {
-        try { window.removeEventListener(ev as any, unlockOnce); } catch {}
-      }
-    };
-
     loadYtPlayerApi()
       .then((api) => {
         if (cancelled || !api || !api.Player || !hostRef.current) return;
