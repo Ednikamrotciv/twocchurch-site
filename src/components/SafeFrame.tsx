@@ -213,6 +213,75 @@ export class SafeSection extends React.Component<{ children: React.ReactNode; la
   }
 }
 
+/* A per-card net for grids (Recent services, past sermons): one bad card
+   (a corrupt feed entry, a bad thumbnail, a translator miss, a play-time
+   render throw) clears to a quiet placeholder for THAT card only — siblings
+   keep playing. The section-level SafeSection above stays as the second net.
+   cardKey (video/id) auto-heals the placeholder when the list moves on, so a
+   fixed feed entry paints without a manual retry. Never throws. */
+export class SafeCard extends React.Component<{ children: React.ReactNode; label?: string; cardKey?: string }, { error: Error | null; nonce: number; key: string }> {
+  constructor(props: { children: React.ReactNode; label?: string; cardKey?: string }) {
+    super(props);
+    this.state = { error: null, nonce: 0, key: String(props.cardKey || "") };
+  }
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  static getDerivedStateFromProps(props: { children: React.ReactNode; label?: string; cardKey?: string }, state: { error: Error | null; nonce: number; key: string }) {
+    try {
+      const next = String(props.cardKey || "");
+      if (next !== String(state.key || "")) return { error: null, key: next };
+    } catch {
+      /* props unreadable — keep the current placeholder */
+    }
+    return null;
+  }
+  componentDidCatch(error: Error, info?: { componentStack?: string }) {
+    try {
+      console.error("World Overcomers card error (" + String(this.props.label || "card") + " / " + String(this.props.cardKey || "") + "):", { error, stack: String(info?.componentStack || "") });
+    } catch {}
+  }
+  private retry = () => {
+    this.setState((s) => ({ error: null, nonce: s.nonce + 1 }));
+  };
+  render() {
+    if (this.state.error) {
+      let watch = "";
+      try {
+        const k = String(this.props.cardKey || "");
+        if (/^[\w-]{11}$/.test(k)) watch = `https://www.youtube.com/watch?v=${k}`;
+      } catch {
+        /* no way out link — the retry below is still there */
+      }
+      try {
+        return (
+          <div className="card card--pad" role="status" style={{ minHeight: 180 }}>
+            <p style={{ margin: "0 0 0.3rem", fontWeight: 700 }}>This video can&apos;t play here.</p>
+            <p className="muted" style={{ margin: "0 0 0.6rem", fontSize: "0.85rem" }}>The other services still play — this one needs a tap.</p>
+            <div className="btn-row">
+              <button type="button" className="linklike" onClick={this.retry}>
+                Try again
+              </button>
+              {watch ? (
+                <a href={watch} target="_blank" rel="noreferrer">
+                  Watch on YouTube
+                </a>
+              ) : null}
+            </div>
+          </div>
+        );
+      } catch {
+        return (
+          <div className="notice notice--warn" role="status">
+            <p style={{ margin: 0 }}>This video can&apos;t play here.</p>
+          </div>
+        );
+      }
+    }
+    return <React.Fragment key={this.state.nonce}>{this.props.children}</React.Fragment>;
+  }
+}
+
 /* Tap-open details on the error card (office diagnosis): the card used to
    name only the route, so a persistent crash on one device/host could never
    say whether it was a failed chunk load (stale or incomplete deploy) or a
@@ -302,3 +371,4 @@ function takeAutoReload(route: string): void {
 /* Compatibility aliases (old names keep working while the new word rolls out). */
 export const ErrorGuard = SafeFrame;
 export const SectionGuard = SafeSection;
+export const CardGuard = SafeCard;

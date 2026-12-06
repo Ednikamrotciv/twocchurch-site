@@ -88,6 +88,11 @@ export const LIVE = {
   liveCut: 0,
   /** Who ended it: the office, or the stream itself. */
   liveEndedBy: "office" as "office" | "channel",
+  /** Which video the office's Stop ended (note 440): the broadcast that was on
+      air when Stop was pressed (else the pasted link, else ""). A later live
+      video that is not this one is a new session, so a stale Stop can never
+      trap the next service — the screen opens without anyone pressing Play. */
+  stoppedVideoId: "",
   /** Last button press at (ms); endings before it never override the office. */
   liveCommandAt: 0,
   /** The guest slot's own on-air switch, set by the guest row's buttons only

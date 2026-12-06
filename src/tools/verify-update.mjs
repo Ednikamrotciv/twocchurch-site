@@ -2031,7 +2031,7 @@ export async function runAll(fs) {
   ok("stop clears the guest, guest never touches main", has(edYY, "export function GuestTransportButtons()") && has(edYY, "write(clearGuestOnStop(") && has(edYY, "The stop also empties") && has(edYY, "write({ guestIsLive: true, guestCommandAt: Date.now() })"), "one Stop ends the live and empties the guest; the guest row still commands only its slot");
   ok("guest keys gated on their stamp", has(cmsYY, "out.guestIsLive") && has(cmsYY, "guestCommandAt"), "only a guest click may send the guest state");
   ok("badges hear the guest switch", has(storeYY, "(LIVE as any).guestIsLive"), "a forced guest must light LIVE too");
-  ok("pressed slot opens its walled channel", has(watchYY, "const overrideId = ") && has(watchYY, "(!streaming && overrideId)") && has(watchYY, ") : (overrideMain || overrideGuest) && overrideId ? (") && !has(watchYY, ") : overrideId ? (") && has(watchYY, "mainDetected") && has(watchYY, "!officeStopped"), "a published Play opens its commanded channel on either slot — main and guest share one rule; a detected main plays by itself");
+  ok("pressed slot opens its walled channel", has(watchYY, "const overrideId = ") && has(watchYY, "(!streaming && overrideId)") && has(watchYY, ") : (overrideMain || overrideGuest) && overrideId ? (") && !has(watchYY, ") : overrideId ? (") && has(watchYY, "mainDetected") && has(watchYY, "officeStopActive(LIVE)") && has(watchYY, "stopHold"), "a published Play opens its commanded channel on either slot — main and guest share one rule; a detected main plays by itself, and only the stopped session holds it");
   ok("follow is unknown-only", has(watchYY, 'airForTarget.state === "unknown"') && has(watchYY, 'guestAir.state === "unknown"'), "a verified off must stay on the clock");
   ok("guest keys ship false", has(liveYY, "guestIsLive: false") && has(seedYY, '"guestIsLive":false'), "no copy may open with a guest forced");
   ok("apply leads own-slot", has(applyYY, "EACH FIELD COMMANDS ITS OWN SLOT"), "the office must meet the independent rows first");
@@ -2093,7 +2093,7 @@ export async function runAll(fs) {
   ok("guest switch lights badges", has(storeAAA, "(LIVE as any).guestIsLive) return true") && !has(storeAAA, "if (guestLiveNow()) return true;") && has(storeAAA, "mainLiveNow() && !officeStopActive(LIVE)"), "only the published guest Play lights badges, never bare detection; a detected main must light badges with no press; a published Stop still holds");
   ok("guest answer is pure", has(liveAAA, "export function guestLiveNow(): boolean"), "only the guest stamp counts");
   ok("main answer is pure", has(liveAAA, "export function mainLiveNow(): boolean"), "only the main stamp counts for the main");
-  ok("detected main autoplays", has(watchAAA, "mainDetected") && has(watchAAA, "!officeStopped") && has(watchAAA, "const waitingForClick = !shutNow"), "a detected main must autoplay with no press; a published Stop still holds");
+  ok("detected main autoplays", has(watchAAA, "mainDetected") && has(watchAAA, "stopHold") && has(watchAAA, "const waitingForClick = !shutNow && !stopHold"), "a detected main must autoplay with no press; a stale Stop releases for a new live video");
   ok("unpressed live waits, never ends", has(watchAAA, "!onAirNow && !waitingForClick ? ("), "something IS live — the clock, not the ended screen");
   ok("draft guest sweeps per update", has(cmsAAA, "function clearDraftGuestSlot()") && has(cmsAAA, "if (freshEyes) clearDraftGuestSlot();"), "no unsaved guest row rides in");
   ok("drawer promises self-start", has(edAAA, "no press needed, Play is only a manual override") && has(edAAA, "Play is only the manual override"), "the drawer must promise the no-press rule");
@@ -2107,7 +2107,7 @@ export async function runAll(fs) {
   const srvBBB = text["scripts/cms-server.js"];
   const applyBBB = text["APPLY_UPDATE.txt"];
   ok("pressed slot opens its walled channel", has(watchBBB, ") : (overrideMain || overrideGuest) && overrideId ? (") && has(watchBBB, "const overrideMain = ") && has(watchBBB, "const overrideGuest = "), "main and guest share one rule: a pressed slot opens its channel while the read is walled");
-  ok("detected main plays with sound", has(watchBBB, "mainDetected") && has(watchBBB, "!officeStopped") && has(watchBBB, "autoPlay={streaming && watchable}") && has(watchBBB, "const waitingForClick = !shutNow"), "detection must autoplay with sound, no press; a published Stop still holds");
+  ok("detected main plays with sound", has(watchBBB, "mainDetected") && has(watchBBB, "stopHold") && has(watchBBB, "autoPlay={streaming && watchable}") && has(watchBBB, "const waitingForClick = !shutNow && !stopHold"), "detection must autoplay with sound, no press; a stale Stop releases for a new live video");
   ok("guest press still opens walled", has(watchBBB, "const overrideGuest = ") && has(watchBBB, 'guestAir.state === "unknown"'), "a published guest Play must still open its channel");
   ok("override is this update", has(srvBBB, "OVERRIDE_NO_414 = 414"), "first boot must re-run the clear");
   ok("apply leads with detection-gated autoplay", has(applyBBB, "AUTOPLAY ONLY WHEN THE MAIN IS LIVE"), "the office must meet the detection rule first");
@@ -2157,7 +2157,7 @@ export async function runAll(fs) {
   ok("fresh copies never read as stopped", has(liveHHH, "liveCut: 0"), "the seed ships no cut");
   ok("main stop clears the guest", has(liveHHH, 'externalYoutubeChannel: "", guestIsLive: false') && has(edHHH, "write(clearGuestOnStop({ ...cms.getDraft().live, isLive: false, liveSince: 0"), "one Stop must end the live and empty the guest slot stamped");
   ok("section publish drops its unsaved row", has(cmsHHH, "(draft as any)[sectionId] = clone(publishedSection(sectionId))"), "publishing live must clear the unsaved change too");
-  ok("stopped screen skips the clock", has(watchHHH, "const officeStopped = officeStopActive(LIVE)") && has(watchHHH, "&& !shutNow && !officeStopped ? (") && has(watchHHH, "const waitingForClick = !shutNow && !officeStopped"), "a stopped live must show the previous thumbnail, never the ticking clock");
+  ok("stopped screen skips the clock", has(watchHHH, "const officeStopped = officeStopActive(LIVE)") && has(watchHHH, "&& !shutNow && !stopHold ? (") && has(watchHHH, "const waitingForClick = !shutNow && !stopHold"), "a stopped live must show the previous thumbnail, never the ticking clock; only its own session holds it");
   /* III. the notice holds on feed-backed copies (note 416): a standalone
      copy with a baked feed has visitors to protect like a server-backed one,
      so an unpublished deploy waits there too — pure static (no server, no
@@ -2333,5 +2333,29 @@ const notes = Number((text["src/lib/hooks.ts"].match(/BUILD_NOTES = (\d+)/) || [
   } catch (e) {
     ok("session/auth suite", false, String((e && e.message) || e).slice(0, 200));
   }
+  /* NNN. the next live releases the Stop and fills its own link (user rule,
+     note 440): a stale Stop ends the session it stopped, never the next
+     service — a new live video releases the hold by edge, by YouTube's own
+     feed date, or by the Stop's own stamp (a different video is a new
+     session); a walled channel-follow lifts the old ended latch; and the
+     drawer fills the main livestream field itself the moment detection names
+     the video — then shares it to the site by itself, so no Publish press is
+     needed (the on-air switch still only travels on a real click). */
+  const watchNNN = text["src/pages/WatchLive.tsx"];
+  const edNNN = text["src/components/editor.tsx"];
+  const liveNNN = text["src/lib/livestatus.ts"];
+  const storeNNN = text["src/lib/store.ts"];
+  const dataNNN = text["src/data/live.ts"];
+  ok("stale stop releases by edge", has(watchNNN, "stopReleasedByEdge") && has(watchNNN, "liveVideoNow !== sessionBefore"), "a new live video must release the stopped session");
+  ok("stale stop releases by feed date", has(watchNNN, "stopReleasedByFeed") && has(watchNNN, "recentStreams.items.find((it) => it.videoId === liveVideoNow)"), "a live video the feed published after the Stop is a new session");
+  ok("fresh live releases by stamp", has(liveNNN, "export function stopReleasedForVideo") && has(watchNNN, "stopReleasedByFreshLive") && has(watchNNN, "stopReleasedForVideo(LIVE, verifiedLiveVideo"), "a verified live video newer than the Stop must open the screen with no Play and no Publish");
+  ok("stop records its video", has(edNNN, "stoppedVideoId") && has(dataNNN, "stoppedVideoId"), "Stop must stamp which video it ended, so the next one proves itself new");
+  ok("released stop opens the screen", has(watchNNN, "const stopHold = stoppedForScreen") && has(watchNNN, "const waitingForClick = !shutNow && !stopHold") && has(watchNNN, "screenAir.state === \"live\" && !shutNow && !stopHold"), "badges, clock and player must all hear the release");
+  ok("badges hear the release", has(storeNNN, "stopReleasedForVideo(LIVE, snap.videoId"), "the header pill and hero must follow the new service too, not just the panel");
+  ok("walled follow lifts the latch", has(watchNNN, "shutFollowBypass") && has(watchNNN, "isDesignatedChannel(screenAir.channelId, allowedMainId"), "an owner-proven channel live must not sit behind the old ended latch");
+  ok("drawer fills the live link", has(edNNN, "filledLiveRef") && has(edNNN, "youtubeChannel: `https://www.youtube.com/watch?v=${vid}`"), "detection must place the link in the main field by itself");
+  ok("fill shares itself", has(edNNN, "sharedLiveRef") && has(edNNN, 'cms.publishSection("live"') && has(edNNN, "putting it on screen now"), "the filled link must reach visitors with no Publish press, and never flip the on-air switch");
+  ok("fill never fights a kill", has(edNNN, "10 * 60_000") && has(edNNN, "(a kill must stand)"), "a fresh Stop must stand");
+  ok("share never rides half-typed words", has(edNNN, 'pendingSections().includes("live")') && has(edNNN, "nothing half-typed"), "unsaved office edits and signed-out copies stay manual");
   return out.join("\n");
 }

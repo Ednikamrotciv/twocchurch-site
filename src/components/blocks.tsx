@@ -744,41 +744,49 @@ export function VideoPlayer({
         setChecking(false);
       });
   };
+  /* A tap never throws: every sync step is guarded and every async step has
+     its catch, so a bad entry can at worst land on the card fallback —
+     never the section fallback that used to blank all siblings. */
   const open = () => {
-    if (!ytId && !followId) {
-      setPlaying(true);
-      onPlay?.();
-      return;
-    }
-    if (!ytId) {
-      checkChannelThenPlay();
-      return;
-    }
-    const peek = peekVerified(ytId);
-    if (peek === false) {
-      setDead(true);
-      return;
-    }
-    if (peek === true) {
-      setPlaying(true);
-      onPlay?.();
-      return;
-    }
-    setChecking(true);
-    verifyYoutubeId(ytId)
-      .then((v) => {
-        setChecking(false);
-        if (v === false) setDead(true);
-        else {
-          setPlaying(true);
-          onPlay?.();
-        }
-      })
-      .catch(() => {
-        setChecking(false);
+    try {
+      if (!ytId && !followId) {
         setPlaying(true);
-        onPlay?.();
-      });
+        try { onPlay?.(); } catch {}
+        return;
+      }
+      if (!ytId) {
+        try { checkChannelThenPlay(); } catch { try { setNotLive(true); } catch {} }
+        return;
+      }
+      let peek: boolean | null = null;
+      try { peek = peekVerified(ytId); } catch { peek = null; }
+      if (peek === false) {
+        setDead(true);
+        return;
+      }
+      if (peek === true) {
+        setPlaying(true);
+        try { onPlay?.(); } catch {}
+        return;
+      }
+      setChecking(true);
+      verifyYoutubeId(ytId)
+        .then((v) => {
+          setChecking(false);
+          if (v === false) setDead(true);
+          else {
+            setPlaying(true);
+            try { onPlay?.(); } catch {}
+          }
+        })
+        .catch(() => {
+          setChecking(false);
+          setPlaying(true);
+          try { onPlay?.(); } catch {}
+        });
+    } catch {
+      try { setChecking(false); } catch {}
+    }
   };
 
   /* Automatic Watch-on-YouTube path (user rule): the livestream screen links
@@ -1655,24 +1663,73 @@ export function WatchCards() {
 
 /* ------------------------------------------------------- recent streams card */
 
-/** One card in "Recent services", playing right here on the card. */
+/** One card in "Recent services", playing right here on the card. Never throws:
+    a corrupt feed entry paints a quiet placeholder card instead of tripping
+    the section boundary (which used to blank every sibling when one card's
+    render threw — e.g. tapping play on a bad entry). */
 export function RecentServiceCard({ item }: { item: RecentService }) {
-  /* The feed's exact date when it reached this far, else YouTube's own words
-     (translated with the visitor's language like everything else). */
-  const when = item.at ? fmtDate(new Date(item.at), "long") : tx(item.ago);
+  let id = "";
+  let title = "Service";
+  let thumb = "";
+  let ago = "";
+  let at = 0;
+  try {
+    const raw = (item as any) || {};
+    id = parseYoutubeId(String(raw.videoId || ""));
+    title = String(raw.title || "Service");
+    thumb = String(raw.thumb || "");
+    ago = String(raw.ago || "");
+    at = Number(raw.at) || 0;
+  } catch {
+    /* fields stay at their defaults — the card below still paints */
+  }
+  let when = "";
+  try {
+    when = at ? fmtDate(new Date(at), "long") : tx(ago);
+  } catch {
+    try {
+      when = tx(ago) || "";
+    } catch {
+      when = "";
+    }
+  }
+  let shown = "Service";
+  try {
+    shown = tx(title) || title;
+  } catch {
+    shown = title;
+  }
+  /* No playable id (corrupt feed entry): quiet placeholder, never a throw —
+     and never a dead "watch?v=undefined" link. */
+  if (!id) {
+    return (
+      <Card className="recent-card" pad={false}>
+        <div className="player player--empty">
+          {thumb ? (
+            <img src={thumb} alt="" loading="lazy" onError={(e) => { try { e.currentTarget.style.display = "none"; } catch {} }} />
+          ) : null}
+          <span className="player__scrim" />
+        </div>
+        <div className="recent-card__body">
+          <h3>{shown}</h3>
+          {when && <em>{when}</em>}
+        </div>
+      </Card>
+    );
+  }
   return (
     <Card className="recent-card" pad={false}>
       <VideoPlayer
-        source={{ platform: "youtube", youtubeId: item.videoId }}
-        title={item.title}
-        poster={item.thumb}
+        source={{ platform: "youtube", youtubeId: id }}
+        title={title}
+        poster={thumb}
         compact
         hideDeadText
       />
       <div className="recent-card__body">
-        <h3>{tx(item.title)}</h3>
+        <h3>{shown}</h3>
         {when && <em>{when}</em>}
-        <a className="recent-card__open" href={ytWatch(item.videoId)} target="_blank" rel="noreferrer">
+        <a className="recent-card__open" href={ytWatch(id)} target="_blank" rel="noreferrer">
           {ct("live.recent.watch")} <Icon name="external" size={13} />
         </a>
       </div>

@@ -428,29 +428,60 @@ function whenOf(item: RecentService, now: number): number {
   return Number(item.at) || approxFromAgo(item.ago, now);
 }
 
-/** A headline with its spacing and case flattened, for comparing two uploads. */
+/** A headline with its noise flattened, for comparing two uploads: case,
+    accents, quotes/dashes and ALL punctuation go, so "SERVICE, 18TH, OCT."
+    and "SERVICE 18TH OCT" compare as the same message. Numbers stay, so
+    different dates ("SEPT 7TH" vs "SEPT 8TH") never merge. */
 function titleKey(title: string): string {
   return String(title || "")
     .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[’‘‚‛`]/g, "'")
+    .replace(/[“”„«»]/g, '"')
+    .replace(/[–—−]/g, "-")
+    .replace(/[^a-z0-9\s]/g, "")
     .replace(/\s+/g, " ")
-    .replace(/[.!?]+$/, "")
     .trim();
 }
 
-/** Same-headline near-date uploads are one message; the card is its start (note 113). */
+/** No video twice, no message twice (note 113, latest-wins update): exact
+    videoId duplicates keep one card, and same-headline near-date uploads are
+    one message. The survivor is always the LATEST — YouTube's own feed date
+    (`at`) outranks grid words (`ago`) through `whenOf`, so the confirmed
+    current upload (re-upload, resumed stream) is the real video, never a
+    stale first copy. Dateless uploads never fold. Returns newest-first. */
 export function collapseSameMessage(items: RecentService[], now = Date.now()): RecentService[] {
+  /* Pass 1 — one card per video: an id in the list twice (feed + grid, cache
+     + fresh, seed + published) keeps its latest reading. A feed date beats a
+     dateless row; ties keep the later row. */
+  const byId = new Map<string, RecentService>();
+  for (const item of items) {
+    const id = String((item as any)?.videoId || "");
+    if (!id) continue;
+    const prev = byId.get(id);
+    if (!prev) {
+      byId.set(id, item);
+      continue;
+    }
+    const a = whenOf(item, now);
+    const b = whenOf(prev, now);
+    if (a > b || (a === b && Number((item as any)?.at || 0) > Number((prev as any)?.at || 0))) byId.set(id, item);
+  }
+  /* Pass 2 — one card per message, newest first so the latest upload of a
+     message is the one that survives; older same-headline copies fold into
+     it. A third or fourth copy folds against the kept latest too. */
   const kept: RecentService[] = [];
   const lastAt = new Map<string, number>();
-  /* Oldest first, so the first upload of a message is the one that survives. */
-  const byAge = [...items].sort((a, b) => whenOf(a, now) - whenOf(b, now));
-  for (const item of byAge) {
+  const newestFirst = [...byId.values()].sort((a, b) => whenOf(b, now) - whenOf(a, now));
+  for (const item of newestFirst) {
     const key = titleKey(item.title);
     const at = whenOf(item, now);
     if (key) {
       const seen = lastAt.get(key) ?? 0;
       if (seen > 0 && at > 0 && Math.abs(at - seen) <= SAME_MESSAGE_MS) continue;
-      /* Keep the *first* upload of the message as the one everything else is
-         compared to, so a third or fourth copy folds with it too. */
+      /* Keep the *latest* upload of the message as the one everything else
+         is compared to, so further copies fold with it too. */
       if (at > 0) lastAt.set(key, at);
     }
     kept.push(item);
@@ -507,7 +538,9 @@ export async function fetchRecentServices(): Promise<RecentServices | null> {
 
   /* One message however many times it was published (SPEC note 113), and the
      list in the order the office's own number then picks from: nearest date
-     first, which for a church means the last few services as they happened. */
+     first, which for a church means the last few services as they happened.
+     The collapse already returns newest-first; the sort below only re-asserts
+     it for readers that predate the latest-wins update. */
   const collapsed = collapseSameMessage(items, now).sort((a, b) => whenOf(b, now) - whenOf(a, now));
 
   /* Never lose a service to a thin read: the channel only ever carries the
@@ -521,7 +554,10 @@ export async function fetchRecentServices(): Promise<RecentServices | null> {
   const kept = readRecentServices().items.filter(
     (it) => !it.seeded && !known.has(it.videoId) && (!designatedRead || Number(it.at) > 0)
   );
-  const merged = [...collapsed, ...kept].sort((a, b) => whenOf(b, now) - whenOf(a, now));
+  /* The merge itself can re-introduce a duplicate (a kept older copy of a
+     message the fresh read just published anew), so the merged list folds
+     once more — latest still wins, so the card is always the real video. */
+  const merged = collapseSameMessage([...collapsed, ...kept], now);
 
   return { items: merged.slice(0, KEEP), at: now, channelId: channelId || "" };
 }
@@ -670,14 +706,18 @@ export function designatedFallback(): RecentServices {
      lives no code can ship) the live read and the shipped bake fill the
      card instead. */
   if (!designated || designated !== designatedChannelId("@twocorg")) return { ...EMPTY };
+  /* The bake itself carries re-published copies (three COMMUNION 18TH OCT
+     uploads, two TEENS WEEK, two FAMILY SEPT 8TH) — fold them exactly like a
+     live read, latest wins, so the fallback never shows a duplicate either. */
+  const baked = DESIGNATED_FALLBACK_ITEMS.map((it) => ({
+    videoId: it.videoId,
+    title: it.title,
+    at: it.at,
+    ago: "",
+    thumb: `https://i.ytimg.com/vi/${it.videoId}/hqdefault.jpg`,
+  }));
   return {
-    items: DESIGNATED_FALLBACK_ITEMS.map((it) => ({
-      videoId: it.videoId,
-      title: it.title,
-      at: it.at,
-      ago: "",
-      thumb: `https://i.ytimg.com/vi/${it.videoId}/hqdefault.jpg`,
-    })),
+    items: collapseSameMessage(baked),
     at: DESIGNATED_FALLBACK_AT,
     channelId: designated,
   };
@@ -718,7 +758,21 @@ export function readRecentServices(): RecentServices {
        cards go, except a fresh just-ended seed still waiting on YouTube. */
     .filter((it) => !designated || Number(it.at) > 0 || (it.seeded && now - it.seeded < SEED_MAX_MS));
   if (!items.length) return designatedFallback();
-  return { items, at: Number(cached.at) || 0, channelId: String(cached.channelId || "") };
+  /* Caches written before the latest-wins update can hold duplicates (same
+     video twice, same message two or three times) — fold them on the way out
+     so no reader ever sees one. Seeds stay on top: they are promises, not
+     messages, and sort by no date; a seed whose video has since published
+     (same id dated now) is dropped in favour of the published card. */
+  const liveSeeds = new Map<string, (typeof items)[number]>();
+  for (const it of items) {
+    if (!it.seeded) continue;
+    const prev = liveSeeds.get(it.videoId);
+    if (!prev || Number(it.seeded) > Number(prev.seeded)) liveSeeds.set(it.videoId, it);
+  }
+  const folded = collapseSameMessage(items.filter((it) => !it.seeded), now);
+  const foldedIds = new Set(folded.map((it) => it.videoId));
+  const seeds = [...liveSeeds.values()].filter((it) => !foldedIds.has(it.videoId));
+  return { items: [...seeds, ...folded], at: Number(cached.at) || 0, channelId: String(cached.channelId || "") };
 }
 
 function saveRecentServices(next: RecentServices) {
@@ -769,9 +823,13 @@ export function applyBakedRecent(seed: unknown) {
       const bakedFor = String(raw.channelId || "");
       if (bakedFor && bakedFor !== publishedChannelId()) return;
     }
-    const known = new Set(fresh.map((it) => it.videoId));
+    /* A shipped bake can itself carry re-published copies — fold it latest-
+       wins before it ever reaches the cache, so the bake never plants a
+       duplicate the reads then have to carry. */
+    const folded = collapseSameMessage(fresh, Date.now());
+    const known = new Set(folded.map((it) => it.videoId));
     const seeds = current.items.filter((it) => it.seeded && !known.has(it.videoId));
-    saveRecentServices({ items: [...seeds, ...fresh].slice(0, KEEP), at: at || Date.now(), channelId: String(raw.channelId || "") });
+    saveRecentServices({ items: [...seeds, ...folded].slice(0, KEEP), at: at || Date.now(), channelId: String(raw.channelId || "") });
   } catch {
     /* a bad bake never blanks a good list */
   }

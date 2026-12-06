@@ -1094,8 +1094,27 @@ export function LiveTransportButtons() {
      with the stop — and the unsaved change with it. */
   const stop = () => {
     const at = Date.now();
+    /* Which video this Stop ends (note 440): the broadcast on air now (same
+       ownership proof as the seeding below), else the pasted link — so a
+       later live video is provably a new session and releases the hold by
+       itself, with no Play press and no Publish. */
+    const airedForStamp = readLiveStatus();
+    const airedGuestForStamp = isGuestTargetUrl(airedForStamp.target || "", guestTarget()?.url || "");
+    const mainTForStamp = liveTarget();
+    const mainIsChannelForStamp = !!mainTForStamp && (mainTForStamp as { kind?: string }).kind === "channel";
+    const mainUrlForStamp = mainTForStamp?.url || "";
+    let stampOk = !!airedForStamp.videoId && !!mainUrlForStamp && airedForStamp.target === mainUrlForStamp && mainIsChannelForStamp && !airedGuestForStamp;
+    try {
+      const expected = mainUrlForStamp ? designatedChannelIdForTarget(mainUrlForStamp) : "";
+      const airedCh = String((airedForStamp as unknown as { channelId?: unknown }).channelId || "");
+      if (stampOk && expected && airedCh && airedCh !== expected) stampOk = false;
+    } catch { /* keep stampOk */ }
+    let stoppedVideoId = "";
+    try {
+      stoppedVideoId = (stampOk ? airedForStamp.videoId : "") || parseYoutubeId(String((cms.getDraft().live as any)?.youtubeChannel || "")) || "";
+    } catch { /* unstamped — the release falls back to timing, like older Stops */ }
     /* Ending the main live clears the main field: the link that ended leaves the box, so the next service starts from a clean field. */
-    write(clearGuestOnStop({ ...cms.getDraft().live, youtubeChannel: "", isLive: false, liveSince: 0, liveCut: at, liveEndedBy: "office", liveCommandAt: at, liveVideoId: "", liveVideoTitle: "", liveVideoChannelId: "", liveVideoAt: 0 }));
+    write(clearGuestOnStop({ ...cms.getDraft().live, youtubeChannel: "", isLive: false, liveSince: 0, liveCut: at, liveEndedBy: "office", liveCommandAt: at, liveVideoId: "", liveVideoTitle: "", liveVideoChannelId: "", liveVideoAt: 0, stoppedVideoId }));
     recheckLiveNow();
     /* An ended service seeds Recent services now; every open page re-reads the channel.
        Only the hidden @twocorg channel seeds (note 379): a guest ending never
@@ -1168,6 +1187,99 @@ export function LiveTransportButtons() {
     askForRecentServices();
     fireToast("Livestream reloaded.", "success");
   };
+
+  /* Auto-fill + auto-share (user rule, note 440): the moment the main channel
+     is detected live with a verified video, the main livestream field fills
+     itself with that video's link — the office never hunts for it — and the
+     link is shared to the site by itself, so visitors play it with no Publish
+     press. The stamped Play flow is untouched (pressing Play still stamps the
+     verified id behind whatever is pasted), the on-air switch is never
+     flipped by this (only the link travels — the gate still holds `isLive`
+     for a real click), and it never overwrites a link the office pasted,
+     never fires within 10 minutes of a Stop (a kill must stand), never
+     without a verified video id, never while the office is typing in a
+     field — and it shares once per video. When the live section holds other
+     unsaved office edits, or this copy cannot publish (signed out), it fills
+     only and says so: nothing half-typed ever rides an automatic share. */
+  const filledLiveRef = useRef("");
+  const sharedLiveRef = useRef("");
+  const draftField = String(draftLive().youtubeChannel || "");
+  useEffect(() => {
+    try {
+      if (airNow.state !== "live") return;
+      const url = liveTarget()?.url || "";
+      if (!url || !isStatusForTarget(airNow, url)) return;
+      const vid = parseYoutubeId(String((airNow as any).videoId || ""));
+      if (!vid) return;
+      if (filledLiveRef.current === vid) return;
+      const draft = draftLive();
+      const cur = parseYoutubeId(String(draft.youtubeChannel || ""));
+      if (cur) {
+        /* A link is already there: leave it exactly alone (Play stamps
+           behind a pasted link at press time). Remember a matching one so
+           no toast fires for it. */
+        if (cur === vid) filledLiveRef.current = vid;
+        return;
+      }
+      if (!draft.isLive) {
+        const cut = Number(draft.liveCut) || 0;
+        const cmd = Number(draft.liveCommandAt) || 0;
+        if (cut > 0 && Date.now() - Math.max(cut, cmd) < 10 * 60_000) return;
+      }
+      try {
+        const ae = document.activeElement as HTMLElement | null;
+        if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA")) return;
+      } catch {
+        /* focus unreadable — fill anyway */
+      }
+      const latest = cms.getDraft().live || {};
+      /* Share only a clean section (note 440): when the office already has
+         other unsaved live edits, the fill lands in the draft alone and the
+         office publishes everything together by hand — nothing half-typed
+         rides the automatic share. */
+      let shareAlone = false;
+      try {
+        shareAlone = !cms.pendingSections().includes("live") && cms.isAuthed();
+      } catch {
+        shareAlone = false;
+      }
+      cms.setSectionValue("live", { ...latest, youtubeChannel: `https://www.youtube.com/watch?v=${vid}` });
+      filledLiveRef.current = vid;
+      if (shareAlone && sharedLiveRef.current !== vid) {
+        sharedLiveRef.current = vid;
+        fireToast("Live detected — putting it on screen now.", "success");
+        try {
+          cms.publishSection("live", "Auto-shared the live link (detected broadcast)").then((res) => {
+            try {
+              if (res && res.ok) {
+                if (res.local) fireToast("Live link queued — it reaches visitors when this copy reconnects.", "info");
+              } else {
+                sharedLiveRef.current = "";
+                fireToast("Live link filled in. Press Publish to put it on screen.", "info");
+              }
+            } catch {}
+          }).catch(() => {
+            try {
+              sharedLiveRef.current = "";
+              fireToast("Live link filled in. Press Publish to put it on screen.", "info");
+            } catch {}
+          });
+        } catch {
+          fireToast("Live link filled in. Press Publish to put it on screen.", "info");
+        }
+      } else if (!shareAlone && filledLiveRef.current === vid) {
+        /* Either already shared/toasting for this video, or fill-only (other
+           unsaved live edits, or signed out): say what is true exactly once. */
+        try {
+          const seen = (sharedLiveRef.current === vid);
+          fireToast(seen ? "Live detected — already on screen." : "Live detected — link filled in. Press Publish to put it on screen.", "success");
+        } catch {}
+      }
+    } catch {
+      /* detection unreadable — the field stays as the office left it */
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [(airNow as any).state, (airNow as any).videoId, (airNow as any).target, draftField]);
 
   return (
     <div className="admin__transport">

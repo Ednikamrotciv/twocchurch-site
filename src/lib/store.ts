@@ -2,7 +2,7 @@ import { fireToast } from "./hooks";
 import { ct } from "../data/copy";
 import { currentLang, tx } from "./i18n";
 import { LIVE } from "../data/live";
-import { liveEndedAt, liveNow, mainLiveNow, officeStopActive } from "./livestatus";
+import { liveEndedAt, liveNow, mainLiveNow, officeStopActive, readLiveStatus, stopReleasedForVideo } from "./livestatus";
 import { COUNTRY_CURRENCY, FALLBACK_RATES } from "../data/currencies";
 
 export const KEYS = {
@@ -516,6 +516,15 @@ export function displayLive(info?: NextServiceInfo | null): boolean {
   /* Self-start: the detected main broadcast lights the badges — Play stays a
      manual override (a walled read, or releasing a Stop), never a requirement. */
   if (mainLiveNow() && !officeStopActive(LIVE)) return true;
+  /* A newer live releases a stale Stop on the badges too (note 440): the
+     header pill, the home hero and the next-gathering card follow the new
+     service like the panel does — the stopped session alone holds them. */
+  if (mainLiveNow()) {
+    try {
+      const snap = readLiveStatus();
+      if (stopReleasedForVideo(LIVE, snap.videoId, snap.checkedAt, "")) return true;
+    } catch {}
+  }
   if (!LIVE.isLive) return false;
   const cut = streamCut();
   if (cut && cut >= (info?.isLive ? info.at.getTime() : 0)) return false;

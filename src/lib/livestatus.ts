@@ -493,6 +493,36 @@ export function officeStopActive(live: any): boolean {
   return true;
 }
 
+/** A newer live video releases a stale Stop (note 440), pure for the
+    verifier: the office's Stop ends the session it stopped — never the next
+    service. `videoId` is the broadcast the check names right now (a verified
+    id on the screen, a reported id on the badges), `checkedAt` when the check
+    named it, `knownStoppedVideo` the stopped session's video where the caller
+    knows one (the screen also knows its last ended/latched video). Release
+    needs evidence NEWER than the Stop (`checkedAt` past the Stop's command),
+    so a stale cached answer can never reopen the screen by itself. With a
+    known stopped video the release is exact (a different id is a new
+    session); without one the Stop still holds its own tail briefly, then a
+    later live is a new session. Never throws. */
+export function stopReleasedForVideo(live: any, videoId: string, checkedAt: number, knownStoppedVideo = ""): boolean {
+  try {
+    if (!officeStopActive(live)) return false;
+    const vid = parseYoutubeId(videoId);
+    if (!vid) return false;
+    const at = Number(checkedAt) || 0;
+    const cmd = Number((live as any).liveCommandAt) || 0;
+    if (!(at > cmd)) return false;
+    const known = String((live as any).stoppedVideoId || "") || String(knownStoppedVideo || "");
+    if (known) return vid !== parseYoutubeId(known);
+    /* No record of the stopped session (an older Stop, a fresh profile): the
+       Stop still holds a broadcast that starts on its heels, but a live named
+       well after the kill is the next service, not the same tail. */
+    const cut = Number((live as any).liveCut) || 0;
+    return at - Math.max(cut, cmd) > 10 * 60_000;
+  } catch {
+    return false;
+  }
+}
 /** Publish clears the guest with the stop (note 414), pure for the
     verifier: a stamped main stop empties the temporary slot in the same
     stroke, so no guest address — and no guest unsaved row — rides to the site

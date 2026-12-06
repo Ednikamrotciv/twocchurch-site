@@ -7290,3 +7290,47 @@ exactly as before; any other typed channel gets the same protection instead
 of the old always-permissive fallback; thin unreadable pages wait rather than
 guess. Verified: edited files parse (esbuild transform), 14-check harness on
 the shipped helpers ALL PASS.
+
+## 440. The filled link plays by itself — no Publish press needed (the office asked)
+
+> The main field fills itself: it should play automatically without me clicking publish
+
+Two gaps closed, both under the same rule — a Stop ends the session it
+stopped, never the next service, and a detected broadcast reaches visitors
+without a Publish press:
+
+- **A stale Stop releases by itself.** `stopReleasedForVideo()` in
+  `src/lib/livestatus.ts` (pure, verifier-covered): the screen's verified
+  live id — or the typed link proven live on its own watch page — against the
+  stopped session's known video. The evidence must be newer than the Stop's
+  command, so a stale cached answer never reopens the screen. With a known
+  stopped video the release is exact (a different id is a new session);
+  without one (an older Stop, a fresh profile) the Stop still holds a
+  broadcast that starts on its heels, then a later live is a new session.
+  `WatchLive.tsx` feeds it the screen's verified id plus its last
+  ended/latched video (`stopReleasedByFreshLive`, beside the edge and feed
+  releases); `displayLive()` in `src/lib/store.ts` feeds it the shared
+  answer, so the header pill, the home hero and the next-gathering card follow
+  the new service like the panel does. `Stop` in
+  `src/components/editor.tsx` now stamps which video it ended
+  (`stoppedVideoId` in `src/data/live.ts`, hidden like the other stamps —
+  the broadcast on air with the same ownership proof as the seeding, else the
+  pasted link).
+- **The filled link shares itself.** The drawer's auto-fill (note NNN) now
+  shares the live section in the background the moment it fills an empty
+  field, so walled visitors — who cannot scrape YouTube themselves and have
+  no office report while the drawer is closed — open the exact broadcast
+  through the published-link path with no Publish press. Only the link
+  travels: the on-air switch still only moves on a real Play/Pause/Stop click
+  (the publish gate holds it), exactly as a manual Publish of the link alone
+  would. Guardrails: once per video, never over a pasted link, never within
+  10 minutes of a Stop, never while typing — and only when the live section
+  holds no other unsaved office edits and this copy can publish (signed in);
+  otherwise it fills only and the toast still asks for Publish. The office
+  report path is unchanged and still needs no publish while the drawer is
+  open.
+
+**What did not change.** Play/Pause/Stop semantics, the publish gate, the
+typed-link and guest rules, the shut latch, the 10-minute kill guard, the
+take-off list and the recents read. Verified: edited files parse (esbuild
+transform) and the pre-ship verifier (NNN + neighbors) holds.

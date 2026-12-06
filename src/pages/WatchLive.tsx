@@ -9,7 +9,7 @@ import { sermonsNewestFirst, sermonSource, sermonThumb } from "../data/sermons";
 import { useLocalState, useNow, fireToast } from "../lib/hooks";
 import { KEYS, nextService, onAir, displayLive, to12h, DAY_NAMES, countdownParts, addToCalendar, mailto, clockHere, tidyCount, churchTimezone, visitorPlace, fmtDate, downloadText, serviceNoteKey, type NextServiceInfo } from "../lib/store";
 import { isFacebookVideoUrl, parseYoutubeId, platformLabel, watchUrl, youtubeThumb, type VideoPlatform, type VideoSource } from "../lib/embed";
-import { useLiveStream, liveTarget, guestTarget, isGuestTargetUrl, facebookTarget, useYoutubeVerdict, useNamedVideoLive, isStatusForTarget, designatedChannelIdForTarget, isDesignatedChannel, nextScreenShut, officeStopActive, recheckLiveNow, forgetAllVerified, type ScreenShut } from "../lib/livestatus";
+import { useLiveStream, liveTarget, guestTarget, isGuestTargetUrl, facebookTarget, useYoutubeVerdict, useNamedVideoLive, isStatusForTarget, designatedChannelIdForTarget, isDesignatedChannel, nextScreenShut, officeStopActive, stopReleasedForVideo, recheckLiveNow, forgetAllVerified, type ScreenShut } from "../lib/livestatus";
 import { PinnedLivePlayer } from "../components/PinnedPlayer";
 import { readPinnedFromLiveSection, writeCachedPinned, readCachedPinned, pinIsNewer } from "../lib/pinnedLive";
 import { useLibrary } from "../lib/collections";
@@ -17,7 +17,7 @@ import { useRecentServices, designatedFallback } from "../lib/recentstreams";
 import { Badge, Btn, Icon, IconBtn, Modal, Notice, Reveal, Rich, Section, SectionHeading, Textarea } from "../components/ui";
 import { PageHead } from "../components/layout";
 import { LiveWaiting } from "../components/liveclock";
-import { SafeSection } from "../components/SafeFrame";
+import { SafeSection, SafeCard } from "../components/SafeFrame";
 import { Countdown, RecentServiceCard, SermonWatch, VideoPlayer, WatchCards, platformWatchLinks } from "../components/blocks";
 import { useCmsVersion } from "../lib/cms";
 
@@ -198,7 +198,21 @@ export function WatchLive() {
   });
   /* Fresh offs never shut (flap grace above): the latch only lands once the
      broadcast has been quiet past the grace window, or the office stopped it. */
-  const shutNow = offFresh ? null : shutNext;
+  /* Walled-live bypass: the latch belongs to the DETECTED broadcast that
+     ended (a known video). A live answer that follows the church's own
+     channel with no video id yet (bot-walled read, owner-proven) is not that
+     broadcast ending again — holding the ended screen behind it would trap a
+     live service forever on wall-only networks, until a reload. The office
+     Stop below still wins over such guesses (it needs a video to release). */
+  const shutFollowBypass =
+    !!shutNext &&
+    !offFresh &&
+    !guestLive &&
+    screenAir.state === "live" &&
+    !screenAir.videoId &&
+    !!screenAir.channelId &&
+    isDesignatedChannel(screenAir.channelId, allowedMainId || "");
+  const shutNow = offFresh || shutFollowBypass ? null : shutNext;
   /* Straight stop rule (note 414): the office pressed Stop and published it —
      the live is off, so the screen never sits on the ticking clock. It shows
      the main channel's previous livestream thumbnail instead (the cover chain
@@ -342,30 +356,8 @@ export function WatchLive() {
   const rawOverrideGuest = !!(LIVE as any).guestIsLive && !!guestUrl && !guestLive && !guestPubActive && screenAir.state !== "live" && guestAir.state === "unknown" && !guestVetoed && !shutNow;
   const overrideGuest = hasFast ? false : rawOverrideGuest;
   const overrideId = overrideMain ? overrideMainChannel : overrideGuest ? overrideGuestChannel : "";
-  /* Anywhere for the check to look — channel, stream link or Facebook page. */
-  const configured = !!liveTarget() || !!facebookTarget();
-  /* The shared on-air answer (notes 83, 133); `streaming` is the narrower screen question. Declared
-     here, before `liveSource` (note 412): the initializer below reads it, and reading a later
-     declaration crashed the page (`Cannot access 'streaming' before initialization`). */
-  /* The main channel plays by itself (note 400): a detected @twocorg live
-     autoplays with no Play press — the channel setting is the office's
-     intent, like the guest and Facebook (configuring them is the intent).
-     Play stays a manual override (it opens the channel while the read is
-     walled, and it releases a Stop); a published Stop still holds the main
-     until Play. Press alone never autoplays — autoplay only works once the
-     main livestream has started live on the channel. */
-  const mainDetected = screenAir.state === "live" && !guestLive && !fbLive;
-  /* A published Stop still holds the MAIN screen (until Play releases it),
-     but it never holds the commanded guest — the guest has its own stop,
-     which clears its switch. */
-  const guestScreen = guestLive || guestPubActive;
-  const stoppedForScreen = guestScreen ? false : pinBeatsStop ? false : officeStopped;
-  const rawStreaming = (screenAir.state === "live" || guestPubActive || mainPubActive || offFresh || typedWin) && !shutNow && !stoppedForScreen && (guestLive || fbLive || guestPubActive || mainDetected || mainPubActive || offFresh || typedWin);
-  /* Pinned: the exact selection is the stream — attempt it (verified behind
-     the frame; permanent errors land on the explicit cause card, never a swap). */
-  const streaming = hasFast ? true : rawStreaming;
-
-  /* The two lists under the screen: recent services (read off the channel) and previous sermons (the office's write-ups). */
+  /* The two lists under the screen (moved above the screen question: the
+     stop-hold decision below needs YouTube's own feed dates). */
   const limit = recentLimit();
   const past = pastLimit();
   const recentStreams = useRecentServices({ soon: justNow, liveNow: airForTarget.state === "live" });
@@ -380,6 +372,67 @@ export function WatchLive() {
   const recentItems = recentStreams.items
     .filter((it) => it.videoId !== onScreenId && !curatedIds.has(it.videoId) && !takenOff.has(it.videoId))
     .slice(0, limit);
+  /* Anywhere for the check to look — channel, stream link or Facebook page. */
+  const configured = !!liveTarget() || !!facebookTarget();
+  /* The shared on-air answer (notes 83, 133); `streaming` is the narrower screen question. Declared
+     here, before `liveSource` (note 412): the initializer below reads it, and reading a later
+     declaration crashed the page (`Cannot access 'streaming' before initialization`). */
+  /* The main channel plays by itself (note 400): a detected @twocorg live
+     autoplays with no Play press — the channel setting is the office's
+     intent, like the guest and Facebook (configuring them is the intent).
+     Play stays a manual override (it opens the channel while the read is
+     walled, and it releases a Stop); a published Stop still holds the main
+     until Play. Press alone never autoplays — autoplay only works once the
+     main livestream has started live on the channel. */
+  const mainDetected = screenAir.state === "live" && !guestLive && !fbLive;
+  /* A published Stop still holds the MAIN screen — but only for the session it
+     stopped (see stopHold below: a new live video releases it, so a stale Stop
+     can never trap the next service). It never holds the commanded guest —
+     the guest has its own stop, which clears its switch. */
+  const guestScreen = guestLive || guestPubActive;
+  const stoppedForScreen = guestScreen ? false : pinBeatsStop ? false : officeStopped;
+  /* A Stop ends the session it stopped — never the next one (user rule): a
+     live video that is not the stopped session's own releases the hold, so a
+     stale Stop can never trap a new service on the ended screen until the
+     office happens to press Play. The stopped session is the screen's last
+     ended or latched video; over a fresh load with no record of it, YouTube's
+     own feed date decides — a live video the feed published after the Stop is
+     a new session. A live answer with no video at all never releases (a guess
+     must not overrule an explicit Stop). */
+  const liveVideoNow = screenAir.state === "live" ? String(screenAir.videoId || "") : "";
+  const sessionBefore =
+    airForTarget.endedAt && airForTarget.videoId
+      ? String(airForTarget.videoId)
+      : String((shut && (shut as { video?: unknown }).video) || "");
+  const stopReleasedByEdge = !!liveVideoNow && !!sessionBefore && liveVideoNow !== sessionBefore;
+  let stopReleasedByFeed = false;
+  try {
+    const cut = Number((LIVE as any).liveCut) || 0;
+    if (stoppedForScreen && liveVideoNow && !sessionBefore && cut > 0) {
+      const rec = recentStreams.items.find((it) => it.videoId === liveVideoNow);
+      const at = rec ? Number(rec.at) || 0 : 0;
+      if (at > 0 && at > cut) stopReleasedByFeed = true;
+    }
+  } catch {
+    /* feed unreadable — the hold stands */
+  }
+  /* A newer live releases the Stop by itself (note 440): the Stop ended the
+     session it stopped — never the next one. The screen's verified live id
+     (or the typed link proven live on its own watch page) against the stopped
+     session's known video (the persisted Stop stamp, else the last
+     ended/latched video) — a different id is a new session, so the screen
+     opens with no Play press and no Publish. A fresh Stop still holds a
+     broadcast that starts on its heels (note NNN's kill guard). */
+  const verifiedLiveVideo = playableId || (typedWin ? typedInputId : "");
+  const stopReleasedByFreshLive = stopReleasedForVideo(LIVE, verifiedLiveVideo, guestCheckedAt, sessionBefore);
+  const stopHold = stoppedForScreen && !stopReleasedByEdge && !stopReleasedByFeed && !stopReleasedByFreshLive;
+  const rawStreaming = (screenAir.state === "live" || guestPubActive || mainPubActive || offFresh || typedWin) && !shutNow && !stopHold && (guestLive || fbLive || guestPubActive || mainDetected || mainPubActive || offFresh || typedWin);
+  /* Pinned: the exact selection is the stream — attempt it (verified behind
+     the frame; permanent errors land on the explicit cause card, never a swap). */
+  const streaming = hasFast ? true : rawStreaming;
+
+  /* The write-ups under the screen (the two lists themselves moved above the
+     screen question, where the stop-hold decision reads the feed). */
   /* Note 413: the ended screen no longer repeats Recent services — the only
      list lives in #recent-services below, so the screen keeps its still and
      buttons with no duplicate cards. */
@@ -464,11 +517,11 @@ export function WatchLive() {
      verifies (or the screen sits behind a press-free detection) — the screen
      waits on the ticking clock (never the ended screen: something IS live),
      naming the gathering. The shut latch still closes first. */
-  const waitingForClick = !shutNow && !officeStopped && !LIVE.isLive && !guestLive && !fbLive && airForTarget.state === "live";
+  const waitingForClick = !shutNow && !stopHold && !LIVE.isLive && !guestLive && !fbLive && airForTarget.state === "live";
   /* What the badges show (note 386): the detected stream itself lights
      LIVE even before the office switch paints — never the bare service
      clock, never another channel while shut, and a Stop still holds it off. */
-  const onAirNow = (displayLive(info) && !shutNow) || (screenAir.state === "live" && !shutNow && !officeStopped) || (typedWin && !shutNow && !officeStopped);
+  const onAirNow = (displayLive(info) && !shutNow) || (screenAir.state === "live" && !shutNow && !stopHold) || (typedWin && !shutNow && !stopHold);
   /* What the panel calls the broadcast while on air (notes 133, 406): the
      detected stream's own title; else the gathering the clock has on — or the
      next one, so a Play press for a coming broadcast names it instead of the
@@ -643,7 +696,7 @@ export function WatchLive() {
                   poster={cover}
                   autoPlay
                 />
-              ) : (checkingLiveId || checkingFallbackId || checkingTypedId) && !playId && !deadLiveId && !deadPubId && !followChannel && !verifiedFallbackId && !shutNow && !stoppedForScreen ? (
+              ) : (checkingLiveId || checkingFallbackId || checkingTypedId) && !playId && !deadLiveId && !deadPubId && !followChannel && !verifiedFallbackId && !shutNow && !stopHold ? (
                 <LiveWaiting cover={cover} />
               /* Grace replay (flap guard): a fresh off replays the last playable
                  address instead of flashing the ended screen or clock. */
@@ -871,17 +924,21 @@ export function WatchLive() {
         {recentFallback.length ? (
           <div className="grid grid-2">
             {recentFallback.map((s, i) => (
-              <Reveal key={s.id} delay={i * 60}>
-                <SermonWatch sermon={s} hideDeadText />
-              </Reveal>
+              <SafeCard key={s.id} cardKey={s.id} label="recent-fallback">
+                <Reveal delay={i * 60}>
+                  <SermonWatch sermon={s} hideDeadText />
+                </Reveal>
+              </SafeCard>
             ))}
           </div>
         ) : (
           <div className="grid grid-3">
             {recentItems.map((it, i) => (
-              <Reveal key={it.videoId} delay={i * 50}>
-                <RecentServiceCard item={it} />
-              </Reveal>
+              <SafeCard key={it.videoId} cardKey={it.videoId} label="recent-service">
+                <Reveal delay={i * 50}>
+                  <RecentServiceCard item={it} />
+                </Reveal>
+              </SafeCard>
             ))}
           </div>
         )}
@@ -903,9 +960,11 @@ export function WatchLive() {
           <SafeSection label="past-sermons">
           <div className="grid grid-3">
             {pastCards.map((s, i) => (
-              <Reveal key={s.id} delay={(i % 3) * 60}>
-                <SermonWatch sermon={s} hideDeadText />
-              </Reveal>
+              <SafeCard key={s.id} cardKey={s.id} label="past-sermon">
+                <Reveal delay={(i % 3) * 60}>
+                  <SermonWatch sermon={s} hideDeadText />
+                </Reveal>
+              </SafeCard>
             ))}
           </div>
           </SafeSection>
