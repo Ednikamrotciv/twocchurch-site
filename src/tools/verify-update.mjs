@@ -1693,11 +1693,11 @@ export async function runAll(fs) {
   const seedMM = text["seed.json"];
   ok("guest target reads its own field", has(liveMM, "export function guestTarget(channelInput?: string)") && has(liveMM, "LIVE.externalYoutubeChannel"), "the guest slot must never read the main channel");
   ok("guest stamp is its own gate", has(liveMM, "export function isGuestTargetUrl(targetUrl: string, guestUrl: string)"), "only the guest's own answer may stand for the guest");
-  ok("guest asked first, main decides the rest", has(liveMM, "const guest = guestTarget()") && has(liveMM, "const officeGuest = guest && officeRep && officeRep.target === guest.url") && has(liveMM, "const guestLive = guestAns.state === \"live\""), "guest-live must win the screen; guest off/unknown must fall through");
-  ok("guest never ends the main screen", has(liveMM, "const targetUrl = (guestLive && guest ? guest.url : target?.url)"), "the stamp — and the report after it — must say the winner");
+  ok("main asked alongside, main wins ties", has(liveMM, "const guest = guestTarget()") && has(liveMM, "const officeGuest = guest && officeRep && officeRep.target === guest.url") && has(liveMM, "const guestLive = guestAns.state === \"live\"") && has(liveMM, "const mainFound = youtube.state === \"live\"") && has(liveMM, "mainFound ||"), "main-live must win the screen; guest plays only while main is quiet; guest off/unknown must fall through");
+  ok("main wins the stamp", has(liveMM, "const targetUrl = (mainFound && target ? target.url : guestLive && guest ? guest.url : target?.url)"), "the stamp — and the report after it — must say the winner");
   ok("office reports the winner", has(liveMM, 'const url = String(status.target || "") || liveTarget()?.url || ""'), "a guest-live answer must steer visitors to the guest");
   ok("retype still silences", has(liveMM, 'url !== (liveTarget()?.url || "") && url !== (guestTarget()?.url || "")'), "a moved channel must never report");
-  ok("screen plays the guest on manual start", has(watchMM, "const screenAir = guestLive ? guestAir : airForTarget") && has(watchMM, "const guestLive = guestSwitchOn && guestAir.state"), "a started guest plays; detection alone never opens; its end returns the main screen");
+  ok("screen plays the guest on manual start", has(watchMM, "const screenAir = guestLive ? guestAir : airForTarget") && has(watchMM, "const guestLive = guestSwitchOn && guestAir.state") && has(watchMM, "const mainHolds = airForTarget.state") && has(watchMM, "!mainHolds"), "a started guest plays only while main is quiet; detection alone never opens; main takes over live; its end returns the main screen");
   ok("guest follow is one tap", has(watchMM, "guestLive ? isGuestTargetUrl(screenAir.target, guestUrl)"), "a walled guest follows its own channel, never autoplay");
   ok("tap opens the guest", has(blocksMM, "guestTarget()?.url") && has(blocksMM, "isGuestTargetUrl(st.target"), "a tap on a guest-live screen must play, not wait");
   ok("guest never seeds recents", has(editorMM, "isGuestTargetUrl(aired.target"), "a guest ending files nothing");
@@ -1839,7 +1839,7 @@ export async function runAll(fs) {
     const MAIN_PP = "https://www.youtube.com/@twocorg/live";
     const GUEST_PP = "https://www.youtube.com/@guestchan/live";
     const OTHER_PP = "https://www.youtube.com/watch?v=AAAAAAAAAAA";
-    ok("take-over shuts", JSON.stringify(shutFn(null, GUEST_PP, GUEST_PP, true, MAIN_PP)) === JSON.stringify({ playing: MAIN_PP }));
+    ok("main takes over, no shut", shutFn(null, GUEST_PP, GUEST_PP, true, MAIN_PP) === null);
     ok("guest end shuts", JSON.stringify(shutFn(null, GUEST_PP, GUEST_PP, false, "", true)) === JSON.stringify({ playing: GUEST_PP }));
     ok("main end shuts", JSON.stringify(shutFn(null, MAIN_PP, GUEST_PP, false, "", true)) === JSON.stringify({ playing: MAIN_PP }));
     ok("unknown never shuts", shutFn(null, MAIN_PP, GUEST_PP, false, "") === null);

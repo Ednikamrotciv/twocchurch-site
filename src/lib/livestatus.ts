@@ -469,10 +469,11 @@ export function nextScreenShut(prevShut: ScreenShut, wasLiveTarget: string, gues
      otherwise the second service never opened by itself (main-channel fix:
      the main stayed shut while a guest, on another address, always lifted). */
   if (prevShut && isLive && now && (now !== was || (!!nowV && nowV !== wasV))) return null;
-  /* The temporary guest was the screen's broadcast and its ending would hand
-     a live main channel to the screen: shut instead — the screen closes and
-     never plays another channel's livestream by itself. */
-  if (was && guest && was === guest && isLive && now && now !== guest) return { playing: now, video: nowV || undefined };
+  /* Live handovers play (note 380: main wins ties): a guest that was playing
+     hands a starting main channel straight over — and a main that ends
+     unmasks a live guest the same way. Only a true end (below) ever closes;
+     `guestUrl` stays in the signature for callers. */
+  void guest;
   /* Any end (note 388): the screen's broadcast reads off, so the screen
      closes at once onto the main channel's last ended thumbnail. */
   if (was && isOff) return { playing: was, video: wasV || undefined };
@@ -1067,9 +1068,10 @@ async function fetchLiveReport(): Promise<LiveReport | null> {
 export async function checkLiveStream(opts: { facebook?: boolean } = {}): Promise<LiveStatus> {
   const target = liveTarget();
   /* A temporary guest channel (note 380): a one-off livestream from another
-     address. It is asked first and wins while IT is live; its off/unknown
-     answers change nothing and the main channel below decides — so the ended
-     screen, the still and Recent services stay the main channel's own. */
+     address. It is asked first but plays only while the main channel is
+     quiet — the main broadcast wins ties; the guest's off/unknown answers
+     change nothing and the main channel below decides — so the ended screen,
+     the still and Recent services stay the main channel's own. */
   const guest = guestTarget();
   const fbUrl = opts.facebook ? facebookTarget() : "";
   if (!target && !guest && !fbUrl) return { ...EMPTY, state: "unset", checkedAt: Date.now() };
@@ -1123,19 +1125,22 @@ export async function checkLiveStream(opts: { facebook?: boolean } = {}): Promis
     }
   }
 
-  /* The guest wins while IT is live (note 380): its verified broadcast plays
-     on the screen; everything else about the answer — the stamp below, the
-     office report after it — says the guest address, so the main channel's
-     ended screen never inherits the guest's video. */
+  /* Main wins ties (note 380): the main broadcast plays whenever it is live,
+     else the guest's verified broadcast — but only while the main channel is
+     quiet. Everything else about the answer — the stamp below, the office
+     report after it — says the winning address, so the main channel's ended
+     screen never inherits the guest's video. */
+  const mainFound = youtube.state === "live"
+    ? { platform: "youtube" as LivePlatform, videoId: youtube.videoId, title: youtube.title, channelId: youtube.channelId }
+    : null;
   const guestLive = guestAns.state === "live"
     ? { platform: "youtube" as LivePlatform, videoId: guestAns.videoId, title: guestAns.title, channelId: guestAns.channelId }
     : null;
 
   const found =
+    mainFound ||
     guestLive ||
-    (youtube.state === "live"
-      ? { platform: "youtube" as LivePlatform, videoId: youtube.videoId, title: youtube.title, channelId: youtube.channelId }
-      : facebook.state === "live"
+    (facebook.state === "live"
       ? { platform: "facebook" as LivePlatform, videoId: facebook.videoId, title: facebook.title, channelId: "" }
       : null);
 
@@ -1148,7 +1153,7 @@ export async function checkLiveStream(opts: { facebook?: boolean } = {}): Promis
     : "unknown";
 
   const checkedAt = Date.now();
-  const targetUrl = (guestLive && guest ? guest.url : target?.url) || "";
+  const targetUrl = (mainFound && target ? target.url : guestLive && guest ? guest.url : target?.url) || "";
   const next: LiveStatus = { state, platform: found?.platform || "", videoId: found?.videoId || "", title: found?.title || "", channelId: found?.channelId || "", target: targetUrl, checkedAt, endedAt: 0 };
 
   /* A watched broadcast's ending sticks until one comes back (autostop) — but

@@ -22,7 +22,7 @@ import { PageHead } from "../components/layout";
 import { SearchBox, eventDate } from "../components/blocks";
 import { parseYoutubeId } from "../lib/embed";
 import { fireToast, useNow } from "../lib/hooks";
-import { readLiveStatus, recheckLiveNow, guestTarget, isGuestTargetUrl, useLiveStream, liveTarget, isStatusForTarget, clearGuestOnStop, designatedChannelIdForTarget } from "../lib/livestatus";
+import { readLiveStatus, recheckLiveNow, guestTarget, isGuestTargetUrl, useLiveStream, liveTarget, isStatusForTarget, clearGuestOnStop, designatedChannelIdForTarget, isDesignatedChannel, peekVerified, verifyYoutubeId, useYoutubeVerdict } from "../lib/livestatus";
 import { checkLiveStream, forgetVerified, forgetAllVerified } from "../lib/livestatus";
 import { SITE, SERVICES, img } from "../data/site";
 import { recentLimit } from "../data/live";
@@ -983,9 +983,36 @@ export function LiveTransportButtons() {
      this row while the main channel is live — the check's answer for the
      main address, or the office's own switch — so the office sees at a
      glance which field is on air. The countdown alone never lights it. */
-  const airNow = useLiveStream();
+  const airNow = useLiveStream(true);
   const mainUrl = liveTarget()?.url || "";
   const mainLive = (!!mainUrl && airNow.state === "live" && isStatusForTarget(airNow, mainUrl)) || isOn;
+  /* The video the Watch page's red button would open for the MAIN slot right
+     now (button parity — mirrors `playableId` in WatchLive.tsx): the
+     detected broadcast's id for the main address, unknown-verifies (fills and
+     plays while the probe settles), proven-dead never fills, a foreign
+     channel's video never stands for ours, and the guest's own answer never
+     counts here. The field and the button always agree. */
+  const mainCandId = parseYoutubeId(String((airNow as any).videoId || ""));
+  const mainVerdict = useYoutubeVerdict(mainCandId);
+  const mainWatchVid = (() => {
+    try {
+      if (airNow.state !== "live") return "";
+      if (!mainUrl || !isStatusForTarget(airNow, mainUrl)) return "";
+      try {
+        const gUrl = guestTarget(String((cms.getDraft().live as any)?.externalYoutubeChannel || ""))?.url || "";
+        if (gUrl && isGuestTargetUrl(String((airNow as any).target || ""), gUrl)) return "";
+      } catch {}
+      const vid = mainCandId;
+      if (!vid) return "";
+      if (!(mainVerdict === true || mainVerdict === null)) return "";
+      try {
+        const allowed = designatedChannelIdForTarget(mainUrl);
+        const ch = String((airNow as any).channelId || "");
+        if (!isDesignatedChannel(ch, allowed)) return "";
+      } catch {}
+      return vid;
+    } catch { return ""; }
+  })();
   /** Manual Play stamps the channel id at press time so Publish carries it
       even when the read is walled (unknown): a UC id in the field, or the
       baked id for a known handle (e.g. @twocorg). A pasted link stamps the
@@ -1063,6 +1090,7 @@ export function LiveTransportButtons() {
         }).catch(() => {});
       } catch {}
     };
+    try { endedMainRef.current = ""; } catch {}
     if (heldSession) {
       write({ isLive: true, liveCut: 0, liveEndedBy: "office", liveCommandAt: Date.now(), ...(channelId ? { liveVideoChannelId: channelId } : {}) });
       stampKnown();
@@ -1194,46 +1222,52 @@ export function LiveTransportButtons() {
   };
 
   /* Auto-fill + auto-share (user rule, note 440): the moment the main channel
-     is detected live with a verified video, the main livestream field fills
-     itself with that video's link — the office never hunts for it — and the
-     link is shared to the site by itself, so visitors play it with no Publish
-     press. The stamped Play flow is untouched (pressing Play still stamps the
-     verified id behind whatever is pasted), the on-air switch is never
-     flipped by this (only the link travels — the gate still holds `isLive`
-     for a real click), and it never overwrites a link the office pasted,
-     never fires within 10 minutes of a Stop (a kill must stand), never
-     without a verified video id (a channel-only read waits for the id),
-     never over a half-typed link while the office is focused in a field
-     — and it shares once per video. When the live section holds other
-     unsaved office edits, or this copy cannot publish (signed out), it fills
-     only and says so: nothing half-typed ever rides an automatic share. */
+     is detected live, the main livestream field fills itself with the same
+     video link the Watch page's red button would open (see mainWatchVid
+     above: detected + designated + main-stamped, never guest, never
+     proven-dead) — the office never hunts for it — and the link is shared to
+     the site by itself, so visitors play it with no Publish press. The
+     stamped Play flow is untouched (pressing Play still stamps the verified
+     id behind whatever is pasted), the on-air switch is never flipped by this
+     (only the link travels — the gate still holds `isLive` for a real
+     click), and it never overwrites a link the office pasted, never fires
+     within 10 minutes of a Stop (a kill must stand), never without the
+     button's own video id (a channel-only read waits for the id), never over
+     a half-typed link while the office is focused in a field — and it shares
+     once per video. When the live section holds other unsaved office edits,
+     or this copy cannot publish (signed out), it fills only and says so:
+     nothing half-typed ever rides an automatic share. Manual pastes, the
+     automatic start/stop of the screen itself, and the guest slot are
+     untouched by this — it only carries the main link. */
   const filledLiveRef = useRef("");
   const sharedLiveRef = useRef("");
   const filledChannelRef = useRef("");
   const draftField = String(draftLive().youtubeChannel || "");
   useEffect(() => {
     try {
-      if (airNow.state !== "live") return;
-      const url = liveTarget()?.url || "";
-      if (!url || !isStatusForTarget(airNow, url)) return;
-      const vid = parseYoutubeId(String((airNow as any).videoId || ""));
-      /* Walled but on air (channel-only live, no verified video id yet): stamp
-         the channel so visitors play the channel follow and the office sees
-         the on-air light — the field stays empty (empty already watches the
-         hidden @twocorg channel) and the video link fills in once YouTube
-         names it. Without this the auto-fill looked dead while live. */
+      /* Button parity: fill exactly the video the Watch page would open for
+         main (see mainWatchVid above). Anything else — off, unknown, guest,
+         dead, foreign, or channel-only with no id yet — waits here while the
+         screen itself follows its own rules (auto start/stop untouched). */
+      const vid = mainWatchVid;
       if (!vid) {
-        /* Channel-only live (walled read, owner-proven but no video id yet):
-           keep the section clean and wait for the verified video id — writing
-           a channel stamp here would dirty the live section and block the
-           video auto-share below. The on-air light already shows live via
-           airNow, and visitors use the channel follow until the id verifies. */
-        const chId = String((airNow as any).channelId || "");
-        if (!chId) return;
-        const chKey = chId + "|" + String((airNow as any).title || "");
-        if (filledChannelRef.current === chKey) return;
-        filledChannelRef.current = chKey;
-        recheckLiveNow();
+        /* Live-but-unnamed (walled read, owner-proven but no video id yet):
+           keep the section clean and wait for the verified id — writing
+           anything here would dirty the live section and block the video
+           auto-share below. The on-air light already shows live via airNow,
+           and visitors use the channel follow until the id verifies. */
+        try {
+          if (airNow.state === "live" && mainUrl && isStatusForTarget(airNow, mainUrl)) {
+            const chId = String((airNow as any).channelId || "");
+            if (chId) {
+              const chKey = chId + "|" + String((airNow as any).title || "");
+              if (filledChannelRef.current !== chKey) {
+                filledChannelRef.current = chKey;
+                recheckLiveNow();
+              }
+            }
+          }
+        } catch {}
         return;
       }
       if (filledLiveRef.current === vid) return;
@@ -1310,7 +1344,77 @@ export function LiveTransportButtons() {
       /* detection unreadable — the field stays as the office left it */
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [(airNow as any).state, (airNow as any).videoId, (airNow as any).target, draftField]);
+  }, [(airNow as any).state, (airNow as any).videoId, (airNow as any).target, (airNow as any).channelId, (airNow as any).title, draftField, mainWatchVid, mainVerdict]);
+
+  /* Natural end (user rule): when the main broadcast ends by itself, the
+     field clears by itself — remembered first, so the circle arrow still
+     undoes it — and the ended service files itself under Recent services at
+     once, exactly like a manual Stop did. Only with proof the field's link
+     is the broadcast that ended (the kept ended video matches it, or the
+     field is already empty and the kept video is the hidden channel's own):
+     an upcoming pasted link is never touched. The on-air switch is never
+     flipped here (the office still Stops + Publishes to close it fully), the
+     guest slot is untouched, and nothing publishes by itself — the office
+     Publishes the cleared field like any other edit. */
+  const endedMainRef = useRef("");
+  useEffect(() => {
+    try {
+      if ((airNow as any).state !== "off") return;
+      const url = liveTarget()?.url || "";
+      if (!url || !isStatusForTarget(airNow as any, url)) return;
+      try {
+        const gUrl = guestTarget(String((cms.getDraft().live as any)?.externalYoutubeChannel || ""))?.url || "";
+        if (gUrl && isGuestTargetUrl(String((airNow as any).target || ""), gUrl)) return;
+      } catch {}
+      const keptVid = parseYoutubeId(String((airNow as any).videoId || ""));
+      if (!keptVid) return;
+      const key = keptVid + "|" + String(Number((airNow as any).endedAt) || 0);
+      if (endedMainRef.current === key) return;
+      const d = draftLive();
+      const curText = String((d as any).youtubeChannel || "").trim();
+      const curVid = parseYoutubeId(curText);
+      if (curVid && curVid !== keptVid) return;
+      /* Seed exactly like a manual Stop did (hidden @twocorg only — a pasted
+         link never seeds directly — plus anything this copy itself
+         auto-filled, whose provenance the ref below proves). Computed before
+         the clear, since clearing moves the target. */
+      let seedOk = false;
+      try {
+        const mT = liveTarget();
+        const mIsChannel = !!mT && (mT as { kind?: string }).kind === "channel";
+        const mUrl = mT?.url || "";
+        let ok = !!keptVid && !!mUrl && String((airNow as any).target || "") === mUrl && mIsChannel;
+        if (ok) {
+          const expected = mUrl ? designatedChannelIdForTarget(mUrl) : "";
+          const airedCh = String((airNow as any).channelId || "");
+          if (expected && airedCh && airedCh !== expected) ok = false;
+        }
+        if (!ok && filledLiveRef.current && keptVid === filledLiveRef.current) ok = true;
+        seedOk = ok;
+      } catch {}
+      if (curVid) {
+        try { rememberMainLink(curText); } catch {}
+        write({ youtubeChannel: "", liveVideoId: "", liveVideoTitle: "", liveVideoChannelId: "", liveVideoAt: 0 });
+        try { filledLiveRef.current = ""; } catch {}
+      }
+      if (seedOk) {
+        try { askForRecentServices({ videoId: keptVid, title: String((airNow as any).title || "") }); } catch {}
+      } else {
+        /* A pasted link never seeds, but every open screen still re-reads at
+           once — so the ended screen stands on the latest Recent services
+           thumbnail with no Publish needed. */
+        try { askForRecentServices(); } catch {}
+      }
+      endedMainRef.current = key;
+      try { recheckLiveNow(); } catch {}
+      if (curVid) {
+        try { fireToast("Livestream ended — moved to Recent services.", "info"); } catch {}
+      }
+    } catch {
+      /* detection unreadable — the field stays as the office left it */
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [(airNow as any).state, (airNow as any).videoId, (airNow as any).target, (airNow as any).endedAt, draftField]);
 
   return (
     <div className="admin__transport">
@@ -1359,7 +1463,7 @@ export function GuestTransportButtons() {
   /* The guest slot's own on-air light (note 406): the blinking red dot sits
      in this row while the guest address is live — the check's answer for the
      typed guest field, or the guest row's own switch. */
-  const guestAirNow = useLiveStream();
+  const guestAirNow = useLiveStream(true);
   const guestUrlNow = guestTarget(String((live as any).externalYoutubeChannel || ""))?.url || "";
   const guestLiveNow = (!!guestUrlNow && guestAirNow.state === "live" && isStatusForTarget(guestAirNow, guestUrlNow)) || guestOn;
   /** Write the newest draft, so two presses in a row never fight each other. */
@@ -1373,6 +1477,7 @@ export function GuestTransportButtons() {
      it even when the read is walled — Play + Publish plays it while the
      switch is on. */
   const play = () => {
+    try { endedGuestRef.current = ""; guestOffStreakRef.current = { key: "", n: 0 }; } catch {}
     const latest = cms.getDraft().live || {};
     if (!String((latest as any).externalYoutubeChannel || "").trim()) {
       fireToast("Enter guest link first.", "info");
@@ -1417,6 +1522,13 @@ export function GuestTransportButtons() {
       }).catch(() => {});
     } catch {}
     recheckLiveNow();
+    /* Main wins ties: arming the guest while the main holds only queues it —
+       say so, so the office is not surprised the screen stays on main. */
+    try {
+      const mUrl = liveTarget()?.url || "";
+      const mLive = !!mUrl && (guestAirNow as any).state === "live" && isStatusForTarget(guestAirNow as any, mUrl);
+      if (mLive || !!((cms.getDraft().live as any)?.isLive)) fireToast("Main is live — the guest opens when it ends.", "info");
+    } catch {}
   };
   /* Guest pause holds the override off without clearing the slot. */
   const pause = () => {
@@ -1435,6 +1547,10 @@ export function GuestTransportButtons() {
     const hadGuest = String((latest as any).externalYoutubeChannel || "").trim() !== "";
     write({ guestIsLive: false, guestCommandAt: Date.now(), guestVideoId: "", guestVideoTitle: "", guestVideoChannelId: "", guestVideoAt: 0, ...(hadGuest ? { externalYoutubeChannel: "" } : {}) });
     recheckLiveNow();
+    /* A guest ending files nothing, but every open screen still re-reads at
+       once — so the ended screen stands on the latest Recent services
+       thumbnail with no Publish needed. */
+    try { askForRecentServices(); } catch {}
   };
   /* Guest Reload repairs the guest slot the same manual way (stamping the
      guest press so Publish carries it); poisoned verdicts for both slots are
@@ -1486,6 +1602,65 @@ export function GuestTransportButtons() {
     askForRecentServices();
     fireToast("Guest stream reloaded.", "success");
   };
+
+  /* Natural guest end (user rule): the guest slot stops + clears itself when
+     the check definitively reads off after this copy saw this guest video
+     live — remembered first for the reload circle, never seeded (a guest
+     ending never files), never published by itself. Manual Play/Stop/Publish
+     are untouched: Play still starts, Stop still clears at once. */
+  const lastGuestLiveRef = useRef<{ url: string; video: string; at: number } | null>(null);
+  const guestOffStreakRef = useRef<{ key: string; n: number }>({ key: "", n: 0 });
+  const endedGuestRef = useRef("");
+  useEffect(() => {
+    try {
+      const curText = String((cms.getDraft().live as any)?.externalYoutubeChannel || "").trim();
+      const curV = parseYoutubeId(curText);
+      const gUrlNow = guestTarget(curText)?.url || "";
+      /* Learn live sightings (the same answer the screen plays). */
+      if (gUrlNow && (guestAirNow as any).state === "live" && (guestAirNow as any).videoId && isStatusForTarget(guestAirNow as any, gUrlNow)) {
+        const vid = parseYoutubeId(String((guestAirNow as any).videoId || ""));
+        if (vid) {
+          lastGuestLiveRef.current = { url: gUrlNow, video: vid, at: Number((guestAirNow as any).checkedAt) || Date.now() };
+          guestOffStreakRef.current = { key: "", n: 0 };
+          return;
+        }
+      }
+      const seen = lastGuestLiveRef.current;
+      if (!seen) return;
+      const live = draftLive();
+      if (!(live as any).guestIsLive) { lastGuestLiveRef.current = null; guestOffStreakRef.current = { key: "", n: 0 }; return; }
+      /* Retyped or cleared by hand — stand down (a retype is a new setup). */
+      if (!curV || curV !== seen.video || gUrlNow !== seen.url) {
+        if (!curV) lastGuestLiveRef.current = null;
+        guestOffStreakRef.current = { key: "", n: 0 };
+        return;
+      }
+      /* Confirmed off only (unknown/walled never ends anything). */
+      if ((guestAirNow as any).state !== "off") { guestOffStreakRef.current = { key: "", n: 0 }; return; }
+      if (!(Number((guestAirNow as any).checkedAt) > seen.at)) return;
+      const key = seen.video + "|" + gUrlNow;
+      if (endedGuestRef.current === key) return;
+      const st = guestOffStreakRef.current;
+      const n = (st.key === key ? st.n : 0) + 1;
+      guestOffStreakRef.current = { key, n };
+      if (n < 2) return;
+      /* Confirmed: stop + clear exactly like the manual Stop. */
+      try { if (curText) rememberGuestLink(curText); } catch {}
+      write({ guestIsLive: false, guestCommandAt: Date.now(), guestVideoId: "", guestVideoTitle: "", guestVideoChannelId: "", guestVideoAt: 0, externalYoutubeChannel: "" });
+      endedGuestRef.current = key;
+      lastGuestLiveRef.current = null;
+      guestOffStreakRef.current = { key: "", n: 0 };
+      try { recheckLiveNow(); } catch {}
+      /* A guest ending files nothing, but every open screen still re-reads at
+         once — so the ended screen stands on the latest Recent services
+         thumbnail with no Publish needed. */
+      try { askForRecentServices(); } catch {}
+      try { fireToast("Guest stream ended — field cleared.", "info"); } catch {}
+    } catch {
+      /* detection unreadable — the field stays as the office left it */
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [(guestAirNow as any).state, (guestAirNow as any).videoId, (guestAirNow as any).target, (guestAirNow as any).checkedAt, (draftLive() as any).externalYoutubeChannel, (draftLive() as any).guestIsLive]);
 
   return (
     <div className="admin__transport">
@@ -1595,16 +1770,38 @@ export function MainLiveLinkControl({
           return "";
         }
       })();
-      /* Instant answer first (the last check), then a fresh ask. */
+      /* Instant answer first (the last check), then a fresh ask — same gates
+         as the Watch button and the auto-fill (main-stamped, designated,
+         never guest, never proven-dead) so the arrow, the field and the
+         button always agree. */
+      const gateMain = (c: any): boolean => {
+        try {
+          if (!c || (c as any).state !== "live" || !(c as any).videoId) return false;
+          if (mainUrl && !isStatusForTarget(c as any, mainUrl)) return false;
+          try {
+            const gUrl = guestTarget(String((cms.getDraft().live as any)?.externalYoutubeChannel || ""))?.url || "";
+            if (gUrl && isGuestTargetUrl(String((c as any).target || ""), gUrl)) return false;
+          } catch {}
+          try {
+            const allowed = designatedChannelIdForTarget(mainUrl || String((c as any).target || ""));
+            if (!isDesignatedChannel(String((c as any).channelId || ""), allowed)) return false;
+          } catch {}
+          let v: boolean | null = null;
+          try { v = peekVerified(String((c as any).videoId || "")); } catch { v = null; }
+          if (v === false) return false;
+          if (v === null) { try { verifyYoutubeId(String((c as any).videoId || "")).catch(() => {}); } catch {} }
+          return true;
+        } catch { return false; }
+      };
       let s: any = null;
       try {
         const cur = readLiveStatus();
-        if (cur && (cur as any).state === "live" && (cur as any).videoId && (!mainUrl || isStatusForTarget(cur as any, mainUrl))) s = cur;
+        if (gateMain(cur)) s = cur;
       } catch {}
       if (!s) {
         try {
           const fresh = await checkLiveStream();
-          if (fresh && (fresh as any).state === "live" && (fresh as any).videoId && (!mainUrl || isStatusForTarget(fresh as any, mainUrl))) s = fresh;
+          if (gateMain(fresh)) s = fresh;
         } catch {}
       }
       if (s && (s as any).videoId) {
@@ -1630,6 +1827,20 @@ export function MainLiveLinkControl({
               hs = await checkLiveStream();
               const hUrl = (() => { try { return liveTarget()?.url || ""; } catch { return ""; } })();
               if (!(hs && (hs as any).state === "live" && (hs as any).videoId && hUrl && isStatusForTarget(hs as any, hUrl))) hs = null;
+              else {
+                /* Same button gates, but against the cleared hidden address
+                   (gateMain above still closes over the pre-clear field URL). */
+                try {
+                  const gUrl2 = guestTarget(String((cms.getDraft().live as any)?.externalYoutubeChannel || ""))?.url || "";
+                  if (gUrl2 && isGuestTargetUrl(String((hs as any).target || ""), gUrl2)) hs = null;
+                } catch {}
+                try {
+                  if (hs && !isDesignatedChannel(String((hs as any).channelId || ""), designatedChannelIdForTarget(hUrl))) hs = null;
+                } catch {}
+                try {
+                  if (hs && peekVerified(String((hs as any).videoId || "")) === false) hs = null;
+                } catch {}
+              }
             } catch { hs = null; }
             if (hs && (hs as any).videoId) {
               const link = "https://www.youtube.com/watch?v=" + String((hs as any).videoId);

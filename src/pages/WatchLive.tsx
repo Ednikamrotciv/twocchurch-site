@@ -103,10 +103,11 @@ export function WatchLive() {
     : { ...air, state: "unknown" as const, videoId: "", title: "", channelId: "" };
   /* Manual start only (note 439): a detected guest broadcast never opens the
      screen by itself — only the office's published guest Play (guestIsLive)
-     does. The guest still wins while IT is live once started, and its ending
-     still returns to the main answer by itself (shut latch + auto-stop). */
+     does. Main wins ties (note 380): while the main broadcast holds the
+     screen a started guest waits; the moment the main ends or is stopped the
+     guest opens by itself, and its ending returns to the main answer (shut
+     latch + auto-stop). `guestLive` below is the gated one. */
   const guestSwitchOn = !!((LIVE as any).guestIsLive);
-  const guestLive = guestSwitchOn && guestAir.state === "live";
   /* Field-driven gate (no hardcoded handle): whatever channel the office typed
      in the main field is whose video counts — a named video from another
      channel, or an unverified channel follow for one, reads as waiting until
@@ -118,11 +119,6 @@ export function WatchLive() {
   const airForTarget = isStatusForTarget(air, targetUrl)
     ? air
     : { ...air, state: "unknown" as const, videoId: "", title: "", channelId: "" };
-  /* What the screen plays (notes 380, 439): the MANUALLY STARTED guest while
-     IT is live, else the main answer above. The still, the ended video and
-     the lists below stay main-owned — a guest ending returns every one of
-     them untouched. */
-  const screenAir = guestLive ? guestAir : airForTarget;
   /* Published-video fast path (one Publish lifts every visitor at once):
      the office stamps the verified broadcast id + channel at Play time, so a
      Publish carries the real video — fresh profiles, incognito, new devices
@@ -158,10 +154,21 @@ export function WatchLive() {
   const checkShowsMainLive = !!targetUrl && air.state === "live" && isStatusForTarget(air, targetUrl);
   const guestVetoed = !!guestSwitchOn && checkNewerThanGuestCmd && !checkShowsGuestLive && air.state !== "unknown";
   const mainVetoed = !!LIVE.isLive && checkNewerThanMainCmd && !checkShowsMainLive && air.state !== "unknown";
-  const guestPubActive = !!guestSwitchOn && (!!pubGuestVideo || !!pubGuestChannel) && !guestVetoed;
-  const mainPubActive = !!LIVE.isLive && (!!pubMainVideo || !!pubMainChannel) && !mainVetoed && !guestLive && !guestPubActive;
-  const effPubVideo = guestPubActive ? pubGuestVideo : mainPubActive ? pubMainVideo : "";
-  const effPubChannel = guestPubActive ? pubGuestChannel : mainPubActive ? pubMainChannel : "";
+  const mainPubActive = !!LIVE.isLive && (!!pubMainVideo || !!pubMainChannel) && !mainVetoed;
+  /* Main holds the screen (note 380): detected live on the main address, the
+     published main Play, or the office's commanded main while the read is
+     walled. While it holds, the guest waits — the guest opens only when the
+     main ends or is stopped. */
+  const mainHolds = airForTarget.state === "live" || mainPubActive || (!!LIVE.isLive && hasChannel && airForTarget.state === "unknown");
+  const guestLive = guestSwitchOn && guestAir.state === "live" && !mainHolds;
+  const guestPubActive = !!guestSwitchOn && (!!pubGuestVideo || !!pubGuestChannel) && !guestVetoed && !mainHolds;
+  const effPubVideo = mainPubActive ? pubMainVideo : guestPubActive ? pubGuestVideo : "";
+  const effPubChannel = mainPubActive ? pubMainChannel : guestPubActive ? pubGuestChannel : "";
+  /* What the screen plays (notes 380, 439): the main answer whenever it holds
+     it; the MANUALLY STARTED guest only while the main is quiet. The still,
+     the ended video and the lists below stay main-owned — a guest ending
+     returns every one of them untouched. */
+  const screenAir = guestLive ? guestAir : airForTarget;
   /* Shut the moment a live ends (notes 386, 388): when the screen's broadcast
      reads off — the guest ending, the main ending, or the office stopping it —
      the screen closes at once onto the main channel's last ended thumbnail
@@ -289,7 +296,7 @@ export function WatchLive() {
   const guestFieldVideo = parseYoutubeId(String((LIVE as any).externalYoutubeChannel || ""));
   const legacyVideo = parseYoutubeId(String((LIVE as any).youtubeId || "")) || pinnedId;
   const mainDirect = mainFieldVideo || legacyVideo;
-  const guestDirect = guestFieldVideo && guestSwitchOn ? guestFieldVideo : "";
+  const guestDirect = guestFieldVideo && guestSwitchOn && !mainHolds ? guestFieldVideo : "";
   const simpleId = guestDirect || mainDirect;
   const hasSimple = !!simpleId;
   /* A stored link proven dead never plays (an ended stream stays ended);
@@ -299,7 +306,14 @@ export function WatchLive() {
   const storedUsable = hasSimple && storedVerdict !== false;
   const freshMain = playableId && playableId !== simpleId ? playableId : "";
   const fastId = freshMain || (storedUsable ? simpleId : "");
-  const hasFast = !!fastId;
+  /* An ended broadcast never replays its stored link (user rule): the moment
+     the screen shuts on an end — main or guest, natural or stopped — the
+     stored link retires instead of replaying the finished broadcast, so the
+     screen falls at once onto the ended still (the latest Recent services
+     thumbnail) with no Publish needed. Quiet pins (never shut) play exactly
+     as before; the grace window still holds the frame briefly on a fresh off
+     (shut lands past it), and a new live edge re-arms the pin with the live. */
+  const hasFast = !!fastId && !shutNow;
   /* A newer link beats a stale Stop: publishing a link is explicit intent to
      play it, so it outranks the earlier cut. */
   const pinBeatsStop = !!fastId;
@@ -510,7 +524,7 @@ export function WatchLive() {
   const youtubeLink = hasFast
     ? ("https://www.youtube.com/watch?v=" + fastId)
     : (watchUrl({ platform: "youtube", youtubeId: playId }) ||
-      (guestUrl && (guestScreen || (guestSwitchOn && screenAir.state !== "live")) ? guestUrl : hasChannel ? targetUrl : watchUrl({ platform: "youtube", youtubeId: LIVE.youtubeId }) || targetUrl));
+      (guestUrl && (guestScreen || (guestSwitchOn && !mainHolds && screenAir.state !== "live")) ? guestUrl : hasChannel ? targetUrl : watchUrl({ platform: "youtube", youtubeId: LIVE.youtubeId }) || targetUrl));
 
   /* The `streaming` answer lives above, beside `overrideId` (note 412). */
   /* Live but not yet playable: the main address reads live while its id still
