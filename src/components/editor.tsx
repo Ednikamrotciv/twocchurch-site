@@ -1113,7 +1113,12 @@ export function LiveTransportButtons() {
     try {
       stoppedVideoId = (stampOk ? airedForStamp.videoId : "") || parseYoutubeId(String((cms.getDraft().live as any)?.youtubeChannel || "")) || "";
     } catch { /* unstamped — the release falls back to timing, like older Stops */ }
-    /* Ending the main live clears the main field: the link that ended leaves the box, so the next service starts from a clean field. */
+    /* Ending the main live clears the main field: remember the link first so the
+       field's reload circle can bring it back, just like the guest slot. */
+    try {
+      const curMain = String((cms.getDraft().live as any)?.youtubeChannel || "").trim();
+      if (curMain) rememberMainLink(curMain);
+    } catch {}
     write(clearGuestOnStop({ ...cms.getDraft().live, youtubeChannel: "", isLive: false, liveSince: 0, liveCut: at, liveEndedBy: "office", liveCommandAt: at, liveVideoId: "", liveVideoTitle: "", liveVideoChannelId: "", liveVideoAt: 0, stoppedVideoId }));
     recheckLiveNow();
     /* An ended service seeds Recent services now; every open page re-reads the channel.
@@ -1197,12 +1202,14 @@ export function LiveTransportButtons() {
      flipped by this (only the link travels — the gate still holds `isLive`
      for a real click), and it never overwrites a link the office pasted,
      never fires within 10 minutes of a Stop (a kill must stand), never
-     without a verified video id, never while the office is typing in a
-     field — and it shares once per video. When the live section holds other
+     without a verified video id (a channel-only read waits for the id),
+     never over a half-typed link while the office is focused in a field
+     — and it shares once per video. When the live section holds other
      unsaved office edits, or this copy cannot publish (signed out), it fills
      only and says so: nothing half-typed ever rides an automatic share. */
   const filledLiveRef = useRef("");
   const sharedLiveRef = useRef("");
+  const filledChannelRef = useRef("");
   const draftField = String(draftLive().youtubeChannel || "");
   useEffect(() => {
     try {
@@ -1210,7 +1217,25 @@ export function LiveTransportButtons() {
       const url = liveTarget()?.url || "";
       if (!url || !isStatusForTarget(airNow, url)) return;
       const vid = parseYoutubeId(String((airNow as any).videoId || ""));
-      if (!vid) return;
+      /* Walled but on air (channel-only live, no verified video id yet): stamp
+         the channel so visitors play the channel follow and the office sees
+         the on-air light — the field stays empty (empty already watches the
+         hidden @twocorg channel) and the video link fills in once YouTube
+         names it. Without this the auto-fill looked dead while live. */
+      if (!vid) {
+        /* Channel-only live (walled read, owner-proven but no video id yet):
+           keep the section clean and wait for the verified video id — writing
+           a channel stamp here would dirty the live section and block the
+           video auto-share below. The on-air light already shows live via
+           airNow, and visitors use the channel follow until the id verifies. */
+        const chId = String((airNow as any).channelId || "");
+        if (!chId) return;
+        const chKey = chId + "|" + String((airNow as any).title || "");
+        if (filledChannelRef.current === chKey) return;
+        filledChannelRef.current = chKey;
+        recheckLiveNow();
+        return;
+      }
       if (filledLiveRef.current === vid) return;
       const draft = draftLive();
       const cur = parseYoutubeId(String(draft.youtubeChannel || ""));
@@ -1226,9 +1251,14 @@ export function LiveTransportButtons() {
         const cmd = Number(draft.liveCommandAt) || 0;
         if (cut > 0 && Date.now() - Math.max(cut, cmd) < 10 * 60_000) return;
       }
+      /* Never clobber a half-typed link: only hold back while the office is
+         focused in a field AND the draft already holds text. An empty field
+         fills even with focus elsewhere — the old any-input guard made the
+         auto-fill look dead whenever the office had clicked anywhere. */
       try {
+        const anyText = String((draft as any).youtubeChannel || "").trim();
         const ae = document.activeElement as HTMLElement | null;
-        if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA")) return;
+        if (anyText && ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA")) return;
       } catch {
         /* focus unreadable — fill anyway */
       }
@@ -1245,6 +1275,7 @@ export function LiveTransportButtons() {
       }
       cms.setSectionValue("live", { ...latest, youtubeChannel: `https://www.youtube.com/watch?v=${vid}` });
       filledLiveRef.current = vid;
+      try { rememberMainLink(`https://www.youtube.com/watch?v=${vid}`); } catch {}
       if (shareAlone && sharedLiveRef.current !== vid) {
         sharedLiveRef.current = vid;
         fireToast("Live detected — putting it on screen now.", "success");
@@ -1489,6 +1520,21 @@ export function GuestTransportButtons() {
 /* Last guest link (field reload): the most recent non-empty guest link, kept in
    this browser so the guest field's reload circle can bring it back after a
    clear or a Stop. Never published — purely the office's own recall. */
+export const LAST_MAIN_LINK_KEY = "wom.cms.lastMainLink";
+function rememberMainLink(v: unknown) {
+  try {
+    const s = String(v || "").trim();
+    if (s) localStorage.setItem(LAST_MAIN_LINK_KEY, s);
+  } catch {}
+}
+function readLastMainLink(): string {
+  try {
+    return String(localStorage.getItem(LAST_MAIN_LINK_KEY) || "").trim();
+  } catch {
+    return "";
+  }
+}
+
 export const LAST_GUEST_LINK_KEY = "wom.cms.lastGuestLink";
 function rememberGuestLink(v: unknown) {
   try {
@@ -1505,8 +1551,10 @@ function readLastGuestLink(): string {
 }
 
 /** Main livestream link field with its reload circle: clearing the box also
-    retires the stamped video (so a deleted link never replays/errors), and the
-    trailing arrow restores the @twocorg link while it is presently live. */
+    retires the stamped video (so a deleted link never replays/errors), every
+    typed link is remembered, and the trailing arrow restores the live link
+    while @twocorg is presently live — otherwise it brings the last link back,
+    just like the guest field. */
 export function MainLiveLinkControl({
   value,
   patch,
@@ -1518,7 +1566,12 @@ export function MainLiveLinkControl({
 }) {
   const text = value === undefined || value === null ? "" : String(value);
   const [busy, setBusy] = useState(false);
+  /* Remember every typed link, so Stop/clear never loses the recall (guest parity). */
+  useEffect(() => {
+    if (String(text || "").trim()) rememberMainLink(text);
+  }, [text]);
   const onInput = (v: string) => {
+    if (String(v || "").trim()) rememberMainLink(v);
     patch((next) => {
       setPath(next, "youtubeChannel", v);
       /* Clearing/deleting the link retires the stale stamp with it: the old
@@ -1556,20 +1609,58 @@ export function MainLiveLinkControl({
       }
       if (s && (s as any).videoId) {
         const link = "https://www.youtube.com/watch?v=" + String((s as any).videoId);
+        try { rememberMainLink(link); } catch {}
         patch((next) => {
           setPath(next, "youtubeChannel", link);
         });
         recheckLiveNow();
       } else {
-        /* Not live: leave the field empty (silent, no toast). */
-        patch((next) => {
-          setPath(next, "youtubeChannel", "");
-          next.liveVideoId = "";
-          next.liveVideoTitle = "";
-          next.liveVideoChannelId = "";
-          next.liveVideoAt = 0;
-        });
-        recheckLiveNow();
+        /* No live for the current address — but when the field holds a (stale)
+           video link the check above only asked that video. Re-ask with the
+           field cleared (empty watches the hidden @twocorg channel) so the
+           arrow also heals a stale link, then restore if nothing is live. */
+        try {
+          const curText = String((cms.getDraft().live as any)?.youtubeChannel || "").trim();
+          if (curText && parseYoutubeId(curText)) {
+            const latest0 = cms.getDraft().live || {};
+            cms.setSectionValue("live", { ...latest0, youtubeChannel: "", liveVideoId: "", liveVideoTitle: "", liveVideoChannelId: "", liveVideoAt: 0 });
+            try { (cms as any).flushLivePreview?.(); } catch {}
+            let hs: any = null;
+            try {
+              hs = await checkLiveStream();
+              const hUrl = (() => { try { return liveTarget()?.url || ""; } catch { return ""; } })();
+              if (!(hs && (hs as any).state === "live" && (hs as any).videoId && hUrl && isStatusForTarget(hs as any, hUrl))) hs = null;
+            } catch { hs = null; }
+            if (hs && (hs as any).videoId) {
+              const link = "https://www.youtube.com/watch?v=" + String((hs as any).videoId);
+              try { rememberMainLink(link); } catch {}
+              patch((next) => {
+                setPath(next, "youtubeChannel", link);
+              });
+              recheckLiveNow();
+              return;
+            }
+          }
+        } catch {}
+        /* Not live: bring the last link back (guest parity) so the circle
+           arrow undoes a clear/Stop. Only when nothing is remembered does the
+           field stay empty (retiring the stale stamp with it). */
+        const last = readLastMainLink();
+        if (last) {
+          patch((next) => {
+            setPath(next, "youtubeChannel", last);
+          });
+          recheckLiveNow();
+        } else {
+          patch((next) => {
+            setPath(next, "youtubeChannel", "");
+            next.liveVideoId = "";
+            next.liveVideoTitle = "";
+            next.liveVideoChannelId = "";
+            next.liveVideoAt = 0;
+          });
+          recheckLiveNow();
+        }
       }
     } finally {
       setBusy(false);
@@ -1589,8 +1680,8 @@ export function MainLiveLinkControl({
           className="admin__livereload"
           onClick={reload}
           disabled={busy}
-          title="Reload the live link"
-          aria-label="Reload the main live link"
+          title="Reload the live link, or bring back the last link"
+          aria-label="Reload the main live link or bring back the last link"
         >
           <Icon name="refresh" size={15} />
         </button>

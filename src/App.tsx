@@ -47,14 +47,15 @@ import { SITE } from "./data/site";
 import { BRANCHES, HQ } from "./data/branches";
 import { EVENTS } from "./data/content";
 
-const SafeFrameComponent = SafeFrame as unknown as React.ComponentType<{
-  children?: React.ReactNode;
-}>;
 const Admin = React.lazy(
   lazyPage("Admin", () =>
     import("./pages/Admin").then((m) => ({ default: m.Admin })),
   ),
 );
+// SafeFrame is a runtime React boundary whose catch typing predates this
+// project's React ErrorInfo declarations.  Keep its JSX use type-safe without
+// changing the shared component (this file owns all of these call sites).
+const SafeFrameElement = SafeFrame as unknown as React.ElementType;
 
 /* Explicit local preview only (?maintenance=1): the office's way to see the
    notice on demand. Visitors on a fresh deploy see it until Publish clears it. */
@@ -231,11 +232,11 @@ export function App() {
         {/* Never a loader page: nothing flashes while the admin chunk arrives —
             the site shell stays on screen, and a crash inside it lands on the
             error card — not a white page. */}
-        <SafeFrameComponent>
+        <SafeFrameElement>
           <React.Suspense fallback={null}>
             <Admin />
           </React.Suspense>
-        </SafeFrameComponent>
+        </SafeFrameElement>
         <LangAsk />
       </>
     );
@@ -369,9 +370,9 @@ function SiteApp() {
       {previewing && <PreviewBanner />}
       <Header />
       <main id="main" key={to}>
-        <SafeFrameComponent>
+        <SafeFrameElement>
           <React.Suspense fallback={null}>{page}</React.Suspense>
-        </SafeFrameComponent>
+        </SafeFrameElement>
       </main>
       <Footer />
       <ScrollTop />
