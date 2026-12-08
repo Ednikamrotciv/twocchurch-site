@@ -85,18 +85,32 @@ export function createGeoProxy() {
   const geoCache = new Map();
   let ratesCache = null;
 
-  /** The address the visitor arrived on (through proxies/CDNs when present). */
+  /** The address the visitor arrived on (through proxies/CDNs when present).
+      Spoof-safe like waf.mjs getClientIp: forwarded headers count ONLY when
+      the direct remote is loopback/private (an operator-controlled proxy or
+      local dev) — a public remote IS the client, full stop. When trusted,
+      the LAST entry is used (a proxy appends the address it actually saw;
+      the first entry is client-controlled). */
   function clientIp(req) {
     try {
-      const forwarded = req?.headers?.["x-forwarded-for"];
-      if (typeof forwarded === "string" && forwarded.trim()) {
-        const first = forwarded.split(",")[0].trim();
-        if (first) return cleanIp(first);
+      const remoteRaw = req?.socket?.remoteAddress;
+      const remote = typeof remoteRaw === "string" && remoteRaw ? cleanIp(remoteRaw) : "";
+      const directTrusted = remote ? isPrivateIp(remote) || /^(127\.|localhost|::1)/i.test(remote) : true;
+      if (directTrusted) {
+        const forwarded = req?.headers?.["x-forwarded-for"];
+        if (typeof forwarded === "string" && forwarded.trim()) {
+          const parts = forwarded.split(",").map((s) => cleanIp(s)).filter(Boolean);
+          for (let i = parts.length - 1; i >= 0; i--) {
+            if (parts[i]) return parts[i];
+          }
+        }
+        const real = req?.headers?.["x-real-ip"];
+        if (typeof real === "string" && real.trim()) {
+          const cleaned = cleanIp(real);
+          if (cleaned) return cleaned;
+        }
       }
-      const real = req?.headers?.["x-real-ip"];
-      if (typeof real === "string" && real.trim()) return cleanIp(real);
-      const remote = req?.socket?.remoteAddress;
-      if (typeof remote === "string" && remote) return cleanIp(remote);
+      if (remote) return remote;
     } catch { /* unknown — the server-IP lookup below covers it */ }
     return "";
   }

@@ -262,6 +262,15 @@ export function Rich({ text }: { text: string }) {
             if (link) {
               const label = link[1];
               const href = link[2];
+              /* Stored-XSS hardening: only link schemes the office can need.
+                 javascript:/data:/vbscript:/blob:/file: (and any other exotic
+                 scheme) render as plain text, never as a clickable link. */
+              if (/^(javascript|data|vbscript|blob|file):/i.test(href.trim())) {
+                return <React.Fragment key={i}>{part}</React.Fragment>;
+              }
+              if (!/^(https?:\/\/|mailto:|tel:|#[^\s]*|\/[^/\s])/.test(href.trim()) && href.trim() !== "/") {
+                return <React.Fragment key={i}>{part}</React.Fragment>;
+              }
               if (href.startsWith("/")) {
                 return (
                   <Link key={i} to={href}>

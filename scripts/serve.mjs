@@ -621,6 +621,12 @@ const server = http.createServer(async (req, res) => {
       }
       try {
         const upstream = await fetch(target, {
+          /* SSRF guard: follow nothing. The host allowlist above covers the
+             initial URL, but fetch follows 302s by default — including
+             youtube.com/redirect open-redirect targets — which would turn
+             this proxy into a fetcher for arbitrary hosts (e.g. cloud
+             metadata). Manual + reject 3xx below. */
+          redirect: "manual",
           headers: {
             "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36",
             "accept-language": "en-US,en;q=0.9",
@@ -628,6 +634,11 @@ const server = http.createServer(async (req, res) => {
           /* A hung YouTube fetch must never hold the backend: 10s, then 502. */
           signal: typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(10000) : undefined,
         });
+        if (upstream.status >= 300 && upstream.status < 400) {
+          res.writeHead(502, { "cache-control": "no-store", "access-control-allow-origin": "*" });
+          res.end("unreachable");
+          return;
+        }
         const YT_MAX_BYTES = 3 * 1024 * 1024;
         let ytBytes = 0;
         const ytParts = [];

@@ -23,12 +23,18 @@ export async function handler(event) {
     const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch {} }, 10000) : 0;
     try {
       const upstream = await fetch(url, {
+        /* SSRF guard: follow nothing — the allowlist covers the initial URL,
+           not 302 targets (e.g. youtube.com/redirect). 3xx is unreachable. */
+        redirect: "manual",
         headers: {
           "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36",
           "accept-language": "en-US,en;q=0.9",
         },
         signal: ctrl ? ctrl.signal : undefined,
       });
+      if (upstream.status >= 300 && upstream.status < 400) {
+        return { statusCode: 502, headers: ERR_HEADERS, body: "unreachable" };
+      }
       /* Streamed cap like scripts/serve.mjs /__yt (deployed parity): cancel
          past 3 MB instead of buffering an unbounded body into the function. */
       let text = "";

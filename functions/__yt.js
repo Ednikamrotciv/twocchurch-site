@@ -16,12 +16,16 @@ export async function onRequest(context) {
     const timer = setTimeout(() => { try { ctrl.abort(); } catch {} }, 10000);
     try {
       const upstream = await fetch(url, {
+        /* SSRF guard: follow nothing — the allowlist covers the initial URL,
+           not 302 targets (e.g. youtube.com/redirect). 3xx is unreachable. */
+        redirect: "manual",
         headers: {
           "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36",
           "accept-language": "en-US,en;q=0.9",
         },
         signal: ctrl.signal,
       });
+      if (upstream.status >= 300 && upstream.status < 400) return new Response("unreachable", { status: 502, headers: cors });
       let text = "";
       let tooLarge = false;
       try {

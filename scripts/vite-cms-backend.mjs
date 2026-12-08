@@ -964,6 +964,9 @@ export function cmsBackend() {
             }
             try {
               const upstream = await fetch(target, {
+                /* SSRF guard: follow nothing (see scripts/serve.mjs) — the
+                   allowlist covers the initial URL, not 302 targets. */
+                redirect: "manual",
                 headers: {
                   "user-agent":
                     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36",
@@ -971,6 +974,11 @@ export function cmsBackend() {
                 },
                 signal: typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(10000) : undefined,
               });
+              if (upstream.status >= 300 && upstream.status < 400) {
+                res.writeHead(502, { "cache-control": "no-store" });
+                res.end("unreachable");
+                return;
+              }
               const YT_MAX_BYTES = 3 * 1024 * 1024;
               let ytBytes = 0;
               const ytParts = [];

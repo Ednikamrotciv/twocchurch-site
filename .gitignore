@@ -22,6 +22,15 @@ data/security-events.jsonl
 data/security-report-latest.pdf
 data/security-report-*.pdf
 
+# Secret store must never ride git: data/cms-state.bin carries the main +
+# sub-admin password hashes, invite code hashes, rollback history AND the
+# TOTP 2FA secret in plaintext — anyone with repo read access would get
+# offline-brute-force material plus a 2FA bypass. data/cms-version.txt rides
+# with it. Both stay on the office disk only; auto-push also unstages them
+# defensively (gitignore alone cannot untrack files committed in the past).
+data/cms-state.bin
+data/cms-version.txt
+
 # seed.json ALWAYS ships (note 366): the bake, the words, the recents. The
 # negation beats any *.json rule here or in a parent config — without the
 # words the deploy ships an empty shell behind the maintenance notice.
