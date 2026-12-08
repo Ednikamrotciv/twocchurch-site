@@ -1,12 +1,12 @@
 {
-  "at": "2026-12-08T21:30:54.538Z",
+  "at": "2026-12-08T21:38:13.678Z",
   "rows": [
     {
       "area": "Security event monitoring",
       "status": "SECURE",
       "severity": "low",
       "attack": false,
-      "detail": "live terminal log active; 4 raw events on disk at C:\\Users\\USER\\church-site\\data\\security-events.jsonl",
+      "detail": "live terminal log active; 6 raw events on disk at C:\\Users\\USER\\church-site\\data\\security-events.jsonl",
       "hint": "watch [SEC] lines; unique incidents auto-write data/security-report-latest.pdf."
     },
     {
