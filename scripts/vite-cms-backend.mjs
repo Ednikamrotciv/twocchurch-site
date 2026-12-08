@@ -286,10 +286,16 @@ export function cmsBackend() {
               /* Password change reflects in monitoring at once (note 451):
                  the store + cache flush already landed inside cms-local, so
                  log the change and rebuild the latest monitoring PDF now
-                 instead of waiting for the 5-minute cadence. Best-effort. */
-              if (m === "setMainPassword" && ok && secLog) {
-                try { secLog.log({ level: "info", kind: "password-change", ip: "-", route: "-", detail: "office password changed (dev) — store + local cache flushed", hint: "area 4 reads SECURE on this copy now.", category: "api-auth", status: 200, source: "local" }); } catch {}
-                try { const p = secLog.writeLatestPdf({ latestOnly: true, quiet: true }); if (p && typeof p.catch === "function") p.catch(() => {}); } catch {}
+                 instead of waiting for the 5-minute cadence. Failed changes
+                 are logged too (note 454) — otherwise "I changed it but
+                 still WARNING" is undiagnosable. Best-effort. */
+              if (m === "setMainPassword" && secLog) {
+                if (ok) {
+                  try { secLog.log({ level: "info", kind: "password-change", ip: "-", route: "-", detail: "office password changed (dev) — store + local cache flushed", hint: "area 4 reads SECURE on this copy now.", category: "api-auth", status: 200, source: "local" }); } catch {}
+                  try { const p = secLog.writeLatestPdf({ latestOnly: true, quiet: true }); if (p && typeof p.catch === "function") p.catch(() => {}); } catch {}
+                } else {
+                  try { secLog.log({ level: "low", kind: "password-change", ip: "-", route: "-", detail: `office password change FAILED (dev) (${err || "denied"}) — nothing was changed`, hint: err === "need-2fa" ? "switch the authenticator app on first, then change the password again." : err === "bad-code" ? "the security answer/app code was wrong — retry with the current code." : "sign in as the main admin on THIS copy first, then retry.", category: "api-auth", status: 200, source: "local" }); } catch {}
+                }
               }
             } catch {}
           },

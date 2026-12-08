@@ -1,4 +1,4 @@
-APPLY THIS UPDATE (452) — ONE UNIFIED UPDATE (ALL OLD UPDATES REMOVED)
+APPLY THIS UPDATE (454) — ONE UNIFIED UPDATE (ALL OLD UPDATES REMOVED)
 =============================================================================
 Single update, one zip — every older update is superseded by this one. Extract fully
 incl. index.html on BOTH sides (office computer + any always-on host), then follow the
@@ -61,6 +61,10 @@ and change the default to a machine-generated secret in Admin Security.
 
 (4g) 452 ADDENDUM — PASSWORD STILL WARNING? READ THIS. No new hash needed: the dashboard change is fully automatic. Your row said store: no custom + file missing + env unset = nothing landed on THAT copy. Apply the update, `npm run dev:fresh` + restart the backend, change the password on the OFFICE dashboard (the same folder the report runs in — C:\Users\USER\church-site; a change on the live site never clears the office row), re-run `npm run security:report` → SECURE. Fallback: `npm run set-admin-hash`, type the password, restart — boot imports the cache file, row reads SECURE. Also in this update: the secret-scanner false positive on the i18n storage keys is gone (keys built with join, same values), and auto-deploy no longer calls a successful bake failed — a bake that wrote fresh words rides out even on a nonzero exit, and real failures name the exit code/signal + log tail.
 
+(4h) 453 ADDENDUM — LIVE CHANGED, OFFICE STILL WARNS: EXPECTED. Passwords are per-machine by design — the live site never reveals its hash, so no update can pull your live password into the office copy (any code that could would be a password leak). The row now prints the 1-minute fix: `npm run set-admin-hash` on the office machine, type the SAME password as live, restart the backend, re-run the report → SECURE. Deploy side audited, nothing broken: resilient installs, no-store seed/version, loud empty-bake refusal, artifact-judged auto-push (452).
+
+(4i) 454 ADDENDUM — THE WARNING NOW NAMES THE REASON. Found the real gap: a change the server refused left no trace outside the dashboard popup. Now every refused change is logged (terminal + monitoring + report evidence) with its reason and fix, and area 4 reads it back to you: "Last change attempt on THIS backend FAILED (need-2fa/...)" plus what to do — or, if a change succeeded but no hash is on disk, that the backend is stale/unwritable (restart it). A successful same-copy change still reads SECURE at once in report and PDF (451). If the row shows no attempt at all, the change never reached this copy — repeat it here or use `npm run set-admin-hash` (453).
+
 (5) HOST BUILDS SURVIVE A MISSING/STALE LOCKFILE. render.yaml + netlify.toml now
 build with `(npm ci || npm install) && npm run build`: clean install off the lock
 when it matches, fresh resolve otherwise. Update zips never carry
@@ -85,12 +89,12 @@ for a custom password on a diskless host — set ADMIN_HASH_OVERRIDE on Render t
 the new 64-hex hash; Publish ONCE from any signed-in admin copy — every copy lifts
 within seconds online (or at first sync); THEN bake-seed, commit+push full step-0
 set, rebuild BOTH hosts; Publish on each host; reload ALL admin tabs; confirm area
-4 reads SECURE after a custom password, WARNING on the shipped default. Proof: window.__womBuild = { notes: 452,
-code: "unified452" }; verifier section OOO (no hashes in git + full-security
-PDFs + dev-start PDF refresh + 5-minute/3-minute monitoring cadence) passes. Files: src/lib/hooks.ts (452/unified452) + index.html (wom-notes/code),
+4 reads SECURE after a custom password, WARNING on the shipped default. Proof: window.__womBuild = { notes: 454,
+code: "unified454" }; verifier section OOO (no hashes in git + full-security
+PDFs + dev-start PDF refresh + 5-minute/3-minute monitoring cadence) passes. Files: src/lib/hooks.ts (454/unified454) + index.html (wom-notes/code),
 scripts/security-log.mjs (board + legend + persistence in every PDF, buildPdfWithBoard),
 scripts/serve.mjs + scripts/vite-cms-backend.mjs (admin download awaits the board),
 scripts/security-status.mjs + scripts/security-report.mjs (incident evidence + persistence note),
 scripts/cms-local.mjs + scripts/cms-server.js + scripts/waf.mjs + scripts/security-checks.mjs + scripts/set-admin-override.mjs + .gitignore (no shipped credential, local-only hash cache, committed-credential RED ALERT, AUTH_RPCS covers setMainPassword),
 scripts/auto-push.mjs (unstages auth records), render.yaml + netlify.toml (resilient install),
-src/SPEC.md (note 452), src/tools/verify-update.mjs (OOO lock), src/TODO.md + src/README.md + DEPLOY.md + scripts/SECURITY.md (no-hash docs).
+src/SPEC.md (note 454), src/tools/verify-update.mjs (OOO lock), src/TODO.md + src/README.md + DEPLOY.md + scripts/SECURITY.md (no-hash docs).

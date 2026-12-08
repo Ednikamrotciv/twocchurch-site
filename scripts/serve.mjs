@@ -303,9 +303,16 @@ const cms = await (async () => {
            change and rebuild the latest monitoring PDF now instead of
            waiting for the 5-minute cadence — board + PDF read SECURE
            immediately. Best-effort: never breaks serving. */
-        if (m === "setMainPassword" && ok) {
-          try { secLog.log({ level: "info", kind: "password-change", ip: "-", route: "-", detail: "office password changed — store + local cache flushed", hint: "area 4 reads SECURE on this copy now; on a diskless host a custom password also needs ADMIN_HASH_OVERRIDE.", category: "api-auth", status: 200, source: "local" }); } catch {}
-          try { const p = secLog.writeLatestPdf({ latestOnly: true, quiet: true }); if (p && typeof p.catch === "function") p.catch(() => {}); } catch {}
+        if (m === "setMainPassword") {
+          if (ok) {
+            try { secLog.log({ level: "info", kind: "password-change", ip: "-", route: "-", detail: "office password changed — store + local cache flushed", hint: "area 4 reads SECURE on this copy now; on a diskless host a custom password also needs ADMIN_HASH_OVERRIDE.", category: "api-auth", status: 200, source: "local" }); } catch {}
+            try { const p = secLog.writeLatestPdf({ latestOnly: true, quiet: true }); if (p && typeof p.catch === "function") p.catch(() => {}); } catch {}
+          } else {
+            /* Failed changes were invisible (note 454): the dashboard shows
+               the reason, but the terminal/monitoring never did — so "I
+               changed it but still WARNING" was undiagnosable. Log it. */
+            try { secLog.log({ level: "low", kind: "password-change", ip: "-", route: "-", detail: `office password change FAILED (${err || "denied"}) — nothing was changed`, hint: err === "need-2fa" ? "switch the authenticator app on first (Admin Security), then change the password again." : err === "bad-code" ? "the security answer/app code was wrong — retry with the current code." : err === "bad-password" ? "use at least 8 characters." : "sign in as the main admin on THIS copy first, then retry.", category: "api-auth", status: 200, source: "local" }); } catch {}
+          }
         }
       } catch {
         /* observation never breaks serving */

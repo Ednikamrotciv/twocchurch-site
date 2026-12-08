@@ -7503,6 +7503,24 @@ transform) and the pre-ship verifier (NNN + neighbors) holds.
 - live-offline: operational sleep, never an attack — log level medium → low (both emitters in security-log.mjs); report + status cap any live-offline incident at low and append "resolved: live back online afterwards" when a later live-online exists for the route, so the evidence line reads [LOW] resolved while area 3 shows online.
 - Verified: edited files parse; verifier OOO extended (live-offline low+resolved, area-4 names-the-copy).
 
+## 454. Failed changes leave a trace; the warning names the reason
+
+> "this is what i want, when the admin password is changed it is suppose to be secured instead of warning and make sure it is really secured and it shows in the report as secured"
+
+- The hole found: a password change the server REFUSED (no 2FA on, wrong answer/code, short password, not main admin) was invisible everywhere except the dashboard popup — terminal, monitoring and report never recorded it. So "I changed it but still WARNING" had no explanation. Now both servers log every refused setMainPassword with its reason (need-2fa/bad-code/bad-password/...) plus the exact fix, and successes still rebuild the monitoring PDF at once.
+- Area 4 reads THIS backend's own log: a WARNING with a recent FAILED attempt names the reason and fix ("Last change attempt on THIS backend FAILED 12 min ago (need-2fa): switch the authenticator app on first..."); a SUCCEEDED-but-no-hash case says the backend is running stale code or data/ is unwritable (restart + re-run). No attempt in the log + default everywhere = the change never reached this copy (wrong copy/dashboard talking to live) — the existing per-machine + set-admin-hash guidance covers that.
+- Nothing about the success path changed (verified end-to-end in 451/453): same-copy change → store+cache+flush+PDF at once → SECURE.
+- Verified: edited files parse; verifier OOO extended (failure-trace + diagnosis locks).
+
+## 453. The warning tells you the 1-minute fix (live change can't copy itself)
+
+> screenshot: "password changed on the LIVE site (generation 1) but THIS copy still uses the shipped default" + "fix any bug with deploy"
+
+- That row is the answer, not a bug: the password WAS changed — on the live site (generation 1). This office copy still uses the public default, and no code can pull the live password here, because the live site never reveals the hash (that is the security working, not a bug). Anyone reaching this office backend can still sign in with the shipped default — the WARNING is genuine.
+- The row now carries the fastest fix inline (no dashboard, no 2FA needed): on the office machine, `npm run set-admin-hash`, type the SAME password used on live, restart the backend, re-run the report → SECURE via the local cache file. Dashboard path unchanged.
+- Deploy audit (nothing broken found): render.yaml (resilient install, serve.mjs, /healthz, ADMIN_HASH_OVERRIDE documented), netlify.toml (resilient install, no-store on seed/version, SPA fallback), build-static fails LOUD on EMPTY_BAKE (intended — never ships an empty bake silently), auto-push judges the bake by artifact since 452.
+- Verified: edited files parse; verifier OOO lock extended (hint names set-admin-hash).
+
 ## 452. Scanner false-positive fixed; bake judged by artifact; password recovery path
 
 > "fix all this the admin password still says warning after changing the password, do i need to create a new hash, also fix this error in the attached [secret-scanner on wom.i18n.asklater] + auto-deploy could-not-bake (bake said it baked 1 section)"

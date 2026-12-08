@@ -439,6 +439,31 @@ export async function runSecurityChecks(rootDir) {
     let events = [];
     try { events = parseJsonl(await readFile(jsonlPath, "utf8")); } catch {}
     const probing = recentOnly(aggregateIncidents(events)).filter((i) => i.kind === "auth-probing" || i.kind === "privilege-escalation").length;
+    /* Change-attempt diagnosis (note 454): "I changed it but still WARNING"
+       means the change failed here (the reason is in the log since 454),
+       never reached this backend, or landed but left no hash on disk. Read
+       THIS backend's own log and say which — the events land in the same
+       file this check already reads. */
+    let attemptNote = "";
+    try {
+      let last = null;
+      for (const e of events) {
+        if (!e || e.kind !== "password-change") continue;
+        const t = Date.parse(e.ts) || 0;
+        if (!t) continue;
+        if (!last || t > last.t) last = { t, detail: String(e.detail || "") };
+      }
+      if (last && Date.now() - last.t < 24 * 60 * 60 * 1000) {
+        const mins = Math.max(1, Math.round((Date.now() - last.t) / 60000));
+        const ago = mins < 60 ? `${mins} min ago` : `${Math.round(mins / 60)} h ago`;
+        const reason = (/FAILED \(([^)]{1,40})\)/.exec(last.detail) || [])[1] || "";
+        if (/FAILED/.test(last.detail)) {
+          attemptNote = ` Last change attempt on THIS backend FAILED ${ago}${reason ? ` (${reason})` : ""}: ${reason === "need-2fa" ? "switch the authenticator app on first, then change the password again" : reason === "bad-code" ? "retry with the current security answer/app code" : reason === "bad-password" ? "use at least 8 characters" : "sign in as the main admin on THIS copy first, then retry"} — nothing was saved.`;
+        } else {
+          attemptNote = ` A change SUCCEEDED here ${ago} but no hash is on disk — this backend is running stale (pre-update) code or data/ is not writable: restart the backend and re-run.`;
+        }
+      }
+    } catch { attemptNote = ""; }
     if (!serverSrc || !hasSessionGate) {
       out.push(row(AREAS[3], "RED ALERT", "critical", true,
         "admin session gate not found in scripts/cms-server.js — sign-in checks may be bypassed",
@@ -453,12 +478,12 @@ export async function runSecurityChecks(rootDir) {
         "confirm 2FA is on (Admin Security); block repeat IPs at the host firewall if it continues. This red clears by itself within 24h of the last burst — a burst of your own mistyped logins while testing a new password can cause it."));
     } else if (!hasCustom && livePwgen !== null && livePwgen > storePwgen) {
       out.push(row(AREAS[3], "WARNING", "medium", false,
-        `server-side hash sign-in ${hasTotp ? "+ 2FA" : "(no 2FA found)"} ${hasConnLimit ? "+ per-connection/network throttles" : ""} — password changed on the LIVE site (generation ${livePwgen}) but THIS copy (${ROOT}) still uses the shipped default (generation ${storePwgen})`,
-        "passwords are per-machine: repeat the same change on this copy (Admin Security, needs 2FA), then re-run the report here — it turns SECURE at once, no restart needed."));
+        `server-side hash sign-in ${hasTotp ? "+ 2FA" : "(no 2FA found)"} ${hasConnLimit ? "+ per-connection/network throttles" : ""} — password changed on the LIVE site (generation ${livePwgen}) but THIS copy (${ROOT}) still uses the shipped default (generation ${storePwgen})${attemptNote}`,
+        "passwords are per-machine — the live change cannot copy itself here (the live site never reveals the hash; that is the security, not a bug). Fastest fix on this copy (1 minute, no dashboard needed): run `npm run set-admin-hash`, type the SAME password you use on live, restart the backend — or repeat the change in Admin Security (needs 2FA). Then re-run the report here — SECURE at once, no stale rows."));
     } else if (!hasCustom) {
       out.push(row(AREAS[3], "WARNING", "medium", false,
-        `server-side hash sign-in ${hasTotp ? "+ 2FA" : "(no 2FA found)"} ${hasConnLimit ? "+ per-connection/network throttles" : ""} — shipped default password active on THIS copy (${ROOT}); store: no custom, file: ${durableOk ? "present" : "missing"}, env: ${overrideOk ? "set" : "not set"}${livePwgen !== null ? `, live: generation ${livePwgen}` : ""}`,
-        "change it on this copy (Admin Security, needs 2FA), then re-run the report here — it turns SECURE at once, no restart needed. If you re-extracted updates into a fresh folder, data/ was left behind: extract over the existing folder instead, or change the password again here. Diskless hosts also set ADMIN_HASH_OVERRIDE so sleeps keep a custom password."));
+        `server-side hash sign-in ${hasTotp ? "+ 2FA" : "(no 2FA found)"} ${hasConnLimit ? "+ per-connection/network throttles" : ""} — shipped default password active on THIS copy (${ROOT}); store: no custom, file: ${durableOk ? "present" : "missing"}, env: ${overrideOk ? "set" : "not set"}${livePwgen !== null ? `, live: generation ${livePwgen}` : ""}${attemptNote}`,
+        "change it on this copy (Admin Security, needs 2FA), then re-run the report here — it turns SECURE at once, no restart needed. No dashboard at hand? `npm run set-admin-hash`, type a password, restart the backend — same result via the local cache file. If you re-extracted updates into a fresh folder, data/ was left behind: extract over the existing folder instead, or change the password again here. Diskless hosts also set ADMIN_HASH_OVERRIDE so sleeps keep a custom password."));
     } else {
       out.push(row(AREAS[3], "SECURE", "low", false,
         `server-side hash-only secrets ${hasTotp ? "+ 2FA" : ""} ${hasConnLimit ? "+ per-connection/network throttles" : ""} + custom password active${storeHasCustom ? " (live store)" : ""}${durableOk && !storeHasCustom ? " (local cache)" : ""}${overrideOk && !storeHasCustom && !durableOk ? " (env override)" : ""} — shipped default replaced`,
