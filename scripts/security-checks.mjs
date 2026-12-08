@@ -14,11 +14,8 @@
 //   - Real attacks / shield holes -> high/critical -> RED ALERT (red in the
 //     terminal, red in the PDF). These are the most serious problems.
 //   - Operational gaps that are NOT attacks (ephemeral disk, no snapshot yet,
-//     live box asleep) -> low/medium -> WARNING or NOTICE (yellow/green/grey,
-//     never red).
-//   - The shipped default password (note 449) is an operational NOTICE, never
-//     a vulnerability: low severity, grey, no WARNING — the office asked that
-//     the default not read as an attack or a gap.
+//     live box asleep, shipped default active) -> low/medium -> WARNING or
+//     NOTICE (yellow/green/grey, never red).
 //
 // Used by:
 //   - scripts/security-status.mjs  (terminal table on `npm run dev` via predev)
@@ -369,7 +366,7 @@ export async function runSecurityChecks(rootDir) {
        With none of them set the shipped ADMIN_HASH default signs the office
        in. The check reads all three, so it clears the moment the new
        password lands — the server flushes the store file + cache at once on
-       every change (note 448), so no stale rows after a change, no
+       every change (note 448), so no stale WARNING after a change, no
        restart needed. */
     let durableOk = false;
     try {
@@ -394,12 +391,11 @@ export async function runSecurityChecks(rootDir) {
       }
     } catch { storeHasCustom = false; }
     const hasCustom = overrideOk || durableOk || storeHasCustom;
-    /* Cross-machine detection (note 448 — passwords are per-machine; note 449:
-       the shipped default is an operational notice, never a vulnerability):
-       the public getContent answer carries the password generation number
+    /* Cross-machine detection (note 448 — passwords are per-machine): the
+       public getContent answer carries the password generation number
        (pwgen, no secret), so a change made on the LIVE site is visible here
        as livePwgen > office storePwgen. Best-effort short fetch — a sleeping
-       box simply yields null and the NOTICE below stays generic. */
+       box simply yields null and the WARNING below stays generic. */
     let livePwgen = null;
     try {
       let liveUrl = "";
@@ -412,7 +408,7 @@ export async function runSecurityChecks(rootDir) {
       if (liveUrl) {
         // Same public RPC the follow loop reads (POST, empty body): carries
         // pwgen (a number, no secret). Short leash — a sleeping box yields
-        // null and the NOTICE below stays generic.
+        // null and the WARNING below stays generic.
         let ctrl = null;
         let timer = 0;
         try {
@@ -453,16 +449,16 @@ export async function runSecurityChecks(rootDir) {
         "delete the .gitignore negation, unstage the file (auto-push does it), and rotate the office password."));
     } else if (probing >= 2) {
       out.push(row(AREAS[3], "RED ALERT", "high", true,
-        `password-guessing pace in the last 24h (${probing} probing incident(s)) — per-IP + per-connection throttles are holding`,
-        "confirm 2FA is on (Admin Security); block repeat IPs at the host firewall if it continues."));
+        `password-guessing pace in the last 24h (${probing} probing incident(s)) — per-IP + per-connection throttles are holding. Password state on THIS copy (${ROOT}): ${hasCustom ? "custom password ACTIVE — your change landed, this red is not about your password" : "shipped default (no custom: store: no, file: " + (durableOk ? "present" : "missing") + ", env: " + (overrideOk ? "set" : "not set") + ")"}`,
+        "confirm 2FA is on (Admin Security); block repeat IPs at the host firewall if it continues. This red clears by itself within 24h of the last burst — a burst of your own mistyped logins while testing a new password can cause it."));
     } else if (!hasCustom && livePwgen !== null && livePwgen > storePwgen) {
-      out.push(row(AREAS[3], "NOTICE", "low", false,
-        `server-side hash sign-in ${hasTotp ? "+ 2FA" : "(no 2FA found)"} ${hasConnLimit ? "+ per-connection/network throttles" : ""} — password changed on the LIVE site (generation ${livePwgen}) but THIS copy (${ROOT}) still uses the shipped default (generation ${storePwgen}); operational notice, not an attack`,
+      out.push(row(AREAS[3], "WARNING", "medium", false,
+        `server-side hash sign-in ${hasTotp ? "+ 2FA" : "(no 2FA found)"} ${hasConnLimit ? "+ per-connection/network throttles" : ""} — password changed on the LIVE site (generation ${livePwgen}) but THIS copy (${ROOT}) still uses the shipped default (generation ${storePwgen})`,
         "passwords are per-machine: repeat the same change on this copy (Admin Security, needs 2FA), then re-run the report here — it turns SECURE at once, no restart needed."));
     } else if (!hasCustom) {
-      out.push(row(AREAS[3], "NOTICE", "low", false,
-        `server-side hash sign-in ${hasTotp ? "+ 2FA" : "(no 2FA found)"} ${hasConnLimit ? "+ per-connection/network throttles" : ""} — shipped default password active on THIS copy (${ROOT}); operational notice, not an attack. store: no custom, file: ${durableOk ? "present" : "missing"}, env: ${overrideOk ? "set" : "not set"}${livePwgen !== null ? `, live: generation ${livePwgen}` : ""}`,
-        "change it on this copy (Admin Security, needs 2FA) any time you want — it turns SECURE at once, no restart needed. If you re-extracted updates into a fresh folder, data/ was left behind: extract over the existing folder instead, or change the password again here. Diskless hosts also set ADMIN_HASH_OVERRIDE so sleeps keep a custom password."));
+      out.push(row(AREAS[3], "WARNING", "medium", false,
+        `server-side hash sign-in ${hasTotp ? "+ 2FA" : "(no 2FA found)"} ${hasConnLimit ? "+ per-connection/network throttles" : ""} — shipped default password active on THIS copy (${ROOT}); store: no custom, file: ${durableOk ? "present" : "missing"}, env: ${overrideOk ? "set" : "not set"}${livePwgen !== null ? `, live: generation ${livePwgen}` : ""}`,
+        "change it on this copy (Admin Security, needs 2FA), then re-run the report here — it turns SECURE at once, no restart needed. If you re-extracted updates into a fresh folder, data/ was left behind: extract over the existing folder instead, or change the password again here. Diskless hosts also set ADMIN_HASH_OVERRIDE so sleeps keep a custom password."));
     } else {
       out.push(row(AREAS[3], "SECURE", "low", false,
         `server-side hash-only secrets ${hasTotp ? "+ 2FA" : ""} ${hasConnLimit ? "+ per-connection/network throttles" : ""} + custom password active${storeHasCustom ? " (live store)" : ""}${durableOk && !storeHasCustom ? " (local cache)" : ""}${overrideOk && !storeHasCustom && !durableOk ? " (env override)" : ""} — shipped default replaced`,

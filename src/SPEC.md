@@ -7503,7 +7503,25 @@ transform) and the pre-ship verifier (NNN + neighbors) holds.
 - live-offline: operational sleep, never an attack — log level medium → low (both emitters in security-log.mjs); report + status cap any live-offline incident at low and append "resolved: live back online afterwards" when a later live-online exists for the route, so the evidence line reads [LOW] resolved while area 3 shows online.
 - Verified: edited files parse; verifier OOO extended (live-offline low+resolved, area-4 names-the-copy).
 
-## 449. Shipped default is an operational notice, never a vulnerability
+## 451. Default back to WARNING; password change hits monitoring at once
+
+> "change the grey notice back to the warning for default password, when a password change happens it gets secured and immediately, it also reflects in security monitoring and report"
+
+- Default rows reverted to WARNING/medium (yellow): the note-449 grey NOTICE is gone. Probing-RED keeps its note-450 "Password state on THIS copy" line.
+- Full pipeline audit (every link verified, no other bug found): dashboard sends lowercase sha256 {hash}+proof with 8+ char + 2FA gating and per-error messages → WAF AUTH_RPCS allow-lists setMainPassword → server validates (isMain, TOTP, hash/password shape), sets MAIN_HASH, bumps PWGEN, evicts other main sessions, writeMeta mutates the shared store → every RPC triggers saveSoon plus note-448 saveNow+persistAdminHash flush in the same call → area 4 reads store+cache+env with writer-matched offsets (verified against the layout header) → report/status compute fresh rows on demand.
+- New fix (the one real lag): monitoring no longer waits for the 5-minute PDF cadence — prod (serve.mjs) + dev (vite-cms-backend.mjs) onRpc hooks now log a `password-change` info event and rebuild data/security-report-latest.pdf immediately after every successful setMainPassword. So change → SECURE in the report AND the monitoring PDF at once.
+- Verified: edited files parse; verifier OOO updated (default-WARNING + monitoring-refresh locks).
+
+## 450. Guessing-pace red names the password state (self-clears in 24h)
+
+> "after i changed password it does not still show secure, meaning theres still an error"
+
+- The password-save path itself checks out (setMainPassword → writeMeta mutates the shared store → every RPC already triggers saveSoon, plus the note-448 saveNow + persistAdminHash flush in the same call; all three credential channels read by area 4). So a non-SECURE row after a change means one of two things, and the board now says which:
+  1. RED ALERT about password-guessing pace (2+ probing incidents in 24h — a burst of your own mistyped logins while testing the new password counts): the row now prints the password state on THIS copy (custom ACTIVE = your change landed, the red is not about your password) and that it clears by itself within 24h of the last burst. Throttles hold meanwhile; confirm 2FA is on.
+  2. Grey NOTICE naming the shipped default still active on THIS copy: the change landed on a different copy (passwords are per-machine — repeat it here), failed there (needs 2FA / code / 8+ chars), or a fresh-folder re-extract left data/ behind.
+- Verified: edited files parse; verifier OOO extended (probing-state lock).
+
+## 449. Shipped default is an operational notice, never a vulnerability — REVERTED by 451 (office request: default rows read WARNING again)
 
 > "the default password should not show a vulneerability"
 

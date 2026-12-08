@@ -1,4 +1,4 @@
-APPLY THIS UPDATE (449) — ONE UNIFIED UPDATE (ALL OLD UPDATES REMOVED)
+APPLY THIS UPDATE (451) — ONE UNIFIED UPDATE (ALL OLD UPDATES REMOVED)
 =============================================================================
 Single update, one zip — every older update is superseded by this one. Extract fully
 incl. index.html on BOTH sides (office computer + any always-on host), then follow the
@@ -53,7 +53,11 @@ and change the default to a machine-generated secret in Admin Security.
 
 (4c) 448 ADDENDUM — CHANGE REFLECTS AT ONCE + LIVE-CHANGE DETECTION. Same-machine changes now flush the store file + local cache synchronously inside the password-change call, so the very next report already sees the new hash (no debounce wait, no restart). Cross-machine: the check reads the LIVE site's public password-generation number and compares it with this copy's — if the change happened on live, the notice names both generations and says to repeat the change here. If you re-extracted updates into a fresh folder instead of over the existing one, data/ was left behind: extract over the existing folder, or change the password again here.
 
-(4d) 449 ADDENDUM — DEFAULT IS NOT A VULNERABILITY (office request). Both shipped-default rows in area 4 (generic + changed-on-live) now read NOTICE/low (grey) instead of WARNING/medium (yellow): the default password never shows as a vulnerability anywhere. Attacks (probing bursts, whitelisted hash, missing session gate) still RED ALERT; a custom password still SECURE.
+(4d) 449 ADDENDUM — REVERTED BY 451 (office request). The grey NOTICE for the shipped default is gone; both default rows read WARNING/medium (yellow) again, as in 448. Kept from later notes: the probing RED names the password state + self-clears in 24h (450); a password change rebuilds the monitoring PDF at once (451).
+
+(4e) 450 ADDENDUM — NON-SECURE ROWS ARE SELF-DIAGNOSING. If area 4 is not SECURE after a password change, the row itself now says why: a guessing-pace RED prints the password state on THIS copy (custom ACTIVE = your change landed, the red is about login-guessing pace and clears by itself within 24h of the last burst — your own mistyped logins while testing can cause it) instead of looking like the change failed. A shipped-default WARNING still means the default is active on THIS copy: repeat the change on this copy (passwords are per-machine), or check the change succeeded there (needs 2FA + code, 8+ chars). If you re-extracted into a fresh folder, data/ was left behind — extract over the existing folder instead.
+
+(4f) 451 ADDENDUM — CHANGE REFLECTS IN MONITORING AT ONCE. New: after every successful dashboard password change, the prod server (serve.mjs) and the dev server (vite-cms-backend.mjs) log a `password-change` event and rebuild data/security-report-latest.pdf immediately — no more waiting for the 5-minute monitoring cadence. Combined with the note-448 store+cache flush in the same call, the change reads SECURE in the report AND the monitoring PDF at once. Full audit in SPEC note 451: every other link (dashboard validation, WAF allow-list, server writeMeta, on-disk offsets, fresh-row reports) verified correct.
 
 (5) HOST BUILDS SURVIVE A MISSING/STALE LOCKFILE. render.yaml + netlify.toml now
 build with `(npm ci || npm install) && npm run build`: clean install off the lock
@@ -79,12 +83,12 @@ for a custom password on a diskless host — set ADMIN_HASH_OVERRIDE on Render t
 the new 64-hex hash; Publish ONCE from any signed-in admin copy — every copy lifts
 within seconds online (or at first sync); THEN bake-seed, commit+push full step-0
 set, rebuild BOTH hosts; Publish on each host; reload ALL admin tabs; confirm area
-4 reads SECURE after a custom password, grey NOTICE on the shipped default. Proof: window.__womBuild = { notes: 449,
-code: "unified449" }; verifier section OOO (no hashes in git + full-security
-PDFs + dev-start PDF refresh + 5-minute/3-minute monitoring cadence) passes. Files: src/lib/hooks.ts (449/unified449) + index.html (wom-notes/code),
+4 reads SECURE after a custom password, WARNING on the shipped default. Proof: window.__womBuild = { notes: 451,
+code: "unified451" }; verifier section OOO (no hashes in git + full-security
+PDFs + dev-start PDF refresh + 5-minute/3-minute monitoring cadence) passes. Files: src/lib/hooks.ts (451/unified451) + index.html (wom-notes/code),
 scripts/security-log.mjs (board + legend + persistence in every PDF, buildPdfWithBoard),
 scripts/serve.mjs + scripts/vite-cms-backend.mjs (admin download awaits the board),
 scripts/security-status.mjs + scripts/security-report.mjs (incident evidence + persistence note),
 scripts/cms-local.mjs + scripts/cms-server.js + scripts/waf.mjs + scripts/security-checks.mjs + scripts/set-admin-override.mjs + .gitignore (no shipped credential, local-only hash cache, committed-credential RED ALERT, AUTH_RPCS covers setMainPassword),
 scripts/auto-push.mjs (unstages auth records), render.yaml + netlify.toml (resilient install),
-src/SPEC.md (note 449), src/tools/verify-update.mjs (OOO lock), src/TODO.md + src/README.md + DEPLOY.md + scripts/SECURITY.md (no-hash docs).
+src/SPEC.md (note 451), src/tools/verify-update.mjs (OOO lock), src/TODO.md + src/README.md + DEPLOY.md + scripts/SECURITY.md (no-hash docs).

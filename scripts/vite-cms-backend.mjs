@@ -283,6 +283,14 @@ export function cmsBackend() {
               if (em) err = em[1];
               devRpcAnomaly({ connId: id, rpc: m, ok, err });
               if (m === "publish" && ok && publishWatch) publishWatch.noteOfficePublish();
+              /* Password change reflects in monitoring at once (note 451):
+                 the store + cache flush already landed inside cms-local, so
+                 log the change and rebuild the latest monitoring PDF now
+                 instead of waiting for the 5-minute cadence. Best-effort. */
+              if (m === "setMainPassword" && ok && secLog) {
+                try { secLog.log({ level: "info", kind: "password-change", ip: "-", route: "-", detail: "office password changed (dev) — store + local cache flushed", hint: "area 4 reads SECURE on this copy now.", category: "api-auth", status: 200, source: "local" }); } catch {}
+                try { const p = secLog.writeLatestPdf({ latestOnly: true, quiet: true }); if (p && typeof p.catch === "function") p.catch(() => {}); } catch {}
+              }
             } catch {}
           },
         }
