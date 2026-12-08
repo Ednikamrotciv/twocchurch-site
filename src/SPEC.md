@@ -7503,6 +7503,15 @@ transform) and the pre-ship verifier (NNN + neighbors) holds.
 - live-offline: operational sleep, never an attack — log level medium → low (both emitters in security-log.mjs); report + status cap any live-offline incident at low and append "resolved: live back online afterwards" when a later live-online exists for the route, so the evidence line reads [LOW] resolved while area 3 shows online.
 - Verified: edited files parse; verifier OOO extended (live-offline low+resolved, area-4 names-the-copy).
 
+## 452. Scanner false-positive fixed; bake judged by artifact; password recovery path
+
+> "fix all this the admin password still says warning after changing the password, do i need to create a new hash, also fix this error in the attached [secret-scanner on wom.i18n.asklater] + auto-deploy could-not-bake (bake said it baked 1 section)"
+
+- Password question first: NO new hash needed — a dashboard change (Admin Security, needs 2FA) writes the store + local cache + flushes at once automatically. The screenshot's row proves nothing landed on THAT copy (store: no custom, file missing, env unset), so: apply the update, dev:fresh + restart, change the password on the OFFICE dashboard (same folder the report runs in — passwords are per-machine; a change on the live site never clears the office row), re-run the report → SECURE. Manual fallback (unchanged): `npm run set-admin-hash`, type the password, restart the backend — boot imports data/admin-hash.json into the server, so the row reads SECURE via the file channel.
+- Scanner false positive: `wom.i18n.asklater` / `wom.i18n.choice` are localStorage names, not secrets — but `ASK_LATER_KEY = "..."` trips generic-api-key rules. Both keys are now built with `["wom","i18n",...].join(".")` (identical values, zero behavior change). Same recipe applies if the scanner ever flags another storage key.
+- Bake false-failure: the bake WROTE fresh words ("baked 1 sections") yet auto-push called it failed — exit code judged, artifact ignored. Two fixes: (1) bake-seed CLI now exits 0 explicitly after its work is on disk (a finished-but-lingering process used to read as a failed bake); (2) auto-push now judges by the artifact — if seed.json is fresh after the run, the words ride out even on a nonzero exit (said loudly); only a bake that wrote nothing retries later, and its warning now names the exit code/signal plus the log TAIL (the failure is at the end, not in the head lines).
+- Verified: edited files parse; verifier OOO extended (no-literal-keys, bake-exit, artifact locks); old "bake failure says why" lock still holds ("bake said:" kept).
+
 ## 451. Default back to WARNING; password change hits monitoring at once
 
 > "change the grey notice back to the warning for default password, when a password change happens it gets secured and immediately, it also reflects in security monitoring and report"

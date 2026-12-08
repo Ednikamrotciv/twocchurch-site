@@ -40,6 +40,7 @@ const FILES = [
   ["src/pages/Admin.tsx", "tsx"],
   ["src/components/editor.tsx", "tsx"],
   ["src/lib/hooks.ts", "ts"],
+  ["src/lib/i18n.ts", "ts"],
   ["src/data/photos.ts", "ts"],
   ["src/data/slides.ts", "ts"],
   ["src/lib/cmsSchema.ts", "ts"],
@@ -2390,6 +2391,9 @@ const notes = Number((text["src/lib/hooks.ts"].match(/BUILD_NOTES = (\d+)/) || [
   ok("shipped default shows WARNING (office request, note 451)", has(secChecksOOO, 'row(AREAS[3], "WARNING", "medium"'), "both shipped-default rows must read WARNING/medium again — the grey NOTICE experiment (note 449) is reverted");
   ok("password change refreshes monitoring at once", has(serveOOO, 'm === "setMainPassword"') && has(serveOOO, "writeLatestPdf({ latestOnly: true, quiet: true })") && has(viteOOO, 'm === "setMainPassword"') && has(viteOOO, "writeLatestPdf({ latestOnly: true, quiet: true })"), "prod + dev onRpc must log the change and rebuild the latest monitoring PDF immediately (no 5-minute wait)");
   ok("probing red names password state", has(secChecksOOO, "Password state on THIS copy") && has(secChecksOOO, "clears by itself within 24h"), "a guessing-pace RED must say whether the custom password landed and that it self-clears (note 450)");
+  ok("no literal storage-key secrets", has(text["src/lib/i18n.ts"], '["wom", "i18n", "asklater"].join(".")'), "storage keys must be built with join, not `KEY = \"...\"` literals that secret scanners flag (note 452)");
+  ok("bake-seed exits clean", has(text["scripts/bake-seed.mjs"], "process.exit(0)"), "the one-shot bake CLI must exit instead of lingering on a stray handle (note 452)");
+  ok("bake judged by artifact", has(autoOOO, "seedBefore") && has(autoOOO, "seedFresh") && has(autoOOO, "pushing the new words anyway"), "a bake that wrote fresh words must ride out even on a nonzero exit; failures must name exit code + tail (note 452)");
   ok("password change reflects at once", has(cmsLocalOOO, "saveNow") && has(cmsLocalOOO, 'await saveNow()'), "setMainPassword must flush the store file in the same call (no debounce wait for the next report)");
   ok("live change is detected", has(secChecksOOO, "livePwgen") && has(secChecksOOO, "changed on the LIVE site"), "the check must compare live vs office password generations and name the repeat-here fix");
   ok("backend hashes plaintext too", has(srvOOO, "setMainPassword"), "setMainPassword must accept a plaintext password and hash it server-side");

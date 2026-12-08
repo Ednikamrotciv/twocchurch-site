@@ -169,6 +169,13 @@ if (process.argv[1] && process.argv[1].endsWith("bake-seed.mjs")) {
      what broke and keep the previous seed — never wipe it on the way out. */
   try {
     await bakeSeed(process.cwd());
+    /* One-shot CLI (note 452): the work above is done and the artifact is on
+       disk — exit now instead of lingering on a stray handle. A pending
+       debounced store write-back (getContent's undo-expiry bookkeeping) is
+       safely recomputed by the next serving process. Without this, a process
+       that finishes its work but never exits looks exactly like a failed
+       bake to auto-push (which judges by exit code). */
+    process.exit(0);
   } catch (err) {
     console.error("bake-seed failed:", err?.message || err);
     console.error("fix it, then run `npm run bake-seed` again — the previous seed.json was kept.");

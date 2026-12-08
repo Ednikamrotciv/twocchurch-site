@@ -1,4 +1,4 @@
-APPLY THIS UPDATE (451) — ONE UNIFIED UPDATE (ALL OLD UPDATES REMOVED)
+APPLY THIS UPDATE (452) — ONE UNIFIED UPDATE (ALL OLD UPDATES REMOVED)
 =============================================================================
 Single update, one zip — every older update is superseded by this one. Extract fully
 incl. index.html on BOTH sides (office computer + any always-on host), then follow the
@@ -59,6 +59,8 @@ and change the default to a machine-generated secret in Admin Security.
 
 (4f) 451 ADDENDUM — CHANGE REFLECTS IN MONITORING AT ONCE. New: after every successful dashboard password change, the prod server (serve.mjs) and the dev server (vite-cms-backend.mjs) log a `password-change` event and rebuild data/security-report-latest.pdf immediately — no more waiting for the 5-minute monitoring cadence. Combined with the note-448 store+cache flush in the same call, the change reads SECURE in the report AND the monitoring PDF at once. Full audit in SPEC note 451: every other link (dashboard validation, WAF allow-list, server writeMeta, on-disk offsets, fresh-row reports) verified correct.
 
+(4g) 452 ADDENDUM — PASSWORD STILL WARNING? READ THIS. No new hash needed: the dashboard change is fully automatic. Your row said store: no custom + file missing + env unset = nothing landed on THAT copy. Apply the update, `npm run dev:fresh` + restart the backend, change the password on the OFFICE dashboard (the same folder the report runs in — C:\Users\USER\church-site; a change on the live site never clears the office row), re-run `npm run security:report` → SECURE. Fallback: `npm run set-admin-hash`, type the password, restart — boot imports the cache file, row reads SECURE. Also in this update: the secret-scanner false positive on the i18n storage keys is gone (keys built with join, same values), and auto-deploy no longer calls a successful bake failed — a bake that wrote fresh words rides out even on a nonzero exit, and real failures name the exit code/signal + log tail.
+
 (5) HOST BUILDS SURVIVE A MISSING/STALE LOCKFILE. render.yaml + netlify.toml now
 build with `(npm ci || npm install) && npm run build`: clean install off the lock
 when it matches, fresh resolve otherwise. Update zips never carry
@@ -83,12 +85,12 @@ for a custom password on a diskless host — set ADMIN_HASH_OVERRIDE on Render t
 the new 64-hex hash; Publish ONCE from any signed-in admin copy — every copy lifts
 within seconds online (or at first sync); THEN bake-seed, commit+push full step-0
 set, rebuild BOTH hosts; Publish on each host; reload ALL admin tabs; confirm area
-4 reads SECURE after a custom password, WARNING on the shipped default. Proof: window.__womBuild = { notes: 451,
-code: "unified451" }; verifier section OOO (no hashes in git + full-security
-PDFs + dev-start PDF refresh + 5-minute/3-minute monitoring cadence) passes. Files: src/lib/hooks.ts (451/unified451) + index.html (wom-notes/code),
+4 reads SECURE after a custom password, WARNING on the shipped default. Proof: window.__womBuild = { notes: 452,
+code: "unified452" }; verifier section OOO (no hashes in git + full-security
+PDFs + dev-start PDF refresh + 5-minute/3-minute monitoring cadence) passes. Files: src/lib/hooks.ts (452/unified452) + index.html (wom-notes/code),
 scripts/security-log.mjs (board + legend + persistence in every PDF, buildPdfWithBoard),
 scripts/serve.mjs + scripts/vite-cms-backend.mjs (admin download awaits the board),
 scripts/security-status.mjs + scripts/security-report.mjs (incident evidence + persistence note),
 scripts/cms-local.mjs + scripts/cms-server.js + scripts/waf.mjs + scripts/security-checks.mjs + scripts/set-admin-override.mjs + .gitignore (no shipped credential, local-only hash cache, committed-credential RED ALERT, AUTH_RPCS covers setMainPassword),
 scripts/auto-push.mjs (unstages auth records), render.yaml + netlify.toml (resilient install),
-src/SPEC.md (note 451), src/tools/verify-update.mjs (OOO lock), src/TODO.md + src/README.md + DEPLOY.md + scripts/SECURITY.md (no-hash docs).
+src/SPEC.md (note 452), src/tools/verify-update.mjs (OOO lock), src/TODO.md + src/README.md + DEPLOY.md + scripts/SECURITY.md (no-hash docs).
