@@ -7386,6 +7386,14 @@ transform) and the pre-ship verifier (NNN + neighbors) holds.
   (it lives in `scripts/cms-server.js`; dashboard change is the way), and no
   pre-ship coverage for the durable password or the PDF board — section OOO in
   `src/tools/verify-update.mjs` locks both.
+- The attached copy exposed one more gap: `writeLiveCache` in
+  `security-checks.mjs` called `writeFile` without importing it (a fixed_11
+  perf addition; the attached tree predates it), so on any linked copy area 3
+  fell into "availability check skipped" on every boot/report/status — the
+  board and every PDF silently lost the production-backend verdict. Fixed by
+  adding the import; OOO now locks it. The full `security:report` flow was
+  executed end to end against the real code (stub fs) — board, counts,
+  persistence line and two valid PDFs confirmed.
 - Verified: all touched scripts transpile (esbuild-wasm); PDF harness 9/9
   (valid %PDF/xref/trailer, board + evidence + legend + persistence present,
   empty-log stays honest); pre-ship verifier OOO green.

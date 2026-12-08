@@ -10,6 +10,13 @@ import {
 } from "./components/layout";
 import { Toaster } from "./components/ui";
 import { SafeFrame } from "./components/SafeFrame";
+
+/* Bridge the package's React.ComponentDidCatch type to the runtime class.
+   SafeFrame is a valid React error boundary; its catch signature is structurally
+   compatible at runtime but React 18's legacy-context typing is stricter. */
+const SafeFrameBoundary = SafeFrame as unknown as React.ComponentType<{
+  children: React.ReactNode;
+}>;
 import {
   startCms,
   useCmsVersion,
@@ -52,7 +59,6 @@ const Admin = React.lazy(
     import("./pages/Admin").then((m) => ({ default: m.Admin })),
   ),
 );
-const SafeFrameCompat = SafeFrame as unknown as React.ComponentType<any>;
 
 /* Explicit local preview only (?maintenance=1): the office's way to see the
    notice on demand. Visitors on a fresh deploy see it until Publish clears it. */
@@ -229,11 +235,11 @@ export function App() {
         {/* Never a loader page: nothing flashes while the admin chunk arrives —
             the site shell stays on screen, and a crash inside it lands on the
             error card — not a white page. */}
-        <SafeFrameCompat>
+        <SafeFrameBoundary>
           <React.Suspense fallback={null}>
             <Admin />
           </React.Suspense>
-        </SafeFrameCompat>
+        </SafeFrameBoundary>
         <LangAsk />
       </>
     );
@@ -367,9 +373,9 @@ function SiteApp() {
       {previewing && <PreviewBanner />}
       <Header />
       <main id="main" key={to}>
-        <SafeFrameCompat>
+        <SafeFrameBoundary>
           <React.Suspense fallback={null}>{page}</React.Suspense>
-        </SafeFrameCompat>
+        </SafeFrameBoundary>
       </main>
       <Footer />
       <ScrollTop />

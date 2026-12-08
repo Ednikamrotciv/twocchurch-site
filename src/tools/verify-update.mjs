@@ -2371,6 +2371,7 @@ const notes = Number((text["src/lib/hooks.ts"].match(/BUILD_NOTES = (\d+)/) || [
   const secLogOOO = text["scripts/security-log.mjs"];
   const secStatusOOO = text["scripts/security-status.mjs"];
   const secReportOOO = text["scripts/security-report.mjs"];
+  const secChecksOOO = text["scripts/security-checks.mjs"];
   const wafOOO = text["scripts/waf.mjs"];
   const cmsLocalOOO = text["scripts/cms-local.mjs"];
   const srvOOO = text["scripts/cms-server.js"];
@@ -2387,5 +2388,6 @@ const notes = Number((text["src/lib/hooks.ts"].match(/BUILD_NOTES = (\d+)/) || [
   ok("admin download carries the board", has(secLogOOO, "buildPdfWithBoard") && has(serveOOO, "buildPdfWithBoard ? await secLog.buildPdfWithBoard()") && has(viteOOO, "buildPdfWithBoard"), "the /__security/report.pdf doors must await the board PDF with sync fallback");
   ok("status refresh keeps incident evidence", has(secStatusOOO, "uniqueIncidentList") && !has(secStatusOOO, ", null, rows)"), "the on-disk PDF must aggregate incidents, never pass null");
   ok("report refresh keeps persistence note", has(secReportOOO, "persistNote"), "security:report must pass PERSISTENT/EPHEMERAL into the PDF");
+  ok("area-3 cache can persist", has(secChecksOOO, "readdir, writeFile"), "the live-cache write must be imported or availability stays \"skipped\"");
   return out.join("\n");
 }

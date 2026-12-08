@@ -21,7 +21,7 @@
 //   - scripts/security-status.mjs  (terminal table on `npm run dev` via predev)
 //   - scripts/security-report.mjs  (same table + PDF section)
 //   - scripts/vite-cms-backend.mjs + scripts/serve.mjs (boot line, info only)
-import { readFile, stat, mkdir, readdir } from "node:fs/promises";
+import { readFile, stat, mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 export const AREAS = [
