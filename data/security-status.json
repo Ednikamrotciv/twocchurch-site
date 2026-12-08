@@ -1,12 +1,12 @@
 {
-  "at": "2026-12-08T21:30:17.902Z",
+  "at": "2026-12-08T21:30:54.538Z",
   "rows": [
     {
       "area": "Security event monitoring",
       "status": "SECURE",
       "severity": "low",
       "attack": false,
-      "detail": "live terminal log active; 2 raw events on disk at C:\\Users\\USER\\church-site\\data\\security-events.jsonl",
+      "detail": "live terminal log active; 4 raw events on disk at C:\\Users\\USER\\church-site\\data\\security-events.jsonl",
       "hint": "watch [SEC] lines; unique incidents auto-write data/security-report-latest.pdf."
     },
     {
@@ -43,11 +43,11 @@
     },
     {
       "area": "Persistent storage and backups",
-      "status": "WARNING",
+      "status": "SECURE",
       "severity": "low",
       "attack": false,
-      "detail": "published store present, no snapshots yet",
-      "hint": "run npm run backup; boot auto-snapshots from now on (keeps 10)."
+      "detail": "1 snapshot(s) kept, newest 20261208-223020; evidence PERSISTENT",
+      "hint": "tools Backup/Restore + Publish is the way back; uploads manifest recorded per snapshot."
     },
     {
       "area": "Protection against common web attacks",
