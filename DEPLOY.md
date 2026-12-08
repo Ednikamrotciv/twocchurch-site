@@ -164,21 +164,25 @@ A Render Web Service works as the always-on backend:
   one the worst a restart does is return to the last deploy, never to empty.
   Either way, keep taking Tools backups: they are the way back if words are
   ever deleted by hand.
-- Administrator *accounts* need the disk (note 433): the main-password change,
-  sub-admins, invites and two-factor live in `data/cms-state.bin` beside the
-  words, so on a diskless service every sleep/restart keeps the words but
-  returns sign-in to the shipped default password and forgets sub-admins —
-  nobody is locked out (the default password still works), but the office
-  signs sub-admins up again. Mount a persistent disk at `data` to keep
-  accounts across sleeps exactly like words. Either way a code deploy never
-  resets accounts: clean deploys clear words only, never the roster.
-- **Without a disk, keep the office password anyway:** set
-  `ADMIN_HASH_OVERRIDE` in the Render dashboard (Service → Environment) to
-  the 64-hex SHA-256 of the office password (compute locally with
-  `node -e "console.log(require('crypto').createHash('sha256').update('YOUR-PASSWORD','utf8').digest('hex'))"` —
-  never commit the password or the hash to git). Diskless sleeps then keep
-  the real password instead of falling back to the shipped default.
-  With a disk mounted at `data`, this is unnecessary.
+- Administrator *accounts* partly need the disk (note 433): sub-admins, invites
+  and two-factor live in `data/cms-state.bin` beside the words, so on a
+  diskless service every sleep/restart keeps the words but forgets sub-admins —
+  nobody is locked out (the office password still works), but the office
+  signs sub-admins up again. The main office password itself is durable
+  without a disk (see next bullet: it rides git in `data/admin-hash.json`).
+  Mount a persistent disk at `data` to keep every account across sleeps exactly
+  like words. Either way a code deploy never resets accounts: clean deploys
+  clear words only, never the roster.
+- **Without a disk, the office password keeps itself:** change it once from the
+  dashboard (Admin → Tools → *Office password*) and the backend hashes it,
+  saves the hash to `data/admin-hash.json`, and pushes that file with the repo
+  on the next auto-deploy — every future deployment and restart reads the same
+  hash back automatically. Nobody generates hashes by hand and nobody edits
+  Render environment variables. (The `ADMIN_HASH_OVERRIDE` variable stays as a
+  legacy manual fallback: if set to a 64-hex SHA-256 it still works, but the
+  dashboard-saved file wins over it.)
+  With a disk mounted at `data/`, this is unnecessary (the store itself
+  persists) — but harmless.
 - **Security evidence without a disk is ephemeral:** `data/security-events.jsonl`
   and the PDFs live on the local disk, which Render wipes on sleep/restart
   unless a disk is mounted. The server logs this at boot and

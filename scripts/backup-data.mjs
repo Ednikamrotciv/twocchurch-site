@@ -79,18 +79,31 @@ async function backupShas(dir, names) {
 }
 
 async function uploadsManifest(rootDir) {
+  /* Perf: sizes come from stat (instant), NOT from reading bytes. Hashes are
+     computed only for files up to 4 MB — reading a 100 MB video into memory
+     on every boot/backup just to fingerprint them is what made startup crawl
+     on media-heavy office disks. Large files still record name+bytes (so a
+     restore names what's missing); their sha is null and restore validates
+     them by magic bytes instead (see restoreBytesOk), exactly like old
+     snapshots without shas. */
+  const HASH_MAX_BYTES = 4 * 1024 * 1024;
   let uploads = [];
   try {
+    const { stat } = await import("node:fs/promises");
     const files = await readdir(path.join(rootDir, "data", "uploads"));
     for (const f of files) {
       try {
         if (f.includes("..") || f.includes("/") || f.includes("\\")) continue;
-        const bytes = await readFile(path.join(rootDir, "data", "uploads", f));
-        /* A sha per file (note: restore repair): a later restore can tell a
-           truncated/corrupt survivor apart from the bytes that were backed up,
-           not just present from absent. Old snapshots without shas still
-           restore — they validate by magic bytes instead. */
-        uploads.push({ name: f, bytes: bytes.length, sha: hash(bytes) });
+        const full = path.join(rootDir, "data", "uploads", f);
+        const st = await stat(full).catch(() => null);
+        if (!st || !st.isFile()) continue;
+        let sha = null;
+        if (st.size <= HASH_MAX_BYTES) {
+          try {
+            sha = hash(await readFile(full));
+          } catch { sha = null; }
+        }
+        uploads.push({ name: f, bytes: st.size, ...(sha ? { sha } : {}) });
       } catch { /* a directory, or vanished mid-listing */ }
     }
   } catch { /* no uploads yet */ }
@@ -159,6 +172,15 @@ function restoreBytesOk(name, buf) {
    to read as "present" forever) and takes the bad bytes out of serving.
    Nothing is ever deleted: the trash keeps them for 72h like any removal. */
 async function repairUploadsOnDisk(rootDir, meta) {
+  /* Perf: the old loop readFile()'d EVERY upload fully (hash compared each
+     one) — on a media-heavy disk a restore scanned hundreds of MB before
+     answering. Now: stat first, full read + sha only for files up to 4 MB
+     (the corruption check that needs whole bytes); larger files are validated
+     by a 64 KB prefix read (every magic-byte rule is header-based), and sha
+     comparison is skipped when the manifest carries no sha or the file is
+     big. Quarantine behavior is unchanged. */
+  const HASH_MAX_BYTES = 4 * 1024 * 1024;
+  const PREFIX_BYTES = 64 * 1024;
   const missingUploads = [];
   const quarantined = [];
   const dataDir = path.join(rootDir, "data", "uploads");
@@ -173,15 +195,49 @@ async function repairUploadsOnDisk(rootDir, meta) {
       if (u && u.name) manifest.set(u.name, u);
     }
   } catch {}
+  const { open } = await import("node:fs/promises");
+  async function readPrefix(full, n) {
+    let fh = null;
+    try {
+      fh = await open(full, "r");
+      const buf = Buffer.alloc(Math.min(n, Math.max(1, (await fh.stat()).size)));
+      if (!buf.length) return buf;
+      const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+      return buf.subarray(0, bytesRead);
+    } catch {
+      return null;
+    } finally {
+      try { if (fh) await fh.close(); } catch {}
+    }
+  }
   for (const f of disk) {
     try {
       if (!f || f.includes("..") || f.includes("/") || f.includes("\\")) continue;
       const full = path.join(dataDir, f);
-      const bytes = await readFile(full).catch(() => null);
-      if (!bytes) continue;
+      let st = null;
+      try {
+        const { stat } = await import("node:fs/promises");
+        st = await stat(full);
+      } catch { st = null; }
+      if (!st || !st.isFile()) continue;
       const entry = manifest.get(f);
-      const shaMismatch = !!(entry && entry.sha && hash(bytes) !== entry.sha);
-      if (!shaMismatch && restoreBytesOk(f, bytes)) continue;
+      let okBytes = false;
+      /* Byte-count check first (free): a truncated or padded survivor fails
+         here without reading anything — manifests always record bytes. */
+      const sizeMismatch = !!(entry && typeof entry.bytes === "number" && entry.bytes >= 0 && st.size !== entry.bytes);
+      if (!sizeMismatch) {
+      if (st.size <= HASH_MAX_BYTES) {
+        const bytes = await readFile(full).catch(() => null);
+        if (!bytes) continue;
+        const shaMismatch = !!(entry && entry.sha && hash(bytes) !== entry.sha);
+        if (!shaMismatch && restoreBytesOk(f, bytes)) okBytes = true;
+      } else {
+        /* Big file: header proof only (no full read, no sha). */
+        const head = await readPrefix(full, PREFIX_BYTES);
+        if (head && head.length >= 4 && restoreBytesOk(f, head)) okBytes = true;
+      }
+      }
+      if (okBytes) continue;
       await mkdir(trashDir, { recursive: true });
       const dest = path.join(trashDir, Date.now().toString() + "-" + f);
       try {
@@ -193,9 +249,11 @@ async function repairUploadsOnDisk(rootDir, meta) {
     } catch {}
   }
   try {
+    const { stat: statMissing } = await import("node:fs/promises");
     for (const [name] of manifest) {
-      const st = await readFile(path.join(dataDir, name)).catch(() => null);
-      if (!st) missingUploads.push(name);
+      if (!name || name.includes("..") || name.includes("/") || name.includes("\\")) continue;
+      const st = await statMissing(path.join(dataDir, name)).catch(() => null);
+      if (!st || !st.isFile()) missingUploads.push(name);
     }
   } catch {}
   missingUploads.sort();

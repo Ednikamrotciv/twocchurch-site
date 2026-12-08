@@ -57,6 +57,35 @@ function clearPublishLog(state, scriptSrc) {
   }
 }
 
+export async function persistAdminHash(rootDir, raw, bodyText) {
+  /* Mirror a dashboard password change to data/admin-hash.json (hash only).
+     The file rides git with the repo via the normal auto-deploy, so diskless
+     deploys and restarts recover the password with no manual env var. Accepts
+     the same two shapes the server does: {hash} (the dashboard default — only
+     the hash leaves the browser) or {password} (hashed here, never stored).
+     Best-effort: persistence must never break the change itself. */
+  try {
+    let hash = "";
+    try {
+      const p = JSON.parse(String(raw || ""));
+      if (p && typeof p.hash === "string" && /^[0-9a-f]{64}$/.test(p.hash)) {
+        hash = p.hash;
+      } else if (p && typeof p.password === "string" && p.password.length >= 8 && p.password.length <= 128) {
+        hash = createHash("sha256").update(p.password, "utf8").digest("hex");
+      }
+    } catch { return; }
+    if (!/^[0-9a-f]{64}$/.test(hash)) return;
+    let pwgen = 0;
+    try {
+      const b = JSON.parse(String(bodyText || ""));
+      if (b && typeof b.pwgen === "number" && isFinite(b.pwgen)) pwgen = Math.floor(b.pwgen);
+    } catch { /* generation unknown — the hash is what matters */ }
+    const dir = path.join(rootDir, "data");
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, "admin-hash.json"), JSON.stringify({ sha256: hash, at: new Date().toISOString(), ...(pwgen ? { pwgen } : {}) }));
+  } catch { /* best effort — the live change already landed */ }
+}
+
 export async function createCmsHost(rootDir, opts) {
   /* The site's own content server (sign-in, publishing, uploads, live
      updates): one plain code file, run here in Node for `npm run dev` and
@@ -113,6 +142,13 @@ export async function createCmsHost(rootDir, opts) {
   let saveTimer = null;
   let saving = false;
   let dirtyAgain = false;
+  /* Hash-guard for saveSoon (perf): the fingerprint of the last persisted
+     bytes. Initialized from the loaded store so the first read-poll after
+     boot is already a no-op instead of a full rewrite. */
+  let lastSavedSum = "";
+  try {
+    lastSavedSum = createHash("sha256").update(state).digest("hex");
+  } catch { /* first save fills it in */ }
   if (cleanDeploy) {
     console.log("cms backend: clean deploy (clean-deploy.txt) — opening with no words until Recover + Publish; administrator accounts are kept");
   }
@@ -146,18 +182,33 @@ export async function createCmsHost(rootDir, opts) {
       }
       saving = true;
       try {
-        await writeFile(statePath, state);
-        /* Fingerprint every store this folder's own server writes, so the
-           boot guard can tell our bytes from a zip's (see backup-data.mjs). */
+        /* Perf: EVERY rpc (even read polls like getContent/contentRev from open
+           tabs) schedules a save — but an unchanged store must cost one hash,
+           not an 8MB disk write plus a repo-wide auto-push reschedule. The
+           reschedule was the real publishing delay: each poll reset the
+           60s deploy timer, so deploys waited out the last poll. Hash first;
+           write + fingerprint + auto-push only when bytes actually moved. */
+        let sum = "";
         try {
-          const sum = createHash("sha256").update(state).digest("hex").slice(0, 16);
-          await recordSeen(rootDir, sum);
-        } catch { /* fingerprinting never breaks a save */ }
-        /* The new words deploy themselves a couple of minutes later
-           (see auto-push.mjs) — never blocks or breaks the save. */
-        try {
-          notePublished(rootDir);
-        } catch { /* auto-deploy never breaks a save */ }
+          sum = createHash("sha256").update(state).digest("hex");
+        } catch { /* hash failed — save below as before */ }
+        if (sum && sum === lastSavedSum) {
+          /* unchanged read — no write, no push-timer reset */
+        } else {
+          await writeFile(statePath, state);
+          if (sum) lastSavedSum = sum;
+          /* Fingerprint every store this folder's own server writes, so the
+             boot guard can tell our bytes from a zip's (see backup-data.mjs). */
+          try {
+            const short = (sum || createHash("sha256").update(state).digest("hex")).slice(0, 16);
+            await recordSeen(rootDir, short);
+          } catch { /* fingerprinting never breaks a save */ }
+          /* The new words deploy themselves a couple of minutes later
+             (see auto-push.mjs) — never blocks or breaks the save. */
+          try {
+            notePublished(rootDir);
+          } catch { /* auto-deploy never breaks a save */ }
+        }
       } catch (err) {
         console.error("cms backend: could not save state:", err?.message || err);
       }
@@ -249,17 +300,30 @@ export async function createCmsHost(rootDir, opts) {
   } catch { /* first stage creates it */ }
   vm.createContext(sandbox);
   // Admin-hash override from a protected environment variable (Render dashboard
-  // > Environment, never committed): when set to a 64-hex SHA-256, it becomes
-  // the main-password hash instead of the shipped default — so a diskless
-  // Render sleep/reset keeps the office's real password instead of falling
-  // back to the shipped one. The plaintext never appears anywhere; only the
-  // hash rides the env. Normal runs (and laptops) ignore this entirely.
+  // > Environment, never committed): legacy manual fallback — the automated
+  // path below (data/admin-hash.json, written on every dashboard password
+  // change and pushed with the repo) wins over it. The plaintext never
+  // appears anywhere; only hashes ride either channel. Normal runs (and
+  // laptops) ignore this entirely.
   let adminHashOverride = "";
   try {
     const raw = String(process.env.ADMIN_HASH_OVERRIDE || "").trim().toLowerCase();
     if (/^[0-9a-f]{64}$/.test(raw)) adminHashOverride = raw;
     else if (raw) console.warn("cms backend: ADMIN_HASH_OVERRIDE ignored (not 64-hex sha256)");
   } catch { /* env unreadable — shipped hash stands */ }
+  /* Durable office password (automation): data/admin-hash.json holds the
+     SHA-256 of the dashboard's password — written by persistAdminHash below
+     on every setMainPassword and pushed with the repo by the normal
+     auto-deploy, so diskless deploys and restarts recover it with no manual
+     env var. Hash only, never the password (same threat model as the shipped
+     ADMIN_HASH in source). Best-effort read: a missing file just means no
+     dashboard change has been saved yet. */
+  let durableAdminHash = "";
+  try {
+    const rawDur = await readFile(path.join(dataDir, "admin-hash.json"), "utf8");
+    const parsedDur = JSON.parse(rawDur);
+    if (parsedDur && typeof parsedDur.sha256 === "string" && /^[0-9a-f]{64}$/.test(parsedDur.sha256)) durableAdminHash = parsedDur.sha256;
+  } catch { /* first password change creates it */ }
   /* Live-follow token (note 344): minted fresh on every boot, handed to the
      server code through `self` — only this process's own minute loop below
      ever learns it (see the adoptLive rpc in cms-server.js). */
@@ -268,10 +332,10 @@ export async function createCmsHost(rootDir, opts) {
      content loads, so it must ride ahead of the server source — appended
      assignments run after the boot blocks and would arrive too late. */
   // All host-provided flags ride AHEAD of the server source: the boot blocks
-  // read them at load time (cleanDeploy clears the store on boot; the hash
-  // override is consumed by the loadState-adjacent block). Runtime tokens
+  // read them at load time (cleanDeploy clears the store on boot; the hashes
+  // are consumed by the loadState-adjacent block). Runtime tokens
   // (adopt, code word) are appended after — handlers read them per call.
-  vm.runInContext("self.__cleanDeploy = " + (cleanDeploy ? "true" : "false") + ";\nself.__adminHashOverride = " + JSON.stringify(adminHashOverride) + ";\n" + scriptSrc + "\nself.__adoptToken = " + JSON.stringify(adoptToken) + ";\nself.__codeWord = " + JSON.stringify(codeWord) + ";", sandbox, { filename: "cms-server.js" });
+  vm.runInContext("self.__cleanDeploy = " + (cleanDeploy ? "true" : "false") + ";\nself.__adminHashOverride = " + JSON.stringify(adminHashOverride) + ";\nself.__durableAdminHash = " + JSON.stringify(durableAdminHash) + ";\n" + scriptSrc + "\nself.__adoptToken = " + JSON.stringify(adoptToken) + ";\nself.__codeWord = " + JSON.stringify(codeWord) + ";", sandbox, { filename: "cms-server.js" });
   const rpc = selfObj.rpc || {};
   console.log(`cms backend: running the site's own server code (${Object.keys(rpc).length} rpc methods)`);
   /* A publish tapped on live/admin reaches this copy by itself (note 344):
@@ -381,6 +445,21 @@ export async function createCmsHost(rootDir, opts) {
     }
     const res = { status: 200, body: typeof out === "string" ? out : JSON.stringify(out === undefined ? { ok: true } : out) };
     emitRpc(res.status, res.body);
+    /* Office-password durability (automation): a successful dashboard password
+       change is mirrored to data/admin-hash.json at once — hash only, never
+       the password — so the normal auto-deploy pushes it with the repo and
+       diskless deploys/restarts recover it with no manual env var. Immediate
+       authority is unchanged (the server already holds the new hash in memory
+       and in the store); this only makes it survive. Fast-pushed like a
+       publish so the next deploy carries it within seconds. Never breaks. */
+    try {
+      if (method === "setMainPassword" && res.status === 200 && /"ok"\s*:\s*true/.test(res.body)) {
+        await persistAdminHash(rootDir, raw, res.body);
+        try { notePublishFast(rootDir); } catch { /* the change itself already landed */ }
+      }
+    } catch {
+      /* the password change itself already landed */
+    }
     return res;
   }
 
@@ -432,7 +511,7 @@ async function backfillUploadFiles(rootDir, names, baseUrls, where) {
     } catch { /* missing — fetch it home */ }
     for (const base of bases) {
       const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-      const timer = ctrl ? setTimeout(() => ctrl.abort(), 20000) : 0;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 8000) : 0;
       try {
         const res = await fetch(String(base) + encodeURIComponent(name), { cache: "no-store", signal: ctrl ? ctrl.signal : undefined });
         if (!res || !res.ok) continue;
@@ -506,7 +585,7 @@ function startLiveFollow({ rootDir, rpcCall, adoptToken, codeWord }) {
       }
       const origin = pickLiveOrigin(fileText) || DEFAULT_LIVE_ORIGIN;
       const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-      const timer = ctrl ? setTimeout(() => ctrl.abort(), 20000) : 0;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 8000) : 0;
       let live = null;
       try {
         const res = await fetch(origin + "/__cms/getContent?conn=livefollow", {
@@ -815,7 +894,7 @@ function startFeedFollow({ rootDir, rpcCall, adoptToken, codeWord }) {
 /* Recents follow the published channel on the same cycle (note 346): after
    a real publish, re-bake the recent-services list from the newly published
    channel, debounced well past the auto-push delay so words and recents
-   ride one commit out. Never on the live box (its own 20-minute loop owns
+   ride one commit out (12s batch, 10s recents — seconds, not minutes). Never on the live box (its own 20-minute loop owns
    recents there, and a datacenter read of YouTube is walled anyway). Never
    wipes: bakeRecent keeps the previous list on any failure. Never throws. */
 let recentsTimer = null;
@@ -834,5 +913,5 @@ function noteRecentsDirty(rootDir) {
     } catch (err) {
       console.warn("recent services refresh skipped:", err?.message || err);
     }
-  }, 90000);
+  }, 10000);
 }

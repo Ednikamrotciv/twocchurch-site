@@ -56,6 +56,12 @@ export function printStatusTable(rows) {
 
 try {
   const ROOT = process.cwd();
+  // --fast (used by `predev`, i.e. every `npm run dev`): short live timeout
+  // and no PDF rebuild, so the dev server starts at once. The full check
+  // (real fetch + PDF) still runs on `npm run security:status` and on both
+  // server boots, and the live-watch narrates the wake either way.
+  const fast = process.argv.includes("--fast");
+  if (fast) process.env.SECURITY_STATUS_FAST = "1";
   const rows = await runSecurityChecks(ROOT);
   printStatusTable(rows);
   // Machine-readable copy for the admin UI / PDF pipeline (best effort).
@@ -65,6 +71,10 @@ try {
     await writeFile(path.join(dir, "security-status.json"), JSON.stringify({ at: new Date().toISOString(), rows }, null, 2));
   } catch {}
   // Refresh the PDF so it carries the same board (best effort — never blocks dev).
+  // Skipped in --fast mode: the PDF rebuild reads + renders up to 300 events
+  // on every dev start for no runtime benefit. Run `npm run security:status`
+  // (or security:report) for the full refresh.
+  if (!fast) {
   try {
     const { buildPdfBuffer } = await import("./security-log.mjs");
     const base = process.env.SECURITY_LOG_DIR || path.join(ROOT, "data");
@@ -80,6 +90,9 @@ try {
     console.log("PDF refreshed: data/security-report-latest.pdf (7-area board inside)");
   } catch (e) {
     console.log(`PDF refresh skipped (${String((e && e.message) || e).slice(0, 120)}) — run npm run security:report.`);
+  }
+  } else {
+    console.log("(fast posture check — PDF untouched; run npm run security:report for a fresh PDF)");
   }
   // Windows fix: never force-exit with open fetch/socket handles (win32 libuv
   // UV_HANDLE_CLOSING assertion). Let the loop drain naturally instead.

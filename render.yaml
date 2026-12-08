@@ -14,3 +14,12 @@ services:
     envVars:
       - key: NODE_VERSION
         value: 24
+      # Office password on a diskless host — AUTOMATIC (no dashboard edit needed):
+      # every dashboard password change is saved to data/admin-hash.json and
+      # pushed with the repo by the normal auto-deploy, so diskless sleeps and
+      # redeploys recover the office's real password by themselves instead of
+      # falling back to the shipped default. ADMIN_HASH_OVERRIDE below stays as
+      # a legacy manual fallback (a valid 64-hex hash still works, but the
+      # committed file wins over it). Prefer a machine-generated secret.
+      - key: ADMIN_HASH_OVERRIDE
+        sync: false

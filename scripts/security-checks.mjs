@@ -156,7 +156,12 @@ async function wafSelfTest() {
   }
 }
 
-async function fetchWithTimeout(url, ms = 8000) {
+async function fetchWithTimeout(url, ms = 2500) {
+  // Short on purpose (was 8000): this check runs on every boot/dev-start
+  // BEFORE the port opens, so each unreachable live box cost 8s of "taking
+  // time". 2.5s is plenty for a healthy Render box; a sleeping one answers
+  // after its 30-60s cold boot anyway, which no timeout will wait out —
+  // the live-watch + publish-watch narrate the wake instead.
   let ctrl = null;
   let timer = 0;
   try {
@@ -175,6 +180,32 @@ async function fetchWithTimeout(url, ms = 8000) {
     if (timer) clearTimeout(timer);
     throw e;
   }
+}
+
+/* Live-state disk cache (perf): the availability check fetches the live box's
+   /version.json. When the box sleeps, that fetch always burns the full
+   timeout — on EVERY dev start and every production boot. Cache the last
+   answer in data/.live-cache.json for 5 minutes so repeated boots are
+   instant; the live-watch (60s cadence) and publish-watch still narrate the
+   real wake in the terminal. Best-effort: a missing/unwritable cache just
+   fetches. The file is git-ignored (data/.last-seen pattern below). */
+const LIVE_CACHE_MS = 5 * 60 * 1000;
+const LIVE_CACHE_FILE = ".live-cache.json";
+async function readLiveCache(rootDir) {
+  try {
+    const raw = await readFile(path.join(rootDir, "data", LIVE_CACHE_FILE), "utf8");
+    const o = JSON.parse(raw);
+    if (o && typeof o.at === "number" && typeof o.state === "string" && Date.now() - o.at < LIVE_CACHE_MS) {
+      return o.state;
+    }
+  } catch { /* no cache — fetch below */ }
+  return null;
+}
+async function writeLiveCache(rootDir, state) {
+  try {
+    await mkdir(path.join(rootDir, "data"), { recursive: true });
+    await writeFile(path.join(rootDir, "data", LIVE_CACHE_FILE), JSON.stringify({ at: Date.now(), state }));
+  } catch { /* cache is optional */ }
 }
 
 export async function runSecurityChecks(rootDir) {
@@ -262,14 +293,24 @@ export async function runSecurityChecks(rootDir) {
     } catch {}
     let liveState = "unconfigured";
     if (liveUrl) {
-      try {
-        const r = await fetchWithTimeout(liveUrl + "/version.json?t=" + Date.now(), 8000);
-        // Windows fix: drain/cancel the body so no fetch socket stays open into
-        // process exit (open body + process.exit on win32 trips UV_HANDLE_CLOSING).
-        try { if (r && r.body && r.body.cancel) await r.body.cancel(); } catch {}
-        liveState = r && r.ok ? "online" : `http-${(r && r.status) || "no-response"}`;
-      } catch {
-        liveState = "offline";
+      // Fast mode (`npm run dev` via predev --fast): trust the disk cache
+      // alone so a sleeping live box costs nothing at startup.
+      const fast = process.env.SECURITY_STATUS_FAST === "1";
+      const cached = await readLiveCache(ROOT);
+      if (fast && cached) {
+        liveState = cached;
+      } else {
+        try {
+          const timeoutMs = fast ? 1500 : 2500;
+          const r = await fetchWithTimeout(liveUrl + "/version.json?t=" + Date.now(), timeoutMs);
+          // Windows fix: drain/cancel the body so no fetch socket stays open into
+          // process exit (open body + process.exit on win32 trips UV_HANDLE_CLOSING).
+          try { if (r && r.body && r.body.cancel) await r.body.cancel(); } catch {}
+          liveState = r && r.ok ? "online" : `http-${(r && r.status) || "no-response"}`;
+        } catch {
+          liveState = "offline";
+        }
+        await writeLiveCache(ROOT, liveState);
       }
     }
     if (!serveExists) {
@@ -309,6 +350,14 @@ export async function runSecurityChecks(rootDir) {
     const hasConnLimit = /allowAttempt|netFails|pending2fa/.test(serverSrc);
     const override = String(process.env.ADMIN_HASH_OVERRIDE || "").trim();
     const overrideOk = /^[0-9a-fA-F]{64}$/.test(override);
+    /* Durable password file (automation): a dashboard change saves its hash to
+       data/admin-hash.json, which rides git — diskless sleeps recover it with
+       no manual env var. Either channel counts as stable. */
+    let durableOk = false;
+    try {
+      const rawDur = JSON.parse(await readFile(path.join(ROOT, "data", "admin-hash.json"), "utf8"));
+      durableOk = !!(rawDur && typeof rawDur.sha256 === "string" && /^[0-9a-fA-F]{64}$/.test(rawDur.sha256));
+    } catch { durableOk = false; }
     let events = [];
     try { events = parseJsonl(await readFile(jsonlPath, "utf8")); } catch {}
     const probing = recentOnly(aggregateIncidents(events)).filter((i) => i.kind === "auth-probing" || i.kind === "privilege-escalation").length;
@@ -320,13 +369,13 @@ export async function runSecurityChecks(rootDir) {
       out.push(row(AREAS[3], "RED ALERT", "high", true,
         `password-guessing pace in the last 24h (${probing} probing incident(s)) — per-IP + per-connection throttles are holding`,
         "confirm 2FA is on (Admin Security); block repeat IPs at the host firewall if it continues."));
-    } else if (!overrideOk) {
+    } else if (!overrideOk && !durableOk) {
       out.push(row(AREAS[3], "WARNING", "medium", false,
-        `server-side hash sign-in ${hasTotp ? "+ 2FA" : "(no 2FA found)"} ${hasConnLimit ? "+ per-connection/network throttles" : ""} — but ADMIN_HASH_OVERRIDE not set, so diskless sleeps fall back to the shipped default`,
-        "set ADMIN_HASH_OVERRIDE to the 64-hex SHA-256 of the office password (never the password) in the host dashboard."));
+        `server-side hash sign-in ${hasTotp ? "+ 2FA" : "(no 2FA found)"} ${hasConnLimit ? "+ per-connection/network throttles" : ""} — but no durable password saved yet, so diskless sleeps fall back to the shipped default`,
+        "change the office password once from the dashboard (Tools → Office password) — its hash saves to data/admin-hash.json and rides git automatically; or set ADMIN_HASH_OVERRIDE (64-hex, never the password) as a manual fallback."));
     } else {
       out.push(row(AREAS[3], "SECURE", "low", false,
-        `server-side hash-only secrets ${hasTotp ? "+ 2FA" : ""} ${hasConnLimit ? "+ per-connection/network throttles" : ""} + ADMIN_HASH_OVERRIDE stable across sleeps`,
+        `server-side hash-only secrets ${hasTotp ? "+ 2FA" : ""} ${hasConnLimit ? "+ per-connection/network throttles" : ""} + ${durableOk ? "dashboard-saved hash (data/admin-hash.json)" : "ADMIN_HASH_OVERRIDE"} stable across sleeps`,
         "no plaintext password anywhere in code; sessions idle-expire in 15 min."));
     }
   } catch (e) {

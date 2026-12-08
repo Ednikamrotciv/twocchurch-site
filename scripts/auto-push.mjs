@@ -21,10 +21,10 @@ import { pushMirror } from "./feed-mirror.mjs";
    the words always ride, whatever was uploaded. */
 export const PUSH_FILE_MAX_BYTES = 100 * 1024 * 1024;
 
-/* Publish-at-once: a minute after the last save the words push themselves out,
-   so a publish reaches every copy within about a minute plus the host's own
+/* Publish-at-once: a dozen seconds after the last save the words push themselves out,
+   so a publish reaches every copy within seconds plus the host's own
    rebuild — while a publishing session still lands as a single deploy. */
-const DELAY_MS = 60000;
+const DELAY_MS = 12000;
 
 let runner = null;
 let hookSender = null;
@@ -172,15 +172,21 @@ async function pushOnce(rootDir) {
       console.warn("auto-deploy: push failed (offline, login expired, or a file over the host's size limit — check data/uploads/ for videos near/over 100 MB) — the words are safe here and will go out after the next publish" + (pushWhy ? ` (git said: ${pushWhy})` : ""));
       return { skipped: "git push failed" };
     }
-    console.log("auto-deploy: new words pushed — the live site updates itself in a few minutes");
-    await fireDeployHook(rootDir);
-    /* Private source repo? The public mirror (if configured) carries the
-       snapshot out to every copy within minutes. Best effort, like the hook. */
+    console.log("auto-deploy: new words pushed — the live site updates itself shortly");
+    /* Hook + mirror run side by side (seconds, not minutes): the hook's wait
+       used to hold the mirror behind it. Both stay best-effort — the main
+       push above already went out. */
     try {
-      const cfg = await readFeedConfig(rootDir);
-      if (cfg.mirror && effectiveFeed(cfg)) {
-        await pushMirror(rootDir, cfg.mirror);
+      const jobs = [fireDeployHook(rootDir)];
+      try {
+        const cfg = await readFeedConfig(rootDir);
+        if (cfg.mirror && effectiveFeed(cfg)) {
+          jobs.push(pushMirror(rootDir, cfg.mirror));
+        }
+      } catch {
+        /* the main push already went out */
       }
+      await Promise.allSettled(jobs);
     } catch {
       /* the main push already went out */
     }
@@ -209,7 +215,7 @@ async function fireDeployHook(rootDir) {
       await hookSender(url);
     } else if (typeof fetch !== "undefined") {
       const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-      const timer = ctrl ? setTimeout(() => ctrl.abort(), 30000) : 0;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 8000) : 0;
       try {
         await fetch(url, { method: "POST", signal: ctrl ? ctrl.signal : undefined });
       } finally {
@@ -240,7 +246,7 @@ export function notePublished(rootDir, delayMs) {
 export function notePublishFast(rootDir, delayMs) {
   try {
     if (fastTimers.has(rootDir)) return;
-    const wait = typeof delayMs === "number" && delayMs >= 0 ? delayMs : 15000;
+    const wait = typeof delayMs === "number" && delayMs >= 0 ? delayMs : 5000;
     fastTimers.set(
       rootDir,
       setTimeout(() => {

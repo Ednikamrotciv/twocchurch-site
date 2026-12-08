@@ -93,7 +93,10 @@ var ADMIN_HASH = "ef797c8118f02dfb649607dd5d3f8c7623048c9c063d532cc95c5ed7a898a6
 
 /* A changed main password is stored as a hash override in the meta blob (see
    writeMeta) — the shipped hash above stays as the fallback. Only the hash is
-   ever stored, never the password itself. */
+   ever stored, never the password itself. The same hash is also mirrored to
+   data/admin-hash.json by the host (see cms-local.mjs persistAdminHash), which
+   rides git with the repo — so diskless deploys and restarts recover the
+   dashboard's password with no manual env var. Applied after loadState below. */
 
 /* How many times the main password has changed. Reported with every sign-in
    and content answer so a browser holding the old password signs itself out
@@ -101,17 +104,12 @@ var ADMIN_HASH = "ef797c8118f02dfb649607dd5d3f8c7623048c9c063d532cc95c5ed7a898a6
 var PWGEN = 0;
 var MAIN_HASH = "";
 /* Protected-env override (set by the host from ADMIN_HASH_OVERRIDE, never
-   committed): when a valid 64-hex SHA-256 rides self, it becomes the
-   main-password hash instead of the shipped default above — so a diskless
-   host sleep/reset keeps the office's real password. Only a hash ever rides
-   here; the plaintext appears nowhere. Normal runs ignore this entirely. */
-try {
-  if (typeof self.__adminHashOverride === "string" && /^[0-9a-f]{64}$/.test(self.__adminHashOverride) && !MAIN_HASH) {
-    MAIN_HASH = self.__adminHashOverride;
-  }
-} catch (e) {
-  /* an unreadable override must never break boot — shipped hash stands */
-}
+   committed) and the durable password file (data/admin-hash.json, committed
+   by the host on every dashboard password change — hash only, never the
+   password) are both applied AFTER loadState() below, so the live store's own
+   hash always wins, then the file, then the manual env override, then the
+   shipped default above. Only hashes ever ride here; the plaintext appears
+   nowhere. Normal runs ignore all of this. */
 
 /* ------------------------------------------------------------------- views */
 
@@ -979,6 +977,21 @@ function setSection(id, value) {
 }
 
 loadState();
+
+/* Office-password durability (no manual env var): after the store loads, fill
+   a missing hash from the durable file first, then the manual env override —
+   the live store's own hash (a just-made dashboard change) always wins, then
+   the committed file (survives diskless deploys/restarts), then the env var
+   (legacy manual setup), then the shipped default. Never throws. */
+try {
+  if (!MAIN_HASH) {
+    var durableHash = (typeof self.__durableAdminHash === "string" && /^[0-9a-f]{64}$/.test(self.__durableAdminHash)) ? self.__durableAdminHash : "";
+    var envHash = (typeof self.__adminHashOverride === "string" && /^[0-9a-f]{64}$/.test(self.__adminHashOverride)) ? self.__adminHashOverride : "";
+    if (durableHash || envHash) MAIN_HASH = durableHash || envHash;
+  }
+} catch (e) {
+  /* an unreadable file/override must never break boot — shipped hash stands */
+}
 
 /* A stored handle clears once, on the first boot of this update, on every copy that runs
    it — no reset tap, no retype, and restoring it must not re-put a handle in
@@ -2053,8 +2066,10 @@ self.rpc = {
 
   /* Change the main password. Takes the signed-in main admin — the session is
      the proof — and only while two-factor is on, plus the security answer (or
-     a current app code) with every change. The new password is hashed by the
-     caller (SHA-256 hex); only the hash is ever stored. The old password stops
+     a current app code) with every change. The caller normally sends the
+     SHA-256 hex (only the hash leaves the browser); it may instead send the
+     new password itself and the backend hashes it — either way only the hash
+     is ever stored. The old password stops
      working everywhere at once: the generation bumps, every other main-admin
      session is signed out on the spot, and a nudge tells their tabs to clear
      themselves — sub-admins are untouched, their passwords did not change. */
@@ -2068,12 +2083,26 @@ self.rpc = {
     } catch (e) {
       return fail("bad-payload");
     }
-    if (!payload || typeof payload.hash !== "string" || !/^[0-9a-f]{64}$/.test(payload.hash)) return fail("bad-password");
     if (!payload || typeof payload.proof !== "string" || !payload.proof) return fail("bad-payload");
+    var newMainHash = "";
+    if (payload && typeof payload.hash === "string" && /^[0-9a-f]{64}$/.test(payload.hash)) {
+      newMainHash = payload.hash;
+    } else if (payload && typeof payload.password === "string" && payload.password.length >= 8 && payload.password.length <= 128) {
+      /* Backend hashing: the new password arrived itself (authenticated
+         session, never logged); hash it here so only the hash is stored. */
+      try {
+        newMainHash = sha256Hex(payload.password);
+      } catch (e) {
+        newMainHash = "";
+      }
+      if (!/^[0-9a-f]{64}$/.test(newMainHash)) return fail("bad-password");
+    } else {
+      return fail("bad-password");
+    }
     var cleaned = cleanCode(payload.proof);
     var proved = !!(cleaned && totpCheck(TOTP.secret, cleaned));
     if (!proved && !fallbackKind(payload.proof)) return fail("bad-code");
-    MAIN_HASH = payload.hash;
+    MAIN_HASH = newMainHash;
     PWGEN++;
     /* Every other main-admin session ends here (their password changed);
        sub-admin sessions are untouched — their passwords did not change. */

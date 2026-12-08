@@ -7334,3 +7334,30 @@ without a Publish press:
 typed-link and guest rules, the shut latch, the 10-minute kill guard, the
 take-off list and the recents read. Verified: edited files parse (esbuild
 transform) and the pre-ship verifier (NNN + neighbors) holds.
+
+## 441. Office password keeps itself — no manual hash, no Render env edit
+
+> "An admin changes their password in the dashboard. The backend hashes the new password automatically. The new hash is saved to durable storage. The new password immediately becomes authoritative. Future Render deployments and restarts retrieve that same hash. Nobody needs to manually generate hashes or edit Render environment variables."
+
+- Dashboard flow unchanged (Tools → Office password, 2FA on, security proof):
+  the browser still sends the SHA-256 hash by default, and the server now also
+  accepts the plaintext password and hashes it server-side (same SHA-256) —
+  either way only the hash is ever stored. The change is authoritative at once
+  (live store + memory, other main sessions evicted, generation bumped).
+- Every successful change is mirrored to data/admin-hash.json (hash only, never
+  the password or the TOTP secret) by the host, and the normal auto-deploy
+  pushes that file with the repo — so diskless deploys and restarts recover it
+  automatically (fast-pushed like a publish, within seconds).
+- Boot precedence: live store hash > durable file > ADMIN_HASH_OVERRIDE (legacy
+  manual fallback) > shipped default. The old pre-loadState env application
+  moved after loadState so the store and the file both win over a stale env var.
+- The WAF auth allow-list covers setMainPassword, so odd-but-legit passwords are
+  never signature-blocked (same treatment as login/setSubPassword bodies).
+- data/admin-hash.json explicitly ships (gitignore negation); the secret store
+  (state bin with TOTP plaintext) still never rides git. A committed hash is
+  public, so a machine-generated secret is preferred — same threat model as the
+  long-standing shipped ADMIN_HASH.
+- Verified: all touched scripts transpile (esbuild-wasm); the real shipped
+  server code executed in isolation passes file login, file-over-env, env
+  fallback, TOTP setup, backend-hashed change, hash-path change, diskless
+  reboot recovery, and old-password denial.\n

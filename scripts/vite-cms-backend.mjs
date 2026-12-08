@@ -10,6 +10,7 @@ import { isLoopbackAddr } from "./live-follow.mjs";
 import { answerWithSeedFallback } from "./seed-fallback.mjs";
 import { guardAtBoot } from "./backup-data.mjs";
 import { createGeoProxy } from "./geo-proxy.mjs";
+import { createYtCache } from "./yt-cache.mjs";
 import { MIME } from "./mime.mjs";
 import { createSecurityLog } from "./security-log.mjs";
 import { createWaf, getClientIp, isSafePath, endpointCategory, ipClass, normalizeIp } from "./waf.mjs";
@@ -143,6 +144,7 @@ export function cmsBackend() {
   const devDeployId =
     "dev-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
   const geoProxy = createGeoProxy();
+  const ytCache = createYtCache();
   let cms = null;
   /* Security shield for `npm run dev` (same as scripts/serve.mjs): WAF in
      front of every request, session anomaly detection, and a real-time
@@ -298,16 +300,19 @@ export function cmsBackend() {
           } catch {}
           secLog.log({ level: "info", kind: "shield-on", ip: "-", route: "-", detail: `WAF + session-anomaly shield active in DEV (same server-side module as prod; Vite dev paths exempt from rate counting, all signature scans apply) — ${persistNote}`, hint: "every [SEC] line below is also saved to data/security-events.jsonl; unique incidents auto-write data/security-report-latest.pdf", source: "local" });
           // 7-area posture board in this terminal too (info only — never a PDF trigger).
+          // Fire-and-forget (perf): awaiting the live-box fetch here held the
+          // dev server "ready" line until it answered. The board prints when
+          // ready; the dev server is usable immediately.
           try {
-            const { runSecurityChecks } = await import("./security-checks.mjs");
-            const rows = await runSecurityChecks(ROOT);
-            const useColor = !process.env.NO_COLOR;
-            const C = { redBg: "\x1b[41m\x1b[37m", yellow: "\x1b[33m", green: "\x1b[32m", grey: "\x1b[90m", reset: "\x1b[0m" };
-            console.log(" SECURITY POSTURE — 7 areas (RED ALERT = attack; WARNING/NOTICE = operational, not an attack)");
-            for (const r of rows) {
-              const c = r.status === "RED ALERT" ? C.redBg : r.status === "WARNING" ? C.yellow : r.status === "SECURE" ? C.green : C.grey;
-              console.log(`  ${(useColor ? c : "")}${String(r.area).slice(0, 42).padEnd(42)} | ${r.status}${(useColor ? C.reset : "")}${r.status === "RED ALERT" ? "  <-- RED ALERT" : ""} — ${String(r.detail).slice(0, 160)}`);
-            }
+            import("./security-checks.mjs").then(({ runSecurityChecks }) => runSecurityChecks(ROOT)).then((rows) => {
+              const useColor = !process.env.NO_COLOR;
+              const C = { redBg: "\x1b[41m\x1b[37m", yellow: "\x1b[33m", green: "\x1b[32m", grey: "\x1b[90m", reset: "\x1b[0m" };
+              console.log(" SECURITY POSTURE — 7 areas (RED ALERT = attack; WARNING/NOTICE = operational, not an attack)");
+              for (const r of rows) {
+                const c = r.status === "RED ALERT" ? C.redBg : r.status === "WARNING" ? C.yellow : r.status === "SECURE" ? C.green : C.grey;
+                console.log(`  ${(useColor ? c : "")}${String(r.area).slice(0, 42).padEnd(42)} | ${r.status}${(useColor ? C.reset : "")}${r.status === "RED ALERT" ? "  <-- RED ALERT" : ""} — ${String(r.detail).slice(0, 160)}`);
+              }
+            }).catch(() => { /* info only */ });
           } catch {}
           secLog.startLiveWatch({ getLiveUrl: devLiveUrl, intervalMs: 60000 });
         }
@@ -532,16 +537,42 @@ export function cmsBackend() {
             }
             const st = await stat(file).catch(() => null);
             if (!st || !st.isFile()) return next();
-            const body = await readFile(file);
-            res.writeHead(200, {
+            /* Stream with Range support (perf, same as scripts/serve.mjs):
+               uploads used to be buffered whole per request. */
+            const { createReadStream } = await import("node:fs");
+            const upHeaders = {
               "content-type": MIME[path.extname(file).toLowerCase()] || "application/octet-stream",
-              "content-length": body.length,
               "cache-control": "no-cache",
               "x-content-type-options": "nosniff",
               "content-security-policy": "sandbox",
               "access-control-allow-origin": "*",
-            });
-            res.end(body);
+              "accept-ranges": "bytes",
+            };
+            const total = st.size;
+            const m = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers["range"] || ""));
+            if (m && (m[1] || m[2])) {
+              let start = m[1] ? parseInt(m[1], 10) : Math.max(0, total - (parseInt(m[2], 10) || 0));
+              let end = m[2] ? parseInt(m[2], 10) : total - 1;
+              if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start || start >= total) {
+                res.writeHead(416, { ...upHeaders, "content-range": `bytes */${total}` });
+                res.end();
+                return;
+              }
+              if (end >= total) end = total - 1;
+              res.writeHead(206, { ...upHeaders, "content-range": `bytes ${start}-${end}/${total}`, "content-length": end - start + 1 });
+              try {
+                createReadStream(file, { start, end }).on("error", () => { try { res.destroy(); } catch {} }).pipe(res);
+              } catch {
+                try { res.destroy(); } catch {}
+              }
+              return;
+            }
+            res.writeHead(200, { ...upHeaders, "content-length": total });
+            try {
+              createReadStream(file).on("error", () => { try { res.destroy(); } catch {} }).pipe(res);
+            } catch {
+              try { res.destroy(); } catch {}
+            }
             return;
           }
 
@@ -962,6 +993,38 @@ export function cmsBackend() {
               res.end("bad url");
               return;
             }
+            /* Shared short-TTL cache (perf, same as scripts/serve.mjs): one
+               upstream fetch per URL per 30s across all polling tabs. */
+            try {
+              const hit = ytCache.get(target);
+              if (hit && hit.status === 200 && hit.body) {
+                const accept = req.headers["accept-encoding"] || "";
+                if (hit.body.length > 1024 && accept.includes("gzip")) {
+                  const gz = gzipSync(hit.body);
+                  res.writeHead(200, {
+                    "content-type": "text/html; charset=utf-8",
+                    "content-length": gz.length,
+                    "content-encoding": "gzip",
+                    "cache-control": "no-store",
+                    vary: "accept-encoding",
+                  });
+                  res.end(gz);
+                  return;
+                }
+                res.writeHead(200, {
+                  "content-type": "text/html; charset=utf-8",
+                  "content-length": hit.body.length,
+                  "cache-control": "no-store",
+                });
+                res.end(hit.body);
+                return;
+              }
+              if (hit && hit.status === 502) {
+                res.writeHead(502, { "cache-control": "no-store" });
+                res.end(hit.note || "unreachable");
+                return;
+              }
+            } catch { /* cache is optional — fetch below */ }
             try {
               const upstream = await fetch(target, {
                 /* SSRF guard: follow nothing (see scripts/serve.mjs) — the
@@ -972,9 +1035,10 @@ export function cmsBackend() {
                     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36",
                   "accept-language": "en-US,en;q=0.9",
                 },
-                signal: typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(10000) : undefined,
+                signal: typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(6000) : undefined,
               });
               if (upstream.status >= 300 && upstream.status < 400) {
+                try { ytCache.setFail(target, "unreachable"); } catch {}
                 res.writeHead(502, { "cache-control": "no-store" });
                 res.end("unreachable");
                 return;
@@ -999,11 +1063,13 @@ export function cmsBackend() {
               }
               const text = ytTooBig ? "" : Buffer.concat(ytParts).toString("utf8");
               if (!upstream.ok || !text) {
+                try { ytCache.setFail(target, ytTooBig ? "too large" : "unreachable"); } catch {}
                 res.writeHead(502, { "cache-control": "no-store" });
                 res.end(ytTooBig ? "too large" : "unreachable");
                 return;
               }
               const body = Buffer.from(text, "utf8");
+              try { ytCache.setOk(target, body, "text/html; charset=utf-8"); } catch {}
               const accept = req.headers["accept-encoding"] || "";
               if (body.length > 1024 && accept.includes("gzip")) {
                 const gz = gzipSync(body);
@@ -1025,6 +1091,7 @@ export function cmsBackend() {
               res.end(body);
               return;
             } catch {
+              try { ytCache.setFail(target, "unreachable"); } catch {}
               res.writeHead(502, { "cache-control": "no-store" });
               res.end("unreachable");
               return;

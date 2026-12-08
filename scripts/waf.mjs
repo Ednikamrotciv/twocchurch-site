@@ -38,7 +38,7 @@ const YT_HOSTS = new Set(["www.youtube.com", "youtube.com", "m.youtube.com", "yo
 // RPCs whose POST body legitimately contains full page HTML — never signature-scanned.
 const HTML_BODY_RPCS = new Set(["publish", "adoptLive", "adoptFeed", "getContent", "stageDraft"]);
 // Credential doors get their own strict context buckets (see RATE below).
-const AUTH_RPCS = new Set(["login", "login2fa", "setSubPassword"]);
+const AUTH_RPCS = new Set(["login", "login2fa", "setSubPassword", "setMainPassword"]);
 // Admin-only RPCs (privilege-escalation watch in session-anomaly.mjs).
 export const PRIVILEGED_RPCS = new Set([
   "publish",

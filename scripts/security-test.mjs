@@ -14,7 +14,9 @@
 //     temp dir via scripts/cms-local.mjs): wrong password denied, per-conn and
 //     per-network login rate limits, publish/undoPublish/setMainPassword/
 //     adoptLive denied without session+token, checkAdmin false for strangers,
-//     ADMIN_HASH_OVERRIDE login works (env-loaded secret, hash only).
+//     ADMIN_HASH_OVERRIDE login works (env-loaded secret, hash only),
+//     data/admin-hash.json login works (dashboard-saved hash, hash only) and
+//     setMainPassword persists it (backend hashing + durable file).
 //  5. PDF builder emits a valid PDF; persistence reporter answers.
 //
 // Live-HTTP checks (full `node scripts/serve.mjs` boot, CORS, /__security/
@@ -25,10 +27,10 @@
 import { createWaf, normalizeIp, isLoopbackIp, ipClass, getClientIp, isSafePath, endpointCategory, RATE_LIMITS } from "./waf.mjs";
 import { createSecurityLog, classifyEvent, buildPdfBuffer } from "./security-log.mjs";
 import { createSessionAnomaly } from "./session-anomaly.mjs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, mkdir, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 
 let pass = 0;
 let fail = 0;
@@ -256,6 +258,81 @@ const req = (pathname, method = "GET", ip = "127.0.0.1", search = "") =>
   delete process.env.ADMIN_HASH_OVERRIDE;
   await rm(dir, { recursive: true, force: true });
   await rm(dir2, { recursive: true, force: true });
+}
+
+// --- 8b. durable office password: dashboard change → file → reboot recovery ---
+{
+  const { createCmsHost } = await import("./cms-local.mjs");
+  const J = (r) => JSON.parse(r.body);
+  const sha = (s) => createHash("sha256").update(s, "utf8").digest("hex");
+  // TOTP code for a base32 secret (mirrors the server's hotpCode exactly).
+  function totpNow(secret) {
+    const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let acc = 0;
+    let bits = 0;
+    const out = [];
+    for (const ch of secret) {
+      acc = acc * 32 + alpha.indexOf(ch);
+      bits += 5;
+      if (bits >= 8) {
+        bits -= 8;
+        out.push(Math.floor(acc / Math.pow(2, bits)) & 255);
+        acc = acc % Math.pow(2, bits);
+      }
+    }
+    const msg = Buffer.alloc(8);
+    let c = Math.floor(Date.now() / 30000);
+    for (let i = 7; i >= 0; i--) {
+      msg[i] = c % 256;
+      c = Math.floor(c / 256);
+    }
+    const h = createHmac("sha1", Buffer.from(out)).update(msg).digest();
+    const o = h[19] & 15;
+    const v = ((h[o] & 127) * 16777216) + (h[o + 1] * 65536) + (h[o + 2] * 256) + h[o + 3];
+    return String(v % 1000000).padStart(6, "0");
+  }
+  // dashboard-saved hash signs the office in with no state and no env
+  const pwFile = "file pw " + Math.random().toString(36);
+  const dir3 = await mkdtemp(join(tmpdir(), "wom-cms3-"));
+  await mkdir(join(dir3, "data"), { recursive: true });
+  await writeFile(join(dir3, "data", "admin-hash.json"), JSON.stringify({ sha256: sha(pwFile), at: new Date().toISOString() }));
+  const host3 = await createCmsHost(dir3, {});
+  const l3 = await host3.call("login", "office3", pwFile);
+  ok(J(l3).ok === true && J(l3).role === "main", "data/admin-hash.json signs the office in (dashboard-saved hash, no env)");
+  // durable file wins over a stale manual env override
+  const pwEnv = "stale env pw " + Math.random().toString(36);
+  process.env.ADMIN_HASH_OVERRIDE = sha(pwEnv);
+  const dir4 = await mkdtemp(join(tmpdir(), "wom-cms4-"));
+  await mkdir(join(dir4, "data"), { recursive: true });
+  await writeFile(join(dir4, "data", "admin-hash.json"), JSON.stringify({ sha256: sha(pwFile), at: new Date().toISOString() }));
+  const host4 = await createCmsHost(dir4, {});
+  const l4a = await host4.call("login", "o4", pwFile);
+  const l4b = await host4.call("login", "o4b", pwEnv);
+  ok(J(l4a).ok === true, "durable file wins over stale ADMIN_HASH_OVERRIDE");
+  ok(J(l4b).ok === false, "stale env password denied when durable file exists");
+  delete process.env.ADMIN_HASH_OVERRIDE;
+  // full automation loop: enroll 2FA, change password (backend hashes the
+  // plaintext), file persists, diskless reboot recovers it
+  const secret = Array.from({ length: 32 }, () => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".charAt(Math.floor(Math.random() * 32))).join("");
+  const setup = await host3.call("totpSetup", "office3", JSON.stringify({ secret, q: "Favorite color?", answer: "Blue Horizon", code: totpNow(secret), backups: [] }));
+  ok(J(setup).ok === true, "2FA enrolls (precondition for password change)");
+  const pwNew = "brand new office pw " + Math.random().toString(36);
+  const changed = await host3.call("setMainPassword", "office3", JSON.stringify({ password: pwNew, proof: totpNow(secret) }));
+  ok(J(changed).ok === true, "setMainPassword accepts the plaintext password (backend hashes it)");
+  const saved = JSON.parse(await readFile(join(dir3, "data", "admin-hash.json"), "utf8"));
+  ok(saved && saved.sha256 === sha(pwNew), "dashboard change persisted to data/admin-hash.json (hash only)");
+  // diskless reboot: fresh dir with only the pushed file, no state, no env
+  const dir6 = await mkdtemp(join(tmpdir(), "wom-cms6-"));
+  await mkdir(join(dir6, "data"), { recursive: true });
+  await writeFile(join(dir6, "data", "admin-hash.json"), JSON.stringify(saved));
+  const host6 = await createCmsHost(dir6, {});
+  const l6new = await host6.call("login", "o6", pwNew);
+  const l6old = await host6.call("login", "o6b", pwFile);
+  ok(J(l6new).ok === true && J(l6new).role === "main", "diskless reboot recovers the dashboard password from the file");
+  ok(J(l6old).ok === false, "old password stops working after the change");
+  await rm(dir3, { recursive: true, force: true });
+  await rm(dir4, { recursive: true, force: true });
+  await rm(dir6, { recursive: true, force: true });
 }
 
 console.log(`\nsecurity:test ${fail ? "FAILED" : "PASSED"} — ${pass} passed, ${fail} failed`);

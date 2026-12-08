@@ -1139,20 +1139,20 @@ inside Node (`npm run dev` via `scripts/vite-cms-backend.mjs`, production via `n
   themselves (this password's override, sub-admins, invites, two-factor) live in the server
   store beside the words and survive every deploy — deployments never reset them and nobody
   ever has to register again.
-- **To change the password:** pick a new secret, compute its SHA-256 hex, and replace
-  `ADMIN_HASH` in `scripts/cms-server.js`:
+- **To change the password:** open the **Tools** tab (*Office password* card,
+  main admin only, authenticator app on) and pick a new secret — the backend
+  hashes it, makes it authoritative at once, saves the hash to
+  `data/admin-hash.json`, and pushes that file with the repo on the next
+  auto-deploy, so every future deployment and restart recovers it with no
+  manual step. Nobody computes hashes by hand and nobody edits Render
+  environment variables. (The old manual path — `node -e` SHA-256 plus
+  `ADMIN_HASH_OVERRIDE` in the Render dashboard — still works as a legacy
+  fallback, but the dashboard-saved file wins over it — then give the password
+to the office and tell nobody else.
 
-```sh
-node -e 'console.log(require("node:crypto").createHash("sha256").update("THE-NEW-PASSWORD","utf8").digest("hex"))'
-```
-
-then give the password to the office and tell nobody else. (Changing the server file bumps its
-version stamp, which clears the publish *history* on next boot while keeping every published
-section — so rotate it before content piles up, or re-publish once afterwards.)
-
-Because the hash is public, a human-chosen password can be recovered offline by anyone who reads
-the source — the current `12345678` is intentionally **temporary**; prefer a machine-generated
-secret (40 hex chars is fine) for the real thing.
+Because a committed hash is public, a human-chosen password can be recovered
+offline by anyone who reads the repo — prefer a machine-generated secret
+for the real thing.
 
 ### Sub-admins (SPEC note 164)
 

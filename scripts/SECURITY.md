@@ -100,10 +100,12 @@ address the proxy actually saw — the first entry is attacker-controlled).
 - Publish, user management, password changes, security-report doors all
   enforce server-side session checks (`sessionDeny`/`sessionLive`); public
   reads (content, stamps, version) stay public by design.
-- `ADMIN_HASH_OVERRIDE`: set it (64-hex SHA-256 of the password, never the
-  password) in Render dashboard > Environment to keep the office's real
-  password across diskless sleep/resets instead of falling back to the
-  shipped default. Sessions themselves stay in-memory by design (15-min
+- The office password keeps itself without a disk (automation): a dashboard
+  change (Tools → *Office password*) is hashed by the backend, saved to
+  `data/admin-hash.json`, and pushed with the repo — diskless sleeps and
+  redeploys recover it automatically. `ADMIN_HASH_OVERRIDE` stays as a legacy
+  manual fallback (64-hex only, never the password; the dashboard-saved file
+  wins over it). Sessions themselves stay in-memory by design (15-min
   idle expiry; a restart signs the office back in — deploy-bound sessions
   do this automatically).
 - The WAF body gate never blocks credential or publish bodies on signatures
@@ -119,7 +121,8 @@ address the proxy actually saw — the first entry is attacker-controlled).
   in-memory buckets (if ever scaled horizontally, add sticky sessions or a
   shared store — see `createWaf` note).
 - Optional env: `TRUST_PROXY=1` (non-Render reverse proxy),
-  `ADMIN_HASH_OVERRIDE=<64-hex>` (stable office password without a disk),
+  `ADMIN_HASH_OVERRIDE=<64-hex>` (legacy manual fallback for the office
+  password — the automated `data/admin-hash.json` wins over it),
   `SECURITY_LOG_DIR=/var/data/security` (evidence on a mounted disk),
   `SECURITY_PERSISTENT=1` (assert persistence reporting when the dir is
   mounted at `data/`).

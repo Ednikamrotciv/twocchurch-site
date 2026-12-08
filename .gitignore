@@ -2,8 +2,10 @@ node_modules/
 dist/
 data-backups/
 data/.trash/
-bin/
+data/.feed-mirror/
 data/.last-seen
+bin/
+data/.live-cache.json
 data/.draft-share.json
 deploy-hook.txt
 no-auto-share.txt
@@ -30,6 +32,13 @@ data/security-report-*.pdf
 # defensively (gitignore alone cannot untrack files committed in the past).
 data/cms-state.bin
 data/cms-version.txt
+
+# Office-password durability (automation): data/admin-hash.json holds ONLY the
+# main-password SHA-256 (never the password, never the TOTP secret) — written
+# on every dashboard password change and pushed with the repo, so diskless
+# deploys recover it with no manual env var. Same threat model as the shipped
+# ADMIN_HASH in source; it MUST ship (the negation beats any broader rule).
+!data/admin-hash.json
 
 # seed.json ALWAYS ships (note 366): the bake, the words, the recents. The
 # negation beats any *.json rule here or in a parent config — without the
