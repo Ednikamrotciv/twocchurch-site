@@ -7397,3 +7397,124 @@ transform) and the pre-ship verifier (NNN + neighbors) holds.
 - Verified: all touched scripts transpile (esbuild-wasm); PDF harness 9/9
   (valid %PDF/xref/trailer, board + evidence + legend + persistence present,
   empty-log stays honest); pre-ship verifier OOO green.
+
+## 443. The monitoring PDF is back in data/ on every dev start
+
+> "still can't find the pdf security monitoring report inside DATA like it is before now"
+
+- Cause: fixed_11 taught `predev` the `--fast` flag (startup speed), and fast
+  mode skipped the PDF rebuild entirely — so a fresh extract running only
+  `npm run dev` never wrote `data/security-report-latest.pdf`. Before, every
+  dev start rewrote it.
+- Fix: the rebuild is one log read + one buffer build + one write
+  (milliseconds) — the slow part was the live re-check, which fast mode
+  already answers from the 5-minute cache. So `--fast` now refreshes the PDF
+  from the cached board too; startup stays fast and the PDF is back in DATA
+  like before. `npm start` (serve.mjs boot board) also refreshes the latest
+  PDF only (timestamped copies stay incident-driven), best-effort and
+  fire-and-forget. OOO locks the dev-start refresh.
+- Verified: status script transpiles; full verifier green in our scope.
+
+## 444. Monitoring PDF refreshes every 5 minutes; extreme breach at once + every 3 min
+
+> "in addition the monitoring report in pdf updates every 5 minutes but when it finds an extreme breach it updates immediately with 3 minutes intervals continously"
+
+- Latest PDF now refreshes itself every 5 minutes on both servers (`startPdfRefresh`,
+  started once per boot in `serve.mjs` + `vite-cms-backend.mjs`; unref'd timers,
+  never block serving). An extreme breach = a fresh `critical` event: it mints a
+  full timestamped evidence copy at once and arms a 3-minute cadence that keeps
+  rewriting while a critical incident stays active (last hit within 30 min),
+  then stands down by itself. Timer refreshes are quiet latest-only rewrites —
+  no terminal spam, no timestamped pile-up, no JSONL noise.
+- `writeLatestPdf` takes `{ latestOnly, quiet }` (default full behavior
+  unchanged for incidents/report/status/download).
+- Verified: real-code sandbox run — critical triggers immediate full write +
+  breach mode armed; quiet tick writes latest only with no terminal line and no
+  timestamped file; 5-minute/breach timers armed unref'd. OOO locks it.
+
+## 445. No password hashes or auth records in git; resilient host builds
+
+> "Ensure password hashes and authentication records are never committed to GitHub. Investigate the auto-deploy baking failure without disrupting the existing published website."
+
+- The shipped credential is gone: `ADMIN_HASH` in scripts/cms-server.js is now
+  `""`. There is no default password anywhere in the repo — a committed hash
+  is an offline-brute-force target for every reader, and the old one (of a
+  weak temporary password) was public. This supersedes note 441's
+  ride-git design: convenience never outranks credential hygiene.
+- Boot precedence is now live store > LOCAL `data/admin-hash.json` cache >
+  `ADMIN_HASH_OVERRIDE` env > locked. With none set, every sign-in is refused
+  (fail-closed) and the boot line names the fix: `npm run set-admin-hash`.
+- `npm run set-admin-hash` is now the one-command setup: it hashes the typed
+  password (never stored), saves the hash to the git-ignored local cache
+  (office restarts recover with no env edit), and prints the same hash with
+  the Render env steps. Diskless hosts REQUIRE the env var — the local cache
+  wipes with their disk.
+- `data/admin-hash.json` is git-ignored (the `!` negation is deleted) and
+  auto-push unstages it alongside the state bin on every push, so a file
+  committed in the past leaves tracking on the next deploy. The working-tree
+  files stay on the office disk.
+- The posture board trips RED ALERT (critical) on a committed credential:
+  non-empty `ADMIN_HASH` in source or a whitelisted hash file in .gitignore.
+  Area 4 reads SECURE only for hash-only sign-in with a configured channel,
+  WARNING ("locked, run set-admin-hash") with none.
+- Applying this update REQUIRES a password rotation: the old hash (and any
+  committed admin-hash.json) stays in git history, so change the office
+  password after applying — the old hash becomes useless. History purge
+  (`git filter-repo` / BFG) is optional hardening, not required after rotation.
+- Bake-failure investigation (live site untouched — public GETs only): the
+  live box serves 442/unified442 while the tree stands at 445, i.e. pushes
+  stall or deploys red. Prime suspect fixed in this update: host builds ran
+  bare `npm ci`, which fails with a missing or drifted lockfile — and update
+  zips never carry package-lock.json. render.yaml + netlify.toml now build
+  with `(npm ci || npm install) && npm run build` (ci when the lock matches,
+  fresh resolve otherwise). Bake code itself verified clean (sandbox
+  end-to-end, fresh + published states). If a deploy still reds after 445,
+  read the host's build log: it now names the failing step.
+- Verified: edited files parse; server VM suite (login/idle/re-login/
+  clean-boot keeps password via the test seam); sandbox bake; full verifier
+  green in scope (OOO locks no-shipped-credential, local-only cache,
+  fail-closed boot, RED ALERT tripwire).
+
+## 446. Shipped default restored; stale WARNING fixed
+
+> "bring back the default password and fix this, even after i changed admin password it still brings this: Admin login and password protection WARNING — server-side hash sign-in + 2FA + per-connection/network throttles — but no durable password saved yet, so diskless sleeps fall back to the shipped default"
+
+- Shipped default restored per office request: `ADMIN_HASH` in scripts/cms-server.js
+  carries the office hash again, so a fresh copy signs in with no setup. Boot
+  precedence is live store (dashboard change) > LOCAL data/admin-hash.json cache >
+  ADMIN_HASH_OVERRIDE env > shipped default. Custom hashes never ride git
+  (git-ignored cache + state bin, auto-push unstages both); only a whitelisted
+  hash file trips area-4 RED ALERT now — the shipped default is intentional.
+- Stale-WARNING root cause: area 4 only checked the env var + local cache file,
+  never the live store's own mainHash — so a dashboard password change still read
+  as unconfigured. It now reads all three (store meta.mainHash from
+  data/cms-state.bin + local cache + env): any custom hash present turns SECURE
+  at once; only the pure shipped default shows WARNING (change it in Admin
+  Security; diskless hosts set ADMIN_HASH_OVERRIDE for a custom password).
+- Verified: edited files parse; verifier OOO updated (shipped-default + store-aware
+  check); manual area-4 matrix: fresh (default only) WARNING, dashboard-changed
+  (store/file) SECURE, env-set SECURE, whitelisted file RED ALERT.
+
+## 447. Per-machine admin WARNING + live-offline downgraded to low/resolved
+
+> "the admin warning is still there even when i changed password and fix the medium notice too" + pasted report (area 4 WARNING "shipped default active" + [MEDIUM] live-offline while area 3 online).
+
+- Area 4 WARNING now names the copy it checked (ROOT path + store/file/env states) and states passwords are per-machine: a change on live does not clear the office report — repeat the change on the copy that still warns, then re-run the report there. Logic unchanged (store meta.mainHash + local cache + env → SECURE; default only → WARNING); only the wording became diagnostic.
+- live-offline: operational sleep, never an attack — log level medium → low (both emitters in security-log.mjs); report + status cap any live-offline incident at low and append "resolved: live back online afterwards" when a later live-online exists for the route, so the evidence line reads [LOW] resolved while area 3 shows online.
+- Verified: edited files parse; verifier OOO extended (live-offline low+resolved, area-4 names-the-copy).
+
+## 449. Shipped default is an operational notice, never a vulnerability
+
+> "the default password should not show a vulneerability"
+
+- Area 4 default rows (generic + changed-on-live) now read NOTICE/low (grey) instead of WARNING/medium (yellow): "shipped default password active — operational notice, not an attack". Same diagnostics as before (copy path, store/file/env states, live vs office generations) so the office still sees what is active where.
+- Nothing else changes: probing bursts / whitelisted hash / missing session gate still RED ALERT; a custom password still SECURE. No gate keys off WARNING, so nothing else needed a change.
+- Verified: `row(AREAS[3], "WARNING"` is gone from security-checks.mjs; verifier OOO extended (default-never-vulnerability lock).
+
+## 448. Password changes reflect at once; live-change detection
+
+> "make sure any changes in password reflects so the warning dont persist"
+
+- Same-machine race killed: cms-local.mjs now flushes the store file (saveNow) in the same call that mirrors the hash cache (persistAdminHash) on every successful setMainPassword — the next report run already sees MAIN_HASH/PWGEN in data/cms-state.bin and the hash in data/admin-hash.json. No debounce wait, no restart.
+- Cross-machine detection: area 4 reads the LIVE site's public getContent pwgen (a number, no secret) and compares with this copy's store pwgen. Changed-on-live shows as "password changed on the LIVE site (generation N) but THIS copy still uses the shipped default (generation M)" with the repeat-here instruction; fresh-folder re-extracts (data/ left behind) are called out in the generic hint.
+- Verified: edited files parse; verifier OOO extended (saveNow+livePwgen locks).

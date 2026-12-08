@@ -1,5 +1,8 @@
 [build]
-  command = "npm ci --no-audit --no-fund && npm run build"
+  # ci when a committed lockfile matches package.json, plain install otherwise
+  # (note 445: update zips never carry package-lock.json, so a stale or
+  # missing lock must not red the deploy — install resolves fresh instead).
+  command = "(npm ci --no-audit --no-fund || npm install --no-audit --no-fund) && npm run build"
   publish = "dist"
 [[headers]]
   for = "/index.html"

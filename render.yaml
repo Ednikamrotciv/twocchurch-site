@@ -3,7 +3,7 @@ services:
     name: church-backend
     runtime: node
     plan: starter
-    buildCommand: npm ci --no-audit --no-fund && npm run build
+    buildCommand: (npm ci --no-audit --no-fund || npm install --no-audit --no-fund) && npm run build
     startCommand: node scripts/serve.mjs
     healthCheckPath: /healthz
     autoDeploy: true
@@ -14,12 +14,11 @@ services:
     envVars:
       - key: NODE_VERSION
         value: 24
-      # Office password on a diskless host — AUTOMATIC (no dashboard edit needed):
-      # every dashboard password change is saved to data/admin-hash.json and
-      # pushed with the repo by the normal auto-deploy, so diskless sleeps and
-      # redeploys recover the office's real password by themselves instead of
-      # falling back to the shipped default. ADMIN_HASH_OVERRIDE below stays as
-      # a legacy manual fallback (a valid 64-hex hash still works, but the
-      # committed file wins over it). Prefer a machine-generated secret.
+      # Custom office password on a diskless host (note 446: shipped default in
+      # source signs the office in; set this only for a custom password): run
+      # `npm run set-admin-hash` on the office machine, copy the printed
+      # 64-hex hash, and set it here. data/admin-hash.json is a git-ignored
+      # LOCAL cache — it wipes with the disk, so diskless hosts cannot use it.
+      # Prefer a machine-generated secret. Empty here means the shipped default.
       - key: ADMIN_HASH_OVERRIDE
         sync: false

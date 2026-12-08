@@ -360,7 +360,9 @@
   (`src/pages/Admin.tsx` + `src/components/editor.tsx`, per-route page names in `src/lib/pageMap.ts`,
   the office's job list + site-wide search in `src/lib/jobs.ts`,
   schema in `src/lib/cmsSchema.ts`, content server in `index.html`, client in `src/lib/cms.ts`).
-  The admin password's SHA-256 is `ADMIN_HASH` in `scripts/cms-server.js` — change it from the dashboard under Tools → Office password (the hash saves to `data/admin-hash.json` and rides git; the hand-hash recipe in `README.md` is legacy only). Published content is stored per-generator on the server side, so **renaming the
+  The admin password is set per machine and never committed (note 445):
+  `npm run set-admin-hash` saves a git-ignored local hash cache, and diskless
+  hosts take `ADMIN_HASH_OVERRIDE` — change it from the dashboard under Tools → Office password (the hash saves to the local cache only). Published content is stored per-generator on the server side, so **renaming the
   generator makes the published content start over** (the shipped content in `src/data/` is the
   fallback). The office no longer signs its edits — the *Signing your edits* field left the Status
   tab at the church's request (SPEC note 54), so `cms.setEditorName()` has no caller and publishes

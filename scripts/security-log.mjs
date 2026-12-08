@@ -349,6 +349,12 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
     // Only a FRESH medium+ incident writes a PDF — repeats inside one throttle
     // window never mint new "breaches".
     if (!e.dup && (LEVELS[e.level] ?? 0) >= LEVELS.medium) schedulePdf();
+    // Extreme breach (fresh critical): refresh the PDF at once (full evidence
+    // copy) and keep a 3-minute cadence while one stays active.
+    if (!e.dup && e.level === "critical") {
+      ensureBreachTimer();
+      try { writeLatestPdf().catch(() => {}); } catch {}
+    }
     return e;
   }
 
@@ -397,7 +403,48 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
     });
   }
 
-  async function writeLatestPdf() {
+  // Monitoring-PDF cadence (office request): the latest PDF refreshes every
+  // 5 minutes on its own, so data/ always carries a fresh monitoring report. An
+  // EXTREME breach (a fresh critical event) refreshes it AT ONCE and then
+  // every 3 minutes while one stays active. Timer writes are quiet latest-only
+  // refreshes (no terminal spam, no timestamped pile-up); real incidents still
+  // mint timestamped evidence through the normal path.
+  const NORMAL_PDF_MS = 5 * 60 * 1000;
+  const BREACH_PDF_MS = 3 * 60 * 1000;
+  const BREACH_RECENT_MS = 30 * 60 * 1000;
+  let pdfRefreshTimer = null;
+  let breachTimer = null;
+  function extremeBreachActive() {
+    try {
+      const now = Date.now();
+      return incidentList().some((inc) => inc.maxLevel === "critical" && (now - (Number(inc.lastMs) || 0)) < BREACH_RECENT_MS);
+    } catch { return false; }
+  }
+  function refreshLatestQuiet() {
+    try { writeLatestPdf({ latestOnly: true, quiet: true }).catch(() => {}); } catch {}
+  }
+  function ensureBreachTimer() {
+    if (breachTimer) return;
+    breachTimer = setInterval(() => {
+      try {
+        if (!extremeBreachActive()) { clearInterval(breachTimer); breachTimer = null; return; }
+        refreshLatestQuiet();
+      } catch { try { clearInterval(breachTimer); } catch {} breachTimer = null; }
+    }, BREACH_PDF_MS);
+    if (breachTimer.unref) breachTimer.unref();
+  }
+  // Started once per server boot (serve.mjs + vite-cms-backend.mjs). Unref'd:
+  // never holds the process open, never blocks serving.
+  function startPdfRefresh() {
+    if (pdfRefreshTimer) return () => {};
+    pdfRefreshTimer = setInterval(() => { refreshLatestQuiet(); }, NORMAL_PDF_MS);
+    if (pdfRefreshTimer.unref) pdfRefreshTimer.unref();
+    try { if (extremeBreachActive()) ensureBreachTimer(); } catch {}
+    return () => { try { clearInterval(pdfRefreshTimer); } catch {} pdfRefreshTimer = null; };
+  }
+  async function writeLatestPdf(opts = {}) {
+    const latestOnly = !!(opts && opts.latestOnly);
+    const quiet = !!(opts && opts.quiet);
     const list = incidentList();
     const review = incidentsNeedingReview();
     // Same 7-area board inside every auto-written PDF (best effort — the
@@ -412,9 +459,12 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
     const buf = buildPdfBuffer(events.slice(-300), review.length, list.slice(-120), statusRows, persistNote);
     try {
       await mkdir(dir, { recursive: true });
-      const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-      await writeFile(path.join(dir, `security-report-${stamp}.pdf`), buf);
+      if (!latestOnly) {
+        const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+        await writeFile(path.join(dir, `security-report-${stamp}.pdf`), buf);
+      }
       await writeFile(path.join(dir, "security-report-latest.pdf"), buf);
+      if (quiet) return path.join(dir, "security-report-latest.pdf");
       const done = {
         ts: new Date().toISOString(),
         level: "info",
@@ -481,7 +531,7 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
           if (liveOnline !== false) {
             liveOnline = false;
             log({
-              level: "medium",
+              level: "low",
               kind: "live-offline",
               ip: "-",
               route: clean,
@@ -497,7 +547,7 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
         if (liveOnline !== false) {
           liveOnline = false;
           log({
-            level: "medium",
+            level: "low",
             kind: "live-offline",
             ip: "-",
             route: clean,
@@ -532,5 +582,5 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
     try { persistNote3 = getPersistence().reason || ""; } catch {}
     return buildPdfBuffer(events.slice(-300), incidentsNeedingReview().length, incidentList().slice(-120), statusRows2, persistNote3);
   }
-  return { log, getEvents, getIncidents, getPersistence, incidentsNeedingReview, writeLatestPdf, startLiveWatch, buildPdf: buildPdfSync, buildPdfWithBoard, _events: events };
+  return { log, getEvents, getIncidents, getPersistence, incidentsNeedingReview, writeLatestPdf, startPdfRefresh, extremeBreachActive, startLiveWatch, buildPdf: buildPdfSync, buildPdfWithBoard, _events: events };
 }

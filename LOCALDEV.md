@@ -89,4 +89,4 @@ they reach the code, and every event prints in this terminal with severity +
 IP + hint. Potential breaches also auto-write
 `data/security-report-latest.pdf`; `npm run security:report` rewrites it on
 demand. As a signed-in admin: `/__security/events.json?conn=…` (JSON) and
-`/__security/report.pdf?conn=…` (PDF download — same 7-area board + incident evidence + persistence note as the on-disk PDF).
+`/__security/report.pdf?conn=…` (PDF download — same 7-area board + incident evidence + persistence note as the on-disk PDF). Every `npm run dev` refreshes `data/security-report-latest.pdf` too (fast cached checks). The running servers also refresh it every 5 minutes on their own; an extreme (critical) breach refreshes it at once and every 3 minutes while active.

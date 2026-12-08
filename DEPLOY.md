@@ -146,12 +146,13 @@ Never expose the server over plain http.
 
 A Render Web Service works as the always-on backend:
 
-- Build command: `npm ci --no-audit --no-fund && npm run build` (fast: clean
-  install off the lockfile, no audit/fund passes, and the build skips the
-  duplicate seed bake + the datacenter YouTube read). First run `npm install`
-  once on your own computer and commit the generated `package-lock.json` —
-  without it `npm ci` fails and you must use `npm install` in the build
-  command instead (slower, resolves every version fresh on each deploy).
+- Build command: `(npm ci --no-audit --no-fund || npm install --no-audit --no-fund) && npm run build` (fast: clean
+  install off the lockfile when one is committed and in sync, plain install
+  otherwise, and the build skips the duplicate seed bake + the datacenter
+  YouTube read). Committing `package-lock.json` (run `npm install` once on
+  your own computer and commit the generated file) still speeds deploys up —
+  but a missing or stale lock no longer reds the build (note 445: update zips
+  never carry the lockfile).
 - Start command: `node scripts/serve.mjs`
 - Health Check Path: `/healthz` (answers instantly, so the deploy reports
   healthy the moment the port opens instead of waiting out the old YouTube /
@@ -167,22 +168,24 @@ A Render Web Service works as the always-on backend:
 - Administrator *accounts* partly need the disk (note 433): sub-admins, invites
   and two-factor live in `data/cms-state.bin` beside the words, so on a
   diskless service every sleep/restart keeps the words but forgets sub-admins —
-  nobody is locked out (the office password still works), but the office
-  signs sub-admins up again. The main office password itself is durable
-  without a disk (see next bullet: it rides git in `data/admin-hash.json`).
+  nobody is locked out (the shipped default password still works, or the env var
+  below if a custom password was set), but the office
+  signs sub-admins up again. A custom main password without a disk needs the
+  env var below (it wipes with the disk); with a disk the local cache survives.
   Mount a persistent disk at `data` to keep every account across sleeps exactly
   like words. Either way a code deploy never resets accounts: clean deploys
   clear words only, never the roster.
-- **Without a disk, the office password keeps itself:** change it once from the
-  dashboard (Admin → Tools → *Office password*) and the backend hashes it,
-  saves the hash to `data/admin-hash.json`, and pushes that file with the repo
-  on the next auto-deploy — every future deployment and restart reads the same
-  hash back automatically. Nobody generates hashes by hand and nobody edits
-  Render environment variables. (The `ADMIN_HASH_OVERRIDE` variable stays as a
-  legacy manual fallback: if set to a 64-hex SHA-256 it still works, but the
-  dashboard-saved file wins over it.)
-  With a disk mounted at `data/`, this is unnecessary (the store itself
-  persists) — but harmless.
+- **Custom office password on a diskless host (note 446):** the shipped default
+  in `scripts/cms-server.js` signs the office in everywhere. To use a custom
+  password on Render, run `npm run set-admin-hash` on the
+  office machine, copy the printed 64-hex hash, and set it as
+  `ADMIN_HASH_OVERRIDE` in the Render dashboard (Environment). After a dashboard password
+  change, update the env var too — the dashboard-saved file
+  (`data/admin-hash.json`) is a git-ignored LOCAL cache only and wipes with
+  the disk.
+  With a disk mounted at `data/`, the local cache file survives restarts, so
+  the office can skip the env var on that host — but setting it anyway is
+  harmless and covers disk wipes.
 - **Security evidence without a disk is ephemeral:** `data/security-events.jsonl`
   and the PDFs live on the local disk, which Render wipes on sleep/restart
   unless a disk is mounted. The server logs this at boot and

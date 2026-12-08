@@ -68,6 +68,25 @@ for (const e of events) {
     });
   }
 }
+const liveOnlineAfter = new Map();
+for (const e of events) {
+  if (e && e.kind === "live-online") {
+    const t = Date.parse(e.ts) || 0;
+    const r = String(e.route || "");
+    if (!liveOnlineAfter.has(r) || t > liveOnlineAfter.get(r)) liveOnlineAfter.set(r, t);
+  }
+}
+for (const inc of incidents.values()) {
+  if (inc.kind === "live-offline") {
+    const ord = { info: 0, low: 1, medium: 2, high: 3, critical: 4 };
+    if ((ord[inc.maxLevel] ?? 0) > 1) inc.maxLevel = "low";
+    const back = liveOnlineAfter.get(String(inc.route || ""));
+    if (back && back > inc.lastMs) {
+      inc.resolved = true;
+      inc.sample = String(inc.sample || "") + " — resolved: live back online afterwards";
+    }
+  }
+}
 const list = [...incidents.values()].sort((a, b) => (a.lastMs < b.lastMs ? 1 : -1));
 const review = list.filter((inc) => {
   if (inc.class === "security-incident") return true;

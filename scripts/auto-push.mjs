@@ -120,12 +120,14 @@ async function pushOnce(rootDir) {
     const flagGone = flagRm.code === 0;
     const add = await run("git", ["add", "-A", "--", "data", "seed.json"], rootDir);
     if (add.code !== 0) return { skipped: "git add failed" };
-    /* Secret store must never ride git (see .gitignore): the state bin carries
-       password hashes + the plaintext TOTP secret. gitignore alone cannot
+    /* Custom auth records must never ride git (note 446): the state bin
+       carries password hashes + the plaintext TOTP secret, and the local
+       admin-hash.json cache is a custom password hash. The shipped default
+       hash stays in source per office request. gitignore alone cannot
        untrack files committed in the past, so unstage them defensively here —
        the working-tree files stay on the office disk, out of the commit. */
     try {
-      await run("git", ["rm", "--cached", "--quiet", "--", "data/cms-state.bin", "data/cms-version.txt"], rootDir);
+      await run("git", ["rm", "--cached", "--quiet", "--", "data/cms-state.bin", "data/cms-version.txt", "data/admin-hash.json"], rootDir);
     } catch { /* never committed, or already clean — the push rides as usual */ }
     /* No file may sink the words (a video over GitHub's 100 MB refusal fails
        the whole push): unstage oversize staged files — they stay on the

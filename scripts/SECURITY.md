@@ -95,6 +95,11 @@ address the proxy actually saw — the first entry is attacker-controlled).
   mounted path. The live in-memory log + admin doors keep working regardless.
 - Terminal output is sanitized (no newlines/control chars from request
   data): logged paths cannot inject fake lines (log injection).
+- Monitoring cadence: the latest PDF refreshes itself every 5 minutes on both
+  servers, so `data/` always carries a fresh monitoring report. An extreme
+  breach (a fresh `critical` event) refreshes it at once (full timestamped
+  evidence) and then every 3 minutes while one stays active. Timer refreshes
+  are quiet latest-only rewrites — no terminal spam, no timestamped pile-up.
 
 ## 6. Authentication & CMS (unchanged guarantees, hardened wiring)
 
@@ -104,14 +109,18 @@ address the proxy actually saw — the first entry is attacker-controlled).
 - Publish, user management, password changes, security-report doors all
   enforce server-side session checks (`sessionDeny`/`sessionLive`); public
   reads (content, stamps, version) stay public by design.
-- The office password keeps itself without a disk (automation): a dashboard
-  change (Tools → *Office password*) is hashed by the backend, saved to
-  `data/admin-hash.json`, and pushed with the repo — diskless sleeps and
-  redeploys recover it automatically. `ADMIN_HASH_OVERRIDE` stays as a legacy
-  manual fallback (64-hex only, never the password; the dashboard-saved file
-  wins over it). Sessions themselves stay in-memory by design (15-min
-  idle expiry; a restart signs the office back in — deploy-bound sessions
-  do this automatically).
+- Shipped default restored per office request (note 446): the source carries the
+  office password hash (`ADMIN_HASH` in scripts/cms-server.js); a dashboard
+  change (Tools → *Office password*) overrides it in the live store
+  (`data/cms-state.bin` meta.mainHash) and is mirrored to the git-ignored LOCAL
+  cache `data/admin-hash.json`, so office restarts recover it with no env edit —
+  but diskless hosts cannot read the cache (it wipes with the disk), so they
+  take a custom password from `ADMIN_HASH_OVERRIDE` (64-hex only, never the
+  password). Custom hashes are never committed: auto-push unstages the cache
+  and the state bin defensively. With no custom password anywhere, the shipped
+  default signs the office in. Sessions themselves
+  stay in-memory by design (15-min idle expiry; a restart signs the office
+  back in — deploy-bound sessions do this automatically).
 - The WAF body gate never blocks credential or publish bodies on signatures
   (hash-compared / allow-listed); per-IP buckets + server-side limits still
   apply, so guessing is throttled without locking out legit logins.
@@ -125,8 +134,9 @@ address the proxy actually saw — the first entry is attacker-controlled).
   in-memory buckets (if ever scaled horizontally, add sticky sessions or a
   shared store — see `createWaf` note).
 - Optional env: `TRUST_PROXY=1` (non-Render reverse proxy),
-  `ADMIN_HASH_OVERRIDE=<64-hex>` (legacy manual fallback for the office
-  password — the automated `data/admin-hash.json` wins over it),
+  `ADMIN_HASH_OVERRIDE=<64-hex>` (custom password on diskless hosts — the live box
+  cannot read the local hash cache there since it wipes with the disk; never the
+  password itself),
   `SECURITY_LOG_DIR=/var/data/security` (evidence on a mounted disk),
   `SECURITY_PERSISTENT=1` (assert persistence reporting when the dir is
   mounted at `data/`).
@@ -180,11 +190,13 @@ Protection against unauthorized publishing | Persistent storage and backups |
 Protection against common web attacks.
 
 Severity rule: the most serious problems — live attacks, probing bursts,
-privilege escalation, WAF holes, missing publish guards — are RED ALERT
+privilege escalation, WAF holes, missing publish guards, a COMMITTED
+credential (non-empty `ADMIN_HASH` in source, or a tracked
+`data/admin-hash.json`) — are RED ALERT
 (red in the terminal, red in the PDF). Anything that is NOT an attack
-(ephemeral disk, no snapshot yet, live box asleep, default-password hygiene,
-dev-only gaps) is WARNING or NOTICE (yellow/green/grey — low/medium, never
-red). A blocked request or a throttle is never a compromise; only a reviewed
+(ephemeral disk, no snapshot yet, live box asleep, no password configured
+yet, dev-only gaps) is WARNING or NOTICE (yellow/green/grey — low/medium,
+never red). A blocked request or a throttle is never a compromise; only a reviewed
 security-incident may escalate.
 
 ```sh

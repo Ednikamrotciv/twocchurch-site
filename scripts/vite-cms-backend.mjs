@@ -156,6 +156,7 @@ export function cmsBackend() {
   const lastIpByConn = new Map();
   try {
     secLog = createSecurityLog({ rootDir: ROOT, service: "dev" });
+    try { if (secLog && secLog.startPdfRefresh) secLog.startPdfRefresh(); } catch { /* evidence still logs */ }
     waf = createWaf();
     anomaly = createSessionAnomaly({ log: (e) => secLog.log(e) });
   } catch {

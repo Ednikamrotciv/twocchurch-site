@@ -59,10 +59,12 @@ function clearPublishLog(state, scriptSrc) {
 
 export async function persistAdminHash(rootDir, raw, bodyText) {
   /* Mirror a dashboard password change to data/admin-hash.json (hash only).
-     The file rides git with the repo via the normal auto-deploy, so diskless
-     deploys and restarts recover the password with no manual env var. Accepts
-     the same two shapes the server does: {hash} (the dashboard default — only
-     the hash leaves the browser) or {password} (hashed here, never stored).
+     LOCAL disk cache — git-ignored, never pushed (note 446: custom hashes never
+     ride git; the shipped default stays in source per office request). Office
+     restarts recover the password with no env edit; useless on
+     a diskless host, where ADMIN_HASH_OVERRIDE is required. Accepts the same
+     two shapes the server does: {hash} (the dashboard default — only the
+     hash leaves the browser) or {password} (hashed here, never stored).
      Best-effort: persistence must never break the change itself. */
   try {
     let hash = "";
@@ -220,6 +222,46 @@ export async function createCmsHost(rootDir, opts) {
     }, 150);
   }
 
+  /* Immediate flush (note 448): a dashboard password change must be visible to
+     the very next `npm run security:report` — no 150ms debounce, no restart.
+     Writes the store file now (it always carries the new MAIN_HASH/PWGEN),
+     then lets the normal debounce timer (if any) become a no-op via the
+     hash guard. Best-effort: never breaks the rpc. */
+  async function saveNow() {
+    try {
+      if (saveTimer) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+      }
+      if (saving) {
+        dirtyAgain = true;
+        return;
+      }
+      saving = true;
+      try {
+        let sum = "";
+        try {
+          sum = createHash("sha256").update(state).digest("hex");
+        } catch { /* hash failed — save below as before */ }
+        if (!sum || sum !== lastSavedSum) {
+          await writeFile(statePath, state);
+          if (sum) lastSavedSum = sum;
+          try {
+            const short = (sum || createHash("sha256").update(state).digest("hex")).slice(0, 16);
+            await recordSeen(rootDir, short);
+          } catch { /* fingerprinting never breaks a save */ }
+        }
+      } catch (err) {
+        console.error("cms backend: could not save state:", err?.message || err);
+      }
+      saving = false;
+      if (dirtyAgain) {
+        dirtyAgain = false;
+        saveSoon();
+      }
+    } catch { /* an immediate flush must never break the change itself */ }
+  }
+
   const senders = new Map();
   const conns = new Map();
 
@@ -300,24 +342,25 @@ export async function createCmsHost(rootDir, opts) {
   } catch { /* first stage creates it */ }
   vm.createContext(sandbox);
   // Admin-hash override from a protected environment variable (Render dashboard
-  // > Environment, never committed): legacy manual fallback — the automated
-  // path below (data/admin-hash.json, written on every dashboard password
-  // change and pushed with the repo) wins over it. The plaintext never
-  // appears anywhere; only hashes ride either channel. Normal runs (and
-  // laptops) ignore this entirely.
+  // > Environment, never committed): setup / recovery channel — the automated
+  // path below (data/admin-hash.json, a LOCAL disk cache written on every
+  // dashboard password change, git-ignored and never pushed) wins over it on
+  // machines with a disk. On diskless hosts the env var is REQUIRED (the
+  // cache wipes with the disk). The plaintext never appears anywhere; only
+  // hashes ride either channel. Normal runs (and laptops) ignore this
+  // entirely.
   let adminHashOverride = "";
   try {
     const raw = String(process.env.ADMIN_HASH_OVERRIDE || "").trim().toLowerCase();
     if (/^[0-9a-f]{64}$/.test(raw)) adminHashOverride = raw;
     else if (raw) console.warn("cms backend: ADMIN_HASH_OVERRIDE ignored (not 64-hex sha256)");
   } catch { /* env unreadable — shipped hash stands */ }
-  /* Durable office password (automation): data/admin-hash.json holds the
-     SHA-256 of the dashboard's password — written by persistAdminHash below
-     on every setMainPassword and pushed with the repo by the normal
-     auto-deploy, so diskless deploys and restarts recover it with no manual
-     env var. Hash only, never the password (same threat model as the shipped
-     ADMIN_HASH in source). Best-effort read: a missing file just means no
-     dashboard change has been saved yet. */
+  /* Local office-password cache (note 446 — never committed): data/admin-hash.json
+     holds the SHA-256 of the dashboard's password — written by persistAdminHash
+     below on every setMainPassword and kept on this disk only, so office
+     restarts recover it with no manual env var. Hash only, never the password.
+     Best-effort read: a missing file just means no dashboard change has been
+     saved yet (the shipped default or the live store still signs the office in). */
   let durableAdminHash = "";
   try {
     const rawDur = await readFile(path.join(dataDir, "admin-hash.json"), "utf8");
@@ -445,16 +488,18 @@ export async function createCmsHost(rootDir, opts) {
     }
     const res = { status: 200, body: typeof out === "string" ? out : JSON.stringify(out === undefined ? { ok: true } : out) };
     emitRpc(res.status, res.body);
-    /* Office-password durability (automation): a successful dashboard password
-       change is mirrored to data/admin-hash.json at once — hash only, never
-       the password — so the normal auto-deploy pushes it with the repo and
-       diskless deploys/restarts recover it with no manual env var. Immediate
-       authority is unchanged (the server already holds the new hash in memory
-       and in the store); this only makes it survive. Fast-pushed like a
-       publish so the next deploy carries it within seconds. Never breaks. */
+    /* Office-password local cache (note 448): a successful dashboard password
+       change is mirrored to data/admin-hash.json AND flushed to the store file
+       at once — hash only, never the password — so office restarts recover it
+       with no manual env var AND the very next security report already sees
+       the new hash (no debounce wait, no restart). The file stays on this disk
+       (git-ignored, unstaged defensively by auto-push). Immediate authority is
+       unchanged (the server already holds the new hash in memory and in the
+       store); this only makes it survive + visible. Never breaks. */
     try {
       if (method === "setMainPassword" && res.status === 200 && /"ok"\s*:\s*true/.test(res.body)) {
         await persistAdminHash(rootDir, raw, res.body);
+        await saveNow();
         try { notePublishFast(rootDir); } catch { /* the change itself already landed */ }
       }
     } catch {

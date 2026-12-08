@@ -1,4 +1,4 @@
-APPLY THIS UPDATE (442) — ONE UNIFIED UPDATE (ALL OLD UPDATES REMOVED)
+APPLY THIS UPDATE (449) — ONE UNIFIED UPDATE (ALL OLD UPDATES REMOVED)
 =============================================================================
 Single update, one zip — every older update is superseded by this one. Extract fully
 incl. index.html on BOTH sides (office computer + any always-on host), then follow the
@@ -14,15 +14,14 @@ by the notice; Publish opens sign-in instead of sending when signed out.
 (2) ONE ADMIN PUBLISH WORKS EVERYWHERE, BOTH DIRECTIONS. The bottom-bar Publish button
 and the dialog's Publish now button share the ONE pipeline (performPublish →
 runPublishAction → cms.publish): either one alone publishes for every visitor with
-the same note and toasts. New in this build: live/admin → local/admin is automatic
-the same way local/admin → live/admin already was. A Publish clicked on live/admin
-paints itself on every open local/admin copy within seconds — notice, words, stamps —
-signed in or not, mid-edit or not (open edits are rebased, never overwritten); the
-durable record on the office backend follows by itself once the desk allows (signed
-in, clean desk), and the next local Publish folds everything together, so no second
-click, ever. Server verdict + same-code attestation + publish clock still lift every
-copy on the host within seconds (online) or at first sync. Sessions stay deploy-bound
-(a new deploy signs in again) and survive `npm run dev` restarts; a device-only click
+the same note and toasts. A Publish clicked on live/admin paints itself on every
+open local/admin copy within seconds — notice, words, stamps — signed in or not,
+mid-edit or not (open edits are rebased, never overwritten); the durable record on
+the office backend follows by itself once the desk allows (signed in, clean desk),
+and the next local Publish folds everything together, so no second click, ever.
+Server verdict + same-code attestation + publish clock still lift every copy on the
+host within seconds (online) or at first sync. Sessions stay deploy-bound (a new
+deploy signs in again) and survive `npm run dev` restarts; a device-only click
 still lifts every tab of the browser and queues/relays in the background.
 
 (3) NEW DEPLOY OPENS FRESH, CLEAN AND NEW. First boot per deploy ID wipes retired
@@ -35,35 +34,57 @@ live words (the owed-record flag guards the server sync). Fresh profiles with no
 prior blessing still adopt live words, so a new device joining the live site is
 never clobbered.
 
-(4) ADMIN SIGN-IN STAYS ACTIVE. Sessions are deploy-bound on stamped builds (a new
-deploy signs in again) and survive `npm run dev` restarts, and idle-expiring (15
-minutes without an admin action ends the session; the next publish fails until the
-office signs in again). Administrator ACCOUNTS are never reset by a deploy:
-main-password override, sub-admin roster, invites, two-factor, main-off switch and
-generation persist in the server store across every update; clean boots clear words
-only, never the roster.
+(4) SHIPPED DEFAULT RESTORED + STALE-WARNING FIX (office request, note 449). The
+default office password is back: `ADMIN_HASH` in scripts/cms-server.js carries the
+shipped hash again, so a fresh copy signs in with no setup. A dashboard password
+change (Admin Security, needs 2FA) overrides it in the live store and is mirrored
+to the git-ignored LOCAL cache data/admin-hash.json — custom hashes never ride
+git (auto-push unstages the cache + state bin). The posture board (area 4) now
+reads all three channels — live store + local cache + ADMIN_HASH_OVERRIDE env —
+so it turns SECURE the moment the new password lands, instead of sticking after
+a change. With no custom password anywhere, it shows a grey NOTICE
+(shipped default active — operational note, not an attack and never a
+vulnerability); diskless hosts keep a custom password via ADMIN_HASH_OVERRIDE
+(the local cache wipes with the disk there).
+Optional hardening: run `npm run set-admin-hash` to seed the local cache / env,
+and change the default to a machine-generated secret in Admin Security.
 
-(5) SLEEP-WAKE STAYS ACTIVE. A sleeping box keeps serving its baked words; a wake
+(4b) 447 ADDENDUM — PER-MACHINE WARNING + LIVE-OFFLINE LOW. Area 4 WARNING now prints the checked copy's path plus store/file/env states and says passwords are per-machine: a change made on live does not clear the office report — repeat it on the copy that still warns, then re-run the report there. live-offline now logs at low (was medium); the report/status cap it at low and append "resolved: live back online afterwards" when live answers again, so a transient sleep stops sitting as MEDIUM while area 3 shows online.
+
+(4c) 448 ADDENDUM — CHANGE REFLECTS AT ONCE + LIVE-CHANGE DETECTION. Same-machine changes now flush the store file + local cache synchronously inside the password-change call, so the very next report already sees the new hash (no debounce wait, no restart). Cross-machine: the check reads the LIVE site's public password-generation number and compares it with this copy's — if the change happened on live, the notice names both generations and says to repeat the change here. If you re-extracted updates into a fresh folder instead of over the existing one, data/ was left behind: extract over the existing folder, or change the password again here.
+
+(4d) 449 ADDENDUM — DEFAULT IS NOT A VULNERABILITY (office request). Both shipped-default rows in area 4 (generic + changed-on-live) now read NOTICE/low (grey) instead of WARNING/medium (yellow): the default password never shows as a vulnerability anywhere. Attacks (probing bursts, whitelisted hash, missing session gate) still RED ALERT; a custom password still SECURE.
+
+(5) HOST BUILDS SURVIVE A MISSING/STALE LOCKFILE. render.yaml + netlify.toml now
+build with `(npm ci || npm install) && npm run build`: clean install off the lock
+when it matches, fresh resolve otherwise. Update zips never carry
+package-lock.json, so this was reding deploys — it cannot anymore. If a deploy
+still reds, read the host build log: the failing step now names itself.
+
+(6) SLEEP-WAKE STAYS ACTIVE. A sleeping box keeps serving its baked words; a wake
 re-serves the last publish whole (words + stamp + history) from the deploy bake /
-pushed mirror with no office action. On diskless hosts the words survive but sign-in
-returns to the shipped default (mount a disk at data/ to keep accounts across sleeps).
+pushed mirror with no office action. On diskless hosts the words survive but
+sub-admins re-register (mount a disk at data/ to keep accounts across sleeps).
 Missing uploads heal back from the browser cache / public mirror without an office
 click, so slides never go blank after a wipe.
 
-(6) PUBLISH AND PUBLISH NOW ARE THE SAME. Both buttons run the attached rule above —
+(7) PUBLISH AND PUBLISH NOW ARE THE SAME. Both buttons run the attached rule above —
 same pipeline, same note, same toasts, same everywhere-effect, both directions.
 
 Still ORDER: BACK UP FIRST (Tools backup, download it), extract fully incl. index.html
 BOTH sides (same zip), `npm run dev:fresh` + restart the office backend, hard refresh;
-sign in once (the new deploy asks for it; dev restarts keep you signed in); Publish
-ONCE from any signed-in admin copy — every copy lifts within seconds online (or at
-first sync); THEN bake-seed, commit+push full step-0 set, rebuild BOTH hosts; Publish
-on each host; reload ALL admin tabs. Proof: window.__womBuild = { notes: 442,
-code: "unified442" }; verifier section OOO (durable office password + full-security
-PDFs) passes. Files: src/lib/hooks.ts (442/unified442) + index.html (wom-notes/code),
+sign in with the shipped default (the new deploy asks for it; dev restarts keep
+you signed in); OPTIONAL: change the password in Admin Security (needs 2FA) and —
+for a custom password on a diskless host — set ADMIN_HASH_OVERRIDE on Render to
+the new 64-hex hash; Publish ONCE from any signed-in admin copy — every copy lifts
+within seconds online (or at first sync); THEN bake-seed, commit+push full step-0
+set, rebuild BOTH hosts; Publish on each host; reload ALL admin tabs; confirm area
+4 reads SECURE after a custom password, grey NOTICE on the shipped default. Proof: window.__womBuild = { notes: 449,
+code: "unified449" }; verifier section OOO (no hashes in git + full-security
+PDFs + dev-start PDF refresh + 5-minute/3-minute monitoring cadence) passes. Files: src/lib/hooks.ts (449/unified449) + index.html (wom-notes/code),
 scripts/security-log.mjs (board + legend + persistence in every PDF, buildPdfWithBoard),
 scripts/serve.mjs + scripts/vite-cms-backend.mjs (admin download awaits the board),
 scripts/security-status.mjs + scripts/security-report.mjs (incident evidence + persistence note),
-scripts/cms-local.mjs + scripts/cms-server.js + scripts/waf.mjs + .gitignore (dashboard hash
-rides git, server hashes too, AUTH_RPCS covers setMainPassword), src/SPEC.md (note 442),
-src/tools/verify-update.mjs (OOO lock + missing-flag hardening), src/TODO.md (hash location).
+scripts/cms-local.mjs + scripts/cms-server.js + scripts/waf.mjs + scripts/security-checks.mjs + scripts/set-admin-override.mjs + .gitignore (no shipped credential, local-only hash cache, committed-credential RED ALERT, AUTH_RPCS covers setMainPassword),
+scripts/auto-push.mjs (unstages auth records), render.yaml + netlify.toml (resilient install),
+src/SPEC.md (note 449), src/tools/verify-update.mjs (OOO lock), src/TODO.md + src/README.md + DEPLOY.md + scripts/SECURITY.md (no-hash docs).

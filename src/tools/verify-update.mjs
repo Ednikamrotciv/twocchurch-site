@@ -2298,8 +2298,8 @@ const notes = Number((text["src/lib/hooks.ts"].match(/BUILD_NOTES = (\d+)/) || [
     const pwMMM = "test-office-password-1";
     const pwDigest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(pwMMM));
     const pwHashMMM = [...new Uint8Array(pwDigest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-    const testSrc = srvMMM.replace(/var ADMIN_HASH = "[0-9a-f]+"/, 'var ADMIN_HASH = "' + pwHashMMM + '"');
-    ok("test seam swaps the password", testSrc !== srvMMM, "the shipped hash must be replaceable in tests");
+    const testSrc = srvMMM.replace(/var ADMIN_HASH = "[0-9a-f]*"/, 'var ADMIN_HASH = "' + pwHashMMM + '"');
+    ok("test seam swaps the password", testSrc !== srvMMM, "settable admin hash seam (note 446: shipped default swaps for tests)");
     const officeConn = { id: "mmm-office", net: ["local", 0, 0] };
     const officeConn2 = { id: "mmm-office-2", net: ["local", 0, 0] };
     const stateMMM = new Uint8Array(8 * 1024 * 1024);
@@ -2366,8 +2366,9 @@ const notes = Number((text["src/lib/hooks.ts"].match(/BUILD_NOTES = (\d+)/) || [
   ok("fill shares itself", has(edNNN, "sharedLiveRef") && has(edNNN, 'cms.publishSection("live"') && has(edNNN, "putting it on screen now"), "the filled link must reach visitors with no Publish press, and never flip the on-air switch");
   ok("fill never fights a kill", has(edNNN, "10 * 60_000") && has(edNNN, "(a kill must stand)"), "a fresh Stop must stand");
   ok("share never rides half-typed words", has(edNNN, 'pendingSections().includes("live")') && has(edNNN, "nothing half-typed"), "unsaved office edits and signed-out copies stay manual");
-  /* OOO. durable office password + full-security PDFs (notes 441-442):
-       dashboard hash rides git, every PDF carries board + incidents + legend. */
+  /* OOO. custom hashes never in git + full-security PDFs (note 446):
+       shipped default stays in source per office request, custom hashes stay
+       local-only, every PDF carries board + incidents + legend. */
   const secLogOOO = text["scripts/security-log.mjs"];
   const secStatusOOO = text["scripts/security-status.mjs"];
   const secReportOOO = text["scripts/security-report.mjs"];
@@ -2378,16 +2379,28 @@ const notes = Number((text["src/lib/hooks.ts"].match(/BUILD_NOTES = (\d+)/) || [
   const serveOOO = text["scripts/serve.mjs"];
   const viteOOO = text["scripts/vite-cms-backend.mjs"];
   const giOOO = text[".gitignore"];
-  ok("password change persists to git", has(cmsLocalOOO, "persistAdminHash") && has(cmsLocalOOO, "admin-hash.json"), "a dashboard change must mirror its hash to data/admin-hash.json");
-  ok("durable file ships", has(giOOO, "!data/admin-hash.json"), "the hash file must ride git; the state bin must never");
-  ok("server honors durable + env + default", has(srvOOO, "MAIN_HASH") && has(srvOOO, "admin-hash.json"), "boot precedence: live store > durable file > env override > shipped default");
+  const autoOOO = text["scripts/auto-push.mjs"];
+  ok("shipped default restored", has(srvOOO, 'var ADMIN_HASH = "ef797c8118f02dfb649607dd5d3f8c7623048c9c063d532cc95c5ed7a898a64f"'), "office request (note 446): shipped default signs the office in on a fresh copy");
+  ok("password hash stays local", has(cmsLocalOOO, "persistAdminHash") && has(cmsLocalOOO, "admin-hash.json") && has(cmsLocalOOO, "never pushed"), "a dashboard change must mirror its hash to the LOCAL cache only");
+  ok("hash cache never ships", has(giOOO, "data/admin-hash.json") && !has(giOOO, "!data/admin-hash.json"), "admin-hash.json must be ignored (the negation must be gone); the state bin must never ship");
+  ok("push unstages auth records", has(autoOOO, "data/admin-hash.json") && has(autoOOO, "data/cms-state.bin"), "auto-push must unstage the hash cache + state bin defensively");
+  ok("server honors local + env, shipped fallback", has(srvOOO, "MAIN_HASH") && has(srvOOO, "admin-hash.json") && has(srvOOO, "shipped ADMIN_HASH"), "boot precedence: live store > local file > env override > shipped default");
+  ok("whitelisted hash trips RED ALERT", has(secChecksOOO, "whitelistedHash") && has(secChecksOOO, "whitelisted in .gitignore"), "a whitelisted hash file must hold area 4 red (shipped default is intentional)");
+  ok("area 4 names the copy", has(secChecksOOO, "per-machine") && has(secChecksOOO, "on THIS copy"), "the default notice must say which machine still uses the default and that passwords are per-machine");
+  ok("shipped default is never a vulnerability", !has(secChecksOOO, 'row(AREAS[3], "WARNING"'), "area 4 must show no WARNING at all (note 449): shipped default reads NOTICE/low, attacks still RED ALERT, custom still SECURE");
+  ok("password change reflects at once", has(cmsLocalOOO, "saveNow") && has(cmsLocalOOO, 'await saveNow()'), "setMainPassword must flush the store file in the same call (no debounce wait for the next report)");
+  ok("live change is detected", has(secChecksOOO, "livePwgen") && has(secChecksOOO, "changed on the LIVE site"), "the check must compare live vs office password generations and name the repeat-here fix");
   ok("backend hashes plaintext too", has(srvOOO, "setMainPassword"), "setMainPassword must accept a plaintext password and hash it server-side");
   ok("odd passwords never WAF-blocked", has(wafOOO, "AUTH_RPCS") && has(wafOOO, '"setMainPassword"'), "auth bodies must skip signature scans like login does");
   ok("PDF builder takes persistence note", has(secLogOOO, 'persistenceNote = ""'), "every PDF must print its evidence-persistence line");
   ok("PDF prints classification legend", has(secLogOOO, "Classes: blocked-request"), "a blocked request or throttle must never read as a breach");
   ok("admin download carries the board", has(secLogOOO, "buildPdfWithBoard") && has(serveOOO, "buildPdfWithBoard ? await secLog.buildPdfWithBoard()") && has(viteOOO, "buildPdfWithBoard"), "the /__security/report.pdf doors must await the board PDF with sync fallback");
+  ok("live-offline is low + resolved", has(secLogOOO, 'level: "low"') && has(secReportOOO, "liveOnlineAfter") && has(secStatusOOO, "liveOnlineAfter"), "a sleep/offline is operational (low NOTICE), capped at low and marked resolved once live answers again");
   ok("status refresh keeps incident evidence", has(secStatusOOO, "uniqueIncidentList") && !has(secStatusOOO, ", null, rows)"), "the on-disk PDF must aggregate incidents, never pass null");
   ok("report refresh keeps persistence note", has(secReportOOO, "persistNote"), "security:report must pass PERSISTENT/EPHEMERAL into the PDF");
+  ok("dev start refreshes the PDF", has(secStatusOOO, "PDF refreshed: data/security-report-latest.pdf") && !has(secStatusOOO, "PDF untouched"), "every dev start must leave the monitoring PDF in data/");
+  ok("5-minute cadence ticks quietly", has(secLogOOO, "startPdfRefresh") && has(secLogOOO, "NORMAL_PDF_MS = 5 * 60 * 1000") && has(secLogOOO, "latestOnly: true, quiet: true"), "the servers must refresh the latest PDF every 5 minutes without spam");
+  ok("extreme breach is immediate + 3-minute", has(secLogOOO, "BREACH_PDF_MS = 3 * 60 * 1000") && has(secLogOOO, "ensureBreachTimer()") && has(serveOOO, "secLog.startPdfRefresh()"), "a fresh critical must mint evidence at once and keep a 3-minute cadence while active");
   ok("area-3 cache can persist", has(secChecksOOO, "readdir, writeFile"), "the live-cache write must be imported or availability stays \"skipped\"");
   return out.join("\n");
 }

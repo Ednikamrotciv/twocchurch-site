@@ -88,28 +88,33 @@ var MAX_INVITES = 20;
 var INVITE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /* SHA-256 of the admin password (hex). Generated at build time; the plaintext
-   never appears in this source. */
+   never appears in this source. Restored per office request (note 446): the
+   shipped default signs the office in on a fresh copy; a dashboard password
+   change overrides it in the store (see writeMeta) and survives restarts. */
 var ADMIN_HASH = "ef797c8118f02dfb649607dd5d3f8c7623048c9c063d532cc95c5ed7a898a64f";
 
-/* A changed main password is stored as a hash override in the meta blob (see
-   writeMeta) — the shipped hash above stays as the fallback. Only the hash is
-   ever stored, never the password itself. The same hash is also mirrored to
-   data/admin-hash.json by the host (see cms-local.mjs persistAdminHash), which
-   rides git with the repo — so diskless deploys and restarts recover the
-   dashboard's password with no manual env var. Applied after loadState below. */
+/* A changed main password lives in the store beside the words (see writeMeta)
+   and in the host's LOCAL cache file below — never in this source, never in
+   git. Only hashes are ever stored, never the password itself. Applied after
+   loadState below. */
 
 /* How many times the main password has changed. Reported with every sign-in
    and content answer so a browser holding the old password signs itself out
    the moment it hears a newer number — no reload, no confusion. */
 var PWGEN = 0;
 var MAIN_HASH = "";
-/* Protected-env override (set by the host from ADMIN_HASH_OVERRIDE, never
-   committed) and the durable password file (data/admin-hash.json, committed
-   by the host on every dashboard password change — hash only, never the
-   password) are both applied AFTER loadState() below, so the live store's own
-   hash always wins, then the file, then the manual env override, then the
-   shipped default above. Only hashes ever ride here; the plaintext appears
-   nowhere. Normal runs ignore all of this. */
+/* Credential channels (note 446 — custom hashes are never committed):
+   - ADMIN_HASH_OVERRIDE (protected env, set by the host, never committed):
+     manual setup / recovery. A 64-hex SHA-256 only, never the password.
+   - data/admin-hash.json (LOCAL disk cache, git-ignored, never pushed — see
+     cms-local.mjs persistAdminHash): written on every dashboard password
+     change so office restarts recover it with no env edit. Useless on a
+     diskless host (wiped with the disk), where the env var is required.
+   Both are applied AFTER loadState() below, so the live store's own hash
+   (a dashboard change) always wins, then the local file, then the env
+   override — and with none of them set the shipped ADMIN_HASH above signs
+   the office in. Only hashes ever ride either channel; the plaintext appears
+   nowhere. */
 
 /* ------------------------------------------------------------------- views */
 
@@ -978,19 +983,22 @@ function setSection(id, value) {
 
 loadState();
 
-/* Office-password durability (no manual env var): after the store loads, fill
-   a missing hash from the durable file first, then the manual env override —
-   the live store's own hash (a just-made dashboard change) always wins, then
-   the committed file (survives diskless deploys/restarts), then the env var
-   (legacy manual setup), then the shipped default. Never throws. */
+/* Office-password setup (note 446 — shipped default restored): after the
+   store loads, fill a missing hash from the local file first, then the env
+   override — the live store's own hash (a dashboard password change) always
+   wins, then the local cache, then the env var, then the shipped ADMIN_HASH
+   above. Never throws. */
 try {
   if (!MAIN_HASH) {
     var durableHash = (typeof self.__durableAdminHash === "string" && /^[0-9a-f]{64}$/.test(self.__durableAdminHash)) ? self.__durableAdminHash : "";
     var envHash = (typeof self.__adminHashOverride === "string" && /^[0-9a-f]{64}$/.test(self.__adminHashOverride)) ? self.__adminHashOverride : "";
     if (durableHash || envHash) MAIN_HASH = durableHash || envHash;
   }
+  if (!MAIN_HASH && !ADMIN_HASH) {
+    try { console.log("cms backend: NO admin password configured — sign-in is locked. Change the password in Admin Security, then restart."); } catch (e) {}
+  }
 } catch (e) {
-  /* an unreadable file/override must never break boot — shipped hash stands */
+  /* an unreadable file/override must never break boot — shipped default stands */
 }
 
 /* A stored handle clears once, on the first boot of this update, on every copy that runs

@@ -72,10 +72,12 @@ try {
     await writeFile(path.join(dir, "security-status.json"), JSON.stringify({ at: new Date().toISOString(), rows }, null, 2));
   } catch {}
   // Refresh the PDF so it carries the same board (best effort — never blocks dev).
-  // Skipped in --fast mode: the PDF rebuild reads + renders up to 300 events
-  // on every dev start for no runtime benefit. Run `npm run security:status`
-  // (or security:report) for the full refresh.
-  if (!fast) {
+  // Runs in --fast mode too: the rebuild is one log read + one buffer build +
+  // one write (milliseconds) — the slow part was never the PDF, it was the live
+  // re-check, and fast mode already answers that from the 5-minute cache. So
+  // every `npm run dev` leaves a fresh data/security-report-latest.pdf behind,
+  // like before; run `npm run security:report` for the full live re-check.
+  {
   try {
     const { buildPdfBuffer } = await import("./security-log.mjs");
     const base = process.env.SECURITY_LOG_DIR || path.join(ROOT, "data");
@@ -98,6 +100,24 @@ try {
       if (_ex && _t - _ex.lastMs < _WIN) { _ex.count += 1; _ex.lastTs = _e.ts; _ex.lastMs = _t; }
       else _inc.set(_k, { key: _k, kind: _e.kind, class: _e.class || "notice", ip: _e.ip, route: _e.route, count: 1, firstTs: _e.ts, lastTs: _e.ts, lastMs: _t, maxLevel: _e.level, sample: String(_e.detail || "").slice(0, 220), hint: String(_e.hint || "").slice(0, 220) });
     }
+    const liveOnlineAfter = new Map();
+    for (const _e of events) {
+      if (_e && _e.kind === "live-online") {
+        const _t = Date.parse(_e.ts) || 0;
+        const _r = String(_e.route || "");
+        if (!liveOnlineAfter.has(_r) || _t > liveOnlineAfter.get(_r)) liveOnlineAfter.set(_r, _t);
+      }
+    }
+    for (const _v of _inc.values()) {
+      if (_v.kind === "live-offline") {
+        const _ord = { info: 0, low: 1, medium: 2, high: 3, critical: 4 };
+        if ((_ord[_v.maxLevel] ?? 0) > 1) _v.maxLevel = "low";
+        const _back = liveOnlineAfter.get(String(_v.route || ""));
+        if (_back && _back > _v.lastMs) {
+          _v.sample = String(_v.sample || "") + " — resolved: live back online afterwards";
+        }
+      }
+    }
     const uniqueIncidentList = [..._inc.values()].sort((a, b) => (a.lastMs < b.lastMs ? 1 : -1));
     const _needsReview = uniqueIncidentList.filter((i) => i.class === "security-incident" || ((({ info: 0, low: 1, medium: 2, high: 3, critical: 4 })[i.maxLevel] ?? 0) >= 3 && i.class === "blocked-request")).length;
     const _onRender = !!process.env.RENDER;
@@ -111,9 +131,8 @@ try {
   } catch (e) {
     console.log(`PDF refresh skipped (${String((e && e.message) || e).slice(0, 120)}) — run npm run security:report.`);
   }
-  } else {
-    console.log("(fast posture check — PDF untouched; run npm run security:report for a fresh PDF)");
   }
+  if (fast) console.log("(fast checks — PDF refreshed from the 5-minute cache; run npm run security:report for a full live re-check)");
   // Windows fix: never force-exit with open fetch/socket handles (win32 libuv
   // UV_HANDLE_CLOSING assertion). Let the loop drain naturally instead.
   process.exitCode = 0;

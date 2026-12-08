@@ -203,6 +203,10 @@ try {
    Maintenance / clean-deploy / live-relay behavior is untouched: this layer
    only blocks malicious patterns, never Publish/Recover/version/seed flows. */
 const secLog = createSecurityLog({ rootDir: ROOT, service: "serve" });
+// Monitoring-PDF cadence: latest PDF refreshes every 5 minutes on its own; an
+// extreme (critical) breach refreshes at once + every 3 min while active.
+// Unref'd timers — never hold the port, never block serving.
+try { secLog.startPdfRefresh(); } catch { /* evidence still logs; doors still serve */ }
 const waf = createWaf();
 const anomaly = createSessionAnomaly({ log: (e) => secLog.log(e) });
 /* First-Publish proof (the "other browsers still wait" fix): after every
@@ -325,7 +329,7 @@ try {
 // checks the deploy reported unhealthy until YouTube/the live box answered.
 // printPostureBoard() is fire-and-forget from the listen callback below.
 function printPostureBoard() {
-  import("./security-checks.mjs").then(({ runSecurityChecks }) => runSecurityChecks(ROOT)).then((rows) => {
+  import("./security-checks.mjs").then(({ runSecurityChecks }) => runSecurityChecks(ROOT)).then(async (rows) => {
     const useColor = !process.env.NO_COLOR;
     const C = { redBg: "\x1b[41m\x1b[37m", yellow: "\x1b[33m", green: "\x1b[32m", grey: "\x1b[90m", reset: "\x1b[0m" };
     console.log(" SECURITY POSTURE — 7 areas (RED ALERT = attack; WARNING/NOTICE = operational, not an attack)");
@@ -333,6 +337,19 @@ function printPostureBoard() {
       const c = r.status === "RED ALERT" ? C.redBg : r.status === "WARNING" ? C.yellow : r.status === "SECURE" ? C.green : C.grey;
       console.log(`  ${(useColor ? c : "")}${String(r.area).slice(0, 42).padEnd(42)} | ${r.status}${(useColor ? C.reset : "")}${r.status === "RED ALERT" ? "  <-- RED ALERT" : ""} — ${String(r.detail).slice(0, 160)}`);
     }
+    // Keep data/security-report-latest.pdf fresh on the host too (latest only —
+    // timestamped copies stay incident-driven): same board + live evidence.
+    try {
+      const { buildPdfBuffer } = await import("./security-log.mjs");
+      const dir = process.env.SECURITY_LOG_DIR || path.join(ROOT, "data");
+      const evts = secLog.getEvents(300).slice().reverse();
+      const incs = secLog.getIncidents(120);
+      const rev = secLog.incidentsNeedingReview().length;
+      let note = "";
+      try { note = secLog.getPersistence().reason || ""; } catch {}
+      await mkdir(dir, { recursive: true });
+      await writeFile(path.join(dir, "security-report-latest.pdf"), buildPdfBuffer(evts, rev, incs, rows, note));
+    } catch { /* board already printed; PDF follows on next report/incident */ }
   }).catch(() => { /* info only — never breaks serving */ });
 }
 

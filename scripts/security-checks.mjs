@@ -14,8 +14,11 @@
 //   - Real attacks / shield holes -> high/critical -> RED ALERT (red in the
 //     terminal, red in the PDF). These are the most serious problems.
 //   - Operational gaps that are NOT attacks (ephemeral disk, no snapshot yet,
-//     live box asleep, default-password hygiene) -> low/medium -> WARNING or
-//     NOTICE (yellow/green/grey, never red).
+//     live box asleep) -> low/medium -> WARNING or NOTICE (yellow/green/grey,
+//     never red).
+//   - The shipped default password (note 449) is an operational NOTICE, never
+//     a vulnerability: low severity, grey, no WARNING — the office asked that
+//     the default not read as an attack or a gap.
 //
 // Used by:
 //   - scripts/security-status.mjs  (terminal table on `npm run dev` via predev)
@@ -350,14 +353,93 @@ export async function runSecurityChecks(rootDir) {
     const hasConnLimit = /allowAttempt|netFails|pending2fa/.test(serverSrc);
     const override = String(process.env.ADMIN_HASH_OVERRIDE || "").trim();
     const overrideOk = /^[0-9a-fA-F]{64}$/.test(override);
-    /* Durable password file (automation): a dashboard change saves its hash to
-       data/admin-hash.json, which rides git — diskless sleeps recover it with
-       no manual env var. Either channel counts as stable. */
+    /* Shipped default restored per office request (note 446): a non-empty
+       ADMIN_HASH is intentional — the office signs in on a fresh copy.
+       Only a whitelisted custom hash file would ship a secret, so only that
+       stays a RED ALERT. */
+    let whitelistedHash = false;
+    try {
+      const gi = await readText(path.join(ROOT, ".gitignore"));
+      if (gi && gi.includes("!data/admin-hash.json")) whitelistedHash = true;
+    } catch { /* no gitignore — the file may still ride; verifier locks this */ }
+    /* Credential channels (note 448): a dashboard password change lives in
+       three places — the live store (data/cms-state.bin meta.mainHash),
+       the LOCAL data/admin-hash.json cache (office disk only, git-ignored),
+       or the ADMIN_HASH_OVERRIDE env var (required on diskless hosts).
+       With none of them set the shipped ADMIN_HASH default signs the office
+       in. The check reads all three, so it clears the moment the new
+       password lands — the server flushes the store file + cache at once on
+       every change (note 448), so no stale rows after a change, no
+       restart needed. */
     let durableOk = false;
     try {
       const rawDur = JSON.parse(await readFile(path.join(ROOT, "data", "admin-hash.json"), "utf8"));
       durableOk = !!(rawDur && typeof rawDur.sha256 === "string" && /^[0-9a-fA-F]{64}$/.test(rawDur.sha256));
     } catch { durableOk = false; }
+    let storeHasCustom = false;
+    let storePwgen = 0;
+    try {
+      const bin = await readFile(path.join(ROOT, "data", "cms-state.bin"));
+      const dv = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+      if (bin.length >= 34 && bin[0] === 0xc7 && bin[1] === 2) {
+        const metaChars = dv.getUint32(14, false);
+        const sectionChars = dv.getUint32(26, false);
+        const base = (34 + 64 * 48) / 2;
+        if ((base + sectionChars + metaChars) * 2 <= bin.length && metaChars > 0 && metaChars < 500000) {
+          const metaText = Buffer.from(bin.buffer, bin.byteOffset + (base + sectionChars) * 2, metaChars * 2).toString("utf16le");
+          const parsed = JSON.parse(metaText);
+          if (parsed && typeof parsed.mainHash === "string" && /^[0-9a-fA-F]{64}$/.test(parsed.mainHash)) storeHasCustom = true;
+          if (parsed && typeof parsed.pwgen === "number" && isFinite(parsed.pwgen)) storePwgen = Math.floor(parsed.pwgen);
+        }
+      }
+    } catch { storeHasCustom = false; }
+    const hasCustom = overrideOk || durableOk || storeHasCustom;
+    /* Cross-machine detection (note 448 — passwords are per-machine; note 449:
+       the shipped default is an operational notice, never a vulnerability):
+       the public getContent answer carries the password generation number
+       (pwgen, no secret), so a change made on the LIVE site is visible here
+       as livePwgen > office storePwgen. Best-effort short fetch — a sleeping
+       box simply yields null and the NOTICE below stays generic. */
+    let livePwgen = null;
+    try {
+      let liveUrl = "";
+      try {
+        const rawCfg = await readFile(path.join(ROOT, "cms-server.txt"), "utf8");
+        const first = String(rawCfg).split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"))[0] || "";
+        const clean = first.replace(/\/+$/, "");
+        if (/^https?:\/\/[^/\s]+$/i.test(clean)) liveUrl = clean;
+      } catch {}
+      if (liveUrl) {
+        // Same public RPC the follow loop reads (POST, empty body): carries
+        // pwgen (a number, no secret). Short leash — a sleeping box yields
+        // null and the NOTICE below stays generic.
+        let ctrl = null;
+        let timer = 0;
+        try {
+          if (typeof AbortController !== "undefined") {
+            ctrl = new AbortController();
+            timer = setTimeout(() => { try { ctrl.abort(); } catch {} }, 2500);
+            try { if (timer && timer.unref) timer.unref(); } catch {}
+          }
+          const r = await fetch(liveUrl + "/__cms/getContent?conn=securitycheck", {
+            method: "POST",
+            headers: { "content-type": "text/plain;charset=utf-8" },
+            body: "",
+            cache: "no-store",
+            signal: ctrl ? ctrl.signal : undefined,
+          });
+          if (timer) clearTimeout(timer);
+          try {
+            const body = await r.json();
+            if (body && body.ok === true && typeof body.pwgen === "number" && isFinite(body.pwgen)) livePwgen = Math.floor(body.pwgen);
+          } catch {}
+          try { if (r && r.body && r.body.cancel) await r.body.cancel(); } catch {}
+        } catch {
+          if (timer) clearTimeout(timer);
+          livePwgen = null;
+        }
+      }
+    } catch { livePwgen = null; }
     let events = [];
     try { events = parseJsonl(await readFile(jsonlPath, "utf8")); } catch {}
     const probing = recentOnly(aggregateIncidents(events)).filter((i) => i.kind === "auth-probing" || i.kind === "privilege-escalation").length;
@@ -365,18 +447,26 @@ export async function runSecurityChecks(rootDir) {
       out.push(row(AREAS[3], "RED ALERT", "critical", true,
         "admin session gate not found in scripts/cms-server.js — sign-in checks may be bypassed",
         "restore scripts/cms-server.js from backup; do not publish until sessionDeny/sessionLive guard every admin RPC."));
+    } else if (whitelistedHash) {
+      out.push(row(AREAS[3], "RED ALERT", "critical", true,
+        "data/admin-hash.json is whitelisted in .gitignore — a password hash would ship to every repo reader",
+        "delete the .gitignore negation, unstage the file (auto-push does it), and rotate the office password."));
     } else if (probing >= 2) {
       out.push(row(AREAS[3], "RED ALERT", "high", true,
         `password-guessing pace in the last 24h (${probing} probing incident(s)) — per-IP + per-connection throttles are holding`,
         "confirm 2FA is on (Admin Security); block repeat IPs at the host firewall if it continues."));
-    } else if (!overrideOk && !durableOk) {
-      out.push(row(AREAS[3], "WARNING", "medium", false,
-        `server-side hash sign-in ${hasTotp ? "+ 2FA" : "(no 2FA found)"} ${hasConnLimit ? "+ per-connection/network throttles" : ""} — but no durable password saved yet, so diskless sleeps fall back to the shipped default`,
-        "change the office password once from the dashboard (Tools → Office password) — its hash saves to data/admin-hash.json and rides git automatically; or set ADMIN_HASH_OVERRIDE (64-hex, never the password) as a manual fallback."));
+    } else if (!hasCustom && livePwgen !== null && livePwgen > storePwgen) {
+      out.push(row(AREAS[3], "NOTICE", "low", false,
+        `server-side hash sign-in ${hasTotp ? "+ 2FA" : "(no 2FA found)"} ${hasConnLimit ? "+ per-connection/network throttles" : ""} — password changed on the LIVE site (generation ${livePwgen}) but THIS copy (${ROOT}) still uses the shipped default (generation ${storePwgen}); operational notice, not an attack`,
+        "passwords are per-machine: repeat the same change on this copy (Admin Security, needs 2FA), then re-run the report here — it turns SECURE at once, no restart needed."));
+    } else if (!hasCustom) {
+      out.push(row(AREAS[3], "NOTICE", "low", false,
+        `server-side hash sign-in ${hasTotp ? "+ 2FA" : "(no 2FA found)"} ${hasConnLimit ? "+ per-connection/network throttles" : ""} — shipped default password active on THIS copy (${ROOT}); operational notice, not an attack. store: no custom, file: ${durableOk ? "present" : "missing"}, env: ${overrideOk ? "set" : "not set"}${livePwgen !== null ? `, live: generation ${livePwgen}` : ""}`,
+        "change it on this copy (Admin Security, needs 2FA) any time you want — it turns SECURE at once, no restart needed. If you re-extracted updates into a fresh folder, data/ was left behind: extract over the existing folder instead, or change the password again here. Diskless hosts also set ADMIN_HASH_OVERRIDE so sleeps keep a custom password."));
     } else {
       out.push(row(AREAS[3], "SECURE", "low", false,
-        `server-side hash-only secrets ${hasTotp ? "+ 2FA" : ""} ${hasConnLimit ? "+ per-connection/network throttles" : ""} + ${durableOk ? "dashboard-saved hash (data/admin-hash.json)" : "ADMIN_HASH_OVERRIDE"} stable across sleeps`,
-        "no plaintext password anywhere in code; sessions idle-expire in 15 min."));
+        `server-side hash-only secrets ${hasTotp ? "+ 2FA" : ""} ${hasConnLimit ? "+ per-connection/network throttles" : ""} + custom password active${storeHasCustom ? " (live store)" : ""}${durableOk && !storeHasCustom ? " (local cache)" : ""}${overrideOk && !storeHasCustom && !durableOk ? " (env override)" : ""} — shipped default replaced`,
+        "no plaintext password anywhere in code or git; sessions idle-expire in 15 min."));
     }
   } catch (e) {
     out.push(row(AREAS[3], "NOTICE", "low", false, `login check skipped (${String((e && e.message) || e).slice(0, 120)})`, "re-run npm run security:status."));
