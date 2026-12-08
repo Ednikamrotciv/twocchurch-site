@@ -211,6 +211,11 @@ const req = (pathname, method = "GET", ip = "127.0.0.1", search = "") =>
   ok(!printed.includes("EVIL-INJECTED: pwned\n") && printed.split("\n").filter((l) => l.includes("[SEC]")).length === 1, "log injection neutralized to one terminal line");
   const pdf = slog.buildPdf();
   ok(Buffer.isBuffer(pdf) && pdf.slice(0, 5).toString() === "%PDF-", "PDF builder emits a valid PDF");
+  ok(pdf.includes(Buffer.from("Evidence persistence")), "sync PDF carries persistence note (missing security info)");
+  ok(pdf.includes(Buffer.from("Classes:")), "sync PDF carries classification legend (missing security info)");
+  const pdfBoard = await slog.buildPdfWithBoard();
+  ok(Buffer.isBuffer(pdfBoard) && pdfBoard.includes(Buffer.from("SECURITY POSTURE")), "admin-download PDF carries 7-area posture board (missing security info)");
+  ok(pdfBoard.includes(Buffer.from("Evidence persistence")), "admin-download PDF carries persistence note");
   const persist = slog.getPersistence();
   ok(persist && typeof persist.persistent === "boolean" && persist.file.includes("security-events.jsonl"), "persistence reporter answers honestly");
   await rm(dir, { recursive: true, force: true });

@@ -7,6 +7,7 @@
 import { writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { runSecurityChecks } from "./security-checks.mjs";
+import { buildPdfBuffer as _buildPdfBuffer, classifyEvent as _classifyEvent, aggregateKey as _aggregateKey } from "./security-log.mjs";
 
 const RED_BG = "\x1b[41m\x1b[37m";
 const RED = "\x1b[31m";
@@ -84,7 +85,26 @@ try {
       const raw = await readFile(path.join(base, "security-events.jsonl"), "utf8");
       events = String(raw).split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean).slice(-300);
     } catch {}
-    const buf = buildPdfBuffer(events, rows.filter((r) => r.status === "RED ALERT").length, null, rows);
+    const _aggKinds = new Set(["waf-block", "rate-limit", "rate-throttle", "auth-fail", "auth-probing", "privilege-escalation", "file-deny", "unusual-volume", "live-offline", "publish-stuck"]);
+    const _inc = new Map();
+    const _WIN = 10 * 60 * 1000;
+    for (const _e of events) {
+      if (!_e || typeof _e !== "object") continue;
+      if (!_e.class) { try { _e.class = _classifyEvent(_e); } catch {} }
+      if (!_aggKinds.has(String(_e.kind || ""))) continue;
+      const _k = _aggregateKey(_e);
+      const _t = Date.parse(_e.ts) || 0;
+      const _ex = _inc.get(_k);
+      if (_ex && _t - _ex.lastMs < _WIN) { _ex.count += 1; _ex.lastTs = _e.ts; _ex.lastMs = _t; }
+      else _inc.set(_k, { key: _k, kind: _e.kind, class: _e.class || "notice", ip: _e.ip, route: _e.route, count: 1, firstTs: _e.ts, lastTs: _e.ts, lastMs: _t, maxLevel: _e.level, sample: String(_e.detail || "").slice(0, 220), hint: String(_e.hint || "").slice(0, 220) });
+    }
+    const uniqueIncidentList = [..._inc.values()].sort((a, b) => (a.lastMs < b.lastMs ? 1 : -1));
+    const _needsReview = uniqueIncidentList.filter((i) => i.class === "security-incident" || ((({ info: 0, low: 1, medium: 2, high: 3, critical: 4 })[i.maxLevel] ?? 0) >= 3 && i.class === "blocked-request")).length;
+    const _onRender = !!process.env.RENDER;
+    const _persist = (!_onRender || process.env.DATA_DIR || process.env.SECURITY_PERSISTENT === "1" || process.env.SECURITY_LOG_DIR)
+      ? "PERSISTENT — evidence survives restarts"
+      : "EPHEMERAL — mount a disk at data/ (or set SECURITY_LOG_DIR) to keep evidence";
+    const buf = _buildPdfBuffer(events, _needsReview, uniqueIncidentList.slice(-120), rows, _persist);
     await mkdir(base, { recursive: true });
     await writeFile(path.join(base, "security-report-latest.pdf"), buf);
     console.log("PDF refreshed: data/security-report-latest.pdf (7-area board inside)");

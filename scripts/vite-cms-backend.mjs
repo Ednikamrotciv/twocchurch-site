@@ -491,7 +491,11 @@ export function cmsBackend() {
               return;
             }
             const evts = secLog ? secLog.getEvents(1000).reverse() : [];
-            const pdf = secLog ? secLog.buildPdf() : Buffer.from("%PDF-1.4\n%EOF", "latin1");
+            let pdf = null;
+            try {
+              pdf = secLog ? (secLog.buildPdfWithBoard ? await secLog.buildPdfWithBoard() : secLog.buildPdf()) : null;
+            } catch { pdf = null; }
+            if (!pdf) pdf = secLog ? secLog.buildPdf() : Buffer.from("%PDF-1.4\n%EOF", "latin1");
             try {
               if (secLog) secLog.log({ level: "info", kind: "pdf-download", ip: client, route: pathname, detail: `admin downloaded security PDF (${evts.length} events)`, category: "security", status: 200, reqId: rid, source: "local" });
             } catch {}

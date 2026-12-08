@@ -116,7 +116,8 @@ for (const inc of list.slice(0, 50)) {
 }
 try {
   await mkdir(base, { recursive: true });
-  const buf = buildPdfBuffer(events.slice(-300), review.length, list.slice(-120), statusRows);
+  const persistNote = persistent ? "PERSISTENT — evidence survives restarts" : "EPHEMERAL — mount a disk at data/ (or set SECURITY_LOG_DIR) to keep evidence";
+  const buf = buildPdfBuffer(events.slice(-300), review.length, list.slice(-120), statusRows, persistNote);
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
   const p1 = path.join(base, `security-report-${stamp}.pdf`);
   const p2 = path.join(base, "security-report-latest.pdf");

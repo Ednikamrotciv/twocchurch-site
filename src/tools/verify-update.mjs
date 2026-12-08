@@ -69,6 +69,12 @@ const FILES = [
   ["scripts/seed-guard.mjs", "js"],
   ["scripts/feed-mirror.mjs", "js"],
   ["scripts/cms-local.mjs", "js"],
+  ["scripts/security-log.mjs", "js"],
+  ["scripts/security-status.mjs", "js"],
+  ["scripts/security-report.mjs", "js"],
+  ["scripts/security-test.mjs", "js"],
+  ["scripts/waf.mjs", "js"],
+  ["scripts/security-checks.mjs", "js"],
   ["index.html", null],
   ["src/styles/admin.css", null],
   ["src/styles/pages.css", null],
@@ -104,7 +110,10 @@ export async function runAll(fs) {
   const out = [];
   const ok = (name, cond, extra) => out.push((cond ? "OK " : "FAIL ") + name + (cond || !extra ? "" : " — " + extra));
   const text = {};
-  for (const [p] of FILES) text[p] = await fs.read(p);
+  /* A missing optional flag must never abort the gate: unreadable files read
+     as "" so every section still reports (a section that needs the file
+     fails its own check honestly instead of silencing the whole run). */
+  for (const [p] of FILES) { try { text[p] = await fs.read(p); } catch { text[p] = ""; } }
 
   /* A. every touched file still parses. */
   try {
@@ -2357,5 +2366,26 @@ const notes = Number((text["src/lib/hooks.ts"].match(/BUILD_NOTES = (\d+)/) || [
   ok("fill shares itself", has(edNNN, "sharedLiveRef") && has(edNNN, 'cms.publishSection("live"') && has(edNNN, "putting it on screen now"), "the filled link must reach visitors with no Publish press, and never flip the on-air switch");
   ok("fill never fights a kill", has(edNNN, "10 * 60_000") && has(edNNN, "(a kill must stand)"), "a fresh Stop must stand");
   ok("share never rides half-typed words", has(edNNN, 'pendingSections().includes("live")') && has(edNNN, "nothing half-typed"), "unsaved office edits and signed-out copies stay manual");
+  /* OOO. durable office password + full-security PDFs (notes 441-442):
+       dashboard hash rides git, every PDF carries board + incidents + legend. */
+  const secLogOOO = text["scripts/security-log.mjs"];
+  const secStatusOOO = text["scripts/security-status.mjs"];
+  const secReportOOO = text["scripts/security-report.mjs"];
+  const wafOOO = text["scripts/waf.mjs"];
+  const cmsLocalOOO = text["scripts/cms-local.mjs"];
+  const srvOOO = text["scripts/cms-server.js"];
+  const serveOOO = text["scripts/serve.mjs"];
+  const viteOOO = text["scripts/vite-cms-backend.mjs"];
+  const giOOO = text[".gitignore"];
+  ok("password change persists to git", has(cmsLocalOOO, "persistAdminHash") && has(cmsLocalOOO, "admin-hash.json"), "a dashboard change must mirror its hash to data/admin-hash.json");
+  ok("durable file ships", has(giOOO, "!data/admin-hash.json"), "the hash file must ride git; the state bin must never");
+  ok("server honors durable + env + default", has(srvOOO, "MAIN_HASH") && has(srvOOO, "admin-hash.json"), "boot precedence: live store > durable file > env override > shipped default");
+  ok("backend hashes plaintext too", has(srvOOO, "setMainPassword"), "setMainPassword must accept a plaintext password and hash it server-side");
+  ok("odd passwords never WAF-blocked", has(wafOOO, "AUTH_RPCS") && has(wafOOO, '"setMainPassword"'), "auth bodies must skip signature scans like login does");
+  ok("PDF builder takes persistence note", has(secLogOOO, 'persistenceNote = ""'), "every PDF must print its evidence-persistence line");
+  ok("PDF prints classification legend", has(secLogOOO, "Classes: blocked-request"), "a blocked request or throttle must never read as a breach");
+  ok("admin download carries the board", has(secLogOOO, "buildPdfWithBoard") && has(serveOOO, "buildPdfWithBoard ? await secLog.buildPdfWithBoard()") && has(viteOOO, "buildPdfWithBoard"), "the /__security/report.pdf doors must await the board PDF with sync fallback");
+  ok("status refresh keeps incident evidence", has(secStatusOOO, "uniqueIncidentList") && !has(secStatusOOO, ", null, rows)"), "the on-disk PDF must aggregate incidents, never pass null");
+  ok("report refresh keeps persistence note", has(secReportOOO, "persistNote"), "security:report must pass PERSISTENT/EPHEMERAL into the PDF");
   return out.join("\n");
 }

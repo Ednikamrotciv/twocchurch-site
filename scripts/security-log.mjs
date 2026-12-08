@@ -106,7 +106,7 @@ export function aggregateKey(e) {
 // statusRows (optional, 4th arg) prepends the 7-area posture board:
 // RED ALERT lines render in red, WARNING in dark orange, the rest in black.
 // Old 3-arg callers keep working — the board is simply skipped when absent.
-export function buildPdfBuffer(allEvents, breachCount, incidents, statusRows = null) {
+export function buildPdfBuffer(allEvents, breachCount, incidents, statusRows = null, persistenceNote = "") {
   const events = Array.isArray(allEvents) ? allEvents.slice(-300) : [];
   const list = Array.isArray(incidents) ? incidents.slice(-120) : null;
   const generated = new Date().toISOString();
@@ -130,6 +130,9 @@ export function buildPdfBuffer(allEvents, breachCount, incidents, statusRows = n
   push(sub);
   push("Counts are UNIQUE incidents (repeats from one source+endpoint inside 10 min count once).");
   push("A blocked request or a throttle is not a breach — only reviewed security-incidents may escalate.");
+  push("Classes: blocked-request = one signature deny (not a breach); rate-limit = throttle (never a breach);");
+  push("suspicious-pattern = anomaly to review; security-incident = needs a human; notice = operational info.");
+  if (persistenceNote) push(`Evidence persistence: ${String(persistenceNote).slice(0, 220)}`);
   push("");
   if (Array.isArray(statusRows) && statusRows.length) {
     push("SECURITY POSTURE — 7 AREAS (most serious = RED ALERT; operational gaps = WARNING/NOTICE, never red)");
@@ -404,7 +407,9 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
       const { runSecurityChecks } = await import("./security-checks.mjs");
       statusRows = await runSecurityChecks(base);
     } catch { statusRows = null; }
-    const buf = buildPdfBuffer(events.slice(-300), review.length, list.slice(-120), statusRows);
+    let persistNote = "";
+    try { persistNote = getPersistence().reason || (getPersistence().persistent ? "PERSISTENT" : "EPHEMERAL"); } catch {}
+    const buf = buildPdfBuffer(events.slice(-300), review.length, list.slice(-120), statusRows, persistNote);
     try {
       await mkdir(dir, { recursive: true });
       const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
@@ -512,5 +517,20 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
     return () => clearInterval(h);
   }
 
-  return { log, getEvents, getIncidents, getPersistence, incidentsNeedingReview, writeLatestPdf, startLiveWatch, buildPdf: () => buildPdfBuffer(events.slice(-300), incidentsNeedingReview().length, incidentList().slice(-120)), _events: events };
+  function buildPdfSync() {
+    let persistNote2 = "";
+    try { persistNote2 = getPersistence().reason || ""; } catch {}
+    return buildPdfBuffer(events.slice(-300), incidentsNeedingReview().length, incidentList().slice(-120), null, persistNote2);
+  }
+  async function buildPdfWithBoard() {
+    let statusRows2 = null;
+    try {
+      const { runSecurityChecks } = await import("./security-checks.mjs");
+      statusRows2 = await runSecurityChecks(base);
+    } catch { statusRows2 = null; }
+    let persistNote3 = "";
+    try { persistNote3 = getPersistence().reason || ""; } catch {}
+    return buildPdfBuffer(events.slice(-300), incidentsNeedingReview().length, incidentList().slice(-120), statusRows2, persistNote3);
+  }
+  return { log, getEvents, getIncidents, getPersistence, incidentsNeedingReview, writeLatestPdf, startLiveWatch, buildPdf: buildPdfSync, buildPdfWithBoard, _events: events };
 }

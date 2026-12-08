@@ -89,4 +89,4 @@ they reach the code, and every event prints in this terminal with severity +
 IP + hint. Potential breaches also auto-write
 `data/security-report-latest.pdf`; `npm run security:report` rewrites it on
 demand. As a signed-in admin: `/__security/events.json?conn=…` (JSON) and
-`/__security/report.pdf?conn=…` (PDF download).
+`/__security/report.pdf?conn=…` (PDF download — same 7-area board + incident evidence + persistence note as the on-disk PDF).

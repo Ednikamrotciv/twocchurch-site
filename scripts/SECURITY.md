@@ -84,6 +84,10 @@ address the proxy actually saw — the first entry is attacker-controlled).
   signed-in admin conn (`?conn=` checked server-side against the live
   session table). Strangers get 403 `denied` (first hit logs low; repeats
   escalate). Test: `curl https://SITE/__security/report.pdf` → `denied`.
+- Every PDF carries the same security information: the 7-area posture board,
+  unique-incident evidence (with per-incident hints), raw events, the
+  classification legend, and the evidence-persistence note — the admin
+  download (`/__security/report.pdf`) included.
 - On a laptop the disk persists. **On Render the local disk is EPHEMERAL
   unless a persistent disk is mounted**: without one, sleeps/restarts wipe
   the JSONL + PDFs. The boot line and `security:report` say which it is.

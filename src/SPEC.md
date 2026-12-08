@@ -7361,3 +7361,31 @@ transform) and the pre-ship verifier (NNN + neighbors) holds.
   server code executed in isolation passes file login, file-over-env, env
   fallback, TOTP setup, backend-hashed change, hash-path change, diskless
   reboot recovery, and old-password denial.\n
+## 442. Admin PDF carries the full security picture again (+ verifier covers it)
+
+> "pdf security information is missing"
+
+- Root cause (shipped in fixed_13 without a number bump — 442 retires it plus
+  this audit): the admin download (`GET /__security/report.pdf`, prod
+  `serve.mjs` + dev `vite-cms-backend.mjs`) served `secLog.buildPdf()`, which
+  omitted the 7-area posture board; the `security:status` on-disk refresh passed
+  `incidents=null`, so its PDF had the board but only raw events (no
+  unique-incident aggregation, stale "potential breaches" header); no PDF printed
+  the classification legend or the evidence-persistence line.
+- Every PDF now carries the same security information: 7-area posture board,
+  unique-incident evidence (xN counts, windows, hints), raw events,
+  classification legend, evidence-persistence note. `buildPdfBuffer` takes a 5th
+  `persistenceNote` arg; `writeLatestPdf` / `security:report` / `security:status`
+  pass it; new async `buildPdfWithBoard()` runs the live checks (5-min live cache
+  keeps it instant) for the admin download — both doors await it with the sync
+  PDF as fallback (admin-only gate unchanged); `security:status` rebuilds the
+  unique-incident list (same 10-min aggregation as the report) instead of null.
+- This audit also found and fixed: version stamp left at 441/unified441 after the
+  PDF fix (now 442/unified442 in `hooks.ts` + `index.html`, per the bump-on-every-
+  update rule), a stale TODO line pointing at `ADMIN_HASH` in `index.html`
+  (it lives in `scripts/cms-server.js`; dashboard change is the way), and no
+  pre-ship coverage for the durable password or the PDF board — section OOO in
+  `src/tools/verify-update.mjs` locks both.
+- Verified: all touched scripts transpile (esbuild-wasm); PDF harness 9/9
+  (valid %PDF/xref/trailer, board + evidence + legend + persistence present,
+  empty-log stays honest); pre-ship verifier OOO green.

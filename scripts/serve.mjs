@@ -564,7 +564,11 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const events = secLog.getEvents(1000).reverse();
-      const pdf = secLog.buildPdf();
+      let pdf = null;
+      try {
+        pdf = secLog.buildPdfWithBoard ? await secLog.buildPdfWithBoard() : secLog.buildPdf();
+      } catch { pdf = null; }
+      if (!pdf) pdf = secLog.buildPdf();
       secLog.log({ level: "info", kind: "pdf-download", ip: client, route: pathname, detail: `admin downloaded security PDF (${events.length} events)`, category: "security", status: 200, reqId: rid, source: "local" });
       res.writeHead(200, { "content-type": "application/pdf", "content-length": pdf.length, "cache-control": "no-store", "content-disposition": 'attachment; filename="security-report.pdf"' });
       res.end(pdf);
