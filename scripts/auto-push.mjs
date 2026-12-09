@@ -128,9 +128,11 @@ async function pushOnce(rootDir) {
        + generation only — no password, no TOTP, no roster): it is what the
        next deploy boots from, so setups and password changes need no manual
        step. No credential ships in source — ADMIN_HASH stays empty; the auth
-       file's hash is readable by repo readers — prefer a long one (8+ floor). */
+       file's hash is readable by repo readers — prefer a long one (8+ floor).
+       data/.setup-token (stable setup token until claimed) is unstaged below
+       with the state bin — it never rides git either. */
     try {
-      await run("git", ["rm", "--cached", "--quiet", "--", "data/cms-state.bin", "data/cms-version.txt"], rootDir);
+      await run("git", ["rm", "--cached", "--quiet", "--", "data/cms-state.bin", "data/cms-version.txt", "data/.setup-token"], rootDir);
     } catch { /* never committed, or already clean — the push rides as usual */ }
     /* No file may sink the words (a video over GitHub's 100 MB refusal fails
        the whole push): unstage oversize staged files — they stay on the

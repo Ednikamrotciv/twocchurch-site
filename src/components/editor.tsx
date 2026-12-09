@@ -591,7 +591,7 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
               <Field
                 label="One-time setup token"
                 error={error}
-                hint="Printed by the backend on boot. It burns the moment it is used — a restart prints a fresh one."
+                hint="Printed by the backend on boot. It stays the same across restarts and burns the moment it is used."
               >
                 <Input
                   value={setupToken}

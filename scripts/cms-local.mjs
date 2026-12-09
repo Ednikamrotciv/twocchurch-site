@@ -1,5 +1,5 @@
 import vm from "node:vm";
-import { readFile, writeFile, mkdir, stat } from "node:fs/promises";
+import { readFile, writeFile, mkdir, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { recordSeen } from "./backup-data.mjs";
@@ -300,12 +300,23 @@ export async function createCmsHost(rootDir, opts) {
   // the dashboard change persists itself via data/auth.json + auto-push now.
   // The plaintext never appears anywhere; only the hash rides the env.
   // Normal runs (and laptops) ignore this entirely.
-  // First-run setup token (no shipped credential anymore): random per boot,
-  // memory-only, never written anywhere. The server burns it on first use;
-  // the office types it into the dashboard setup screen once (see the boot
-  // banner below). Anyone reading the repo learns nothing — the token lives
-  // only in this process and in the console/log it is printed to.
-  const setupToken = randomBytes(16).toString("hex");
+  // First-run setup token (no shipped credential anymore): minted once, then
+  // STABLE across restarts until claimed — kept in git-ignored
+  // data/.setup-token (never committed, never served), so a Render sleep or
+  // an office reboot never invalidates the token sitting in older logs. The
+  // server burns it on first successful claim (file deleted below); the
+  // office types it into the dashboard setup screen once (see the boot
+  // banner). Anyone reading the repo learns nothing — the file never rides git.
+  const setupTokenPath = path.join(dataDir, ".setup-token");
+  let setupToken = "";
+  try {
+    const saved = String(await readFile(setupTokenPath, "utf8")).trim().toLowerCase();
+    if (/^[0-9a-f]{32}$/.test(saved)) setupToken = saved;
+  } catch { /* first run — mint below */ }
+  if (!setupToken) {
+    setupToken = randomBytes(16).toString("hex");
+    try { await writeFile(setupTokenPath, setupToken + "\n", "utf8"); } catch { /* memory-only fallback */ }
+  }
   let adminHashOverride = "";
   try {
     const raw = String(process.env.ADMIN_HASH_OVERRIDE || "").trim().toLowerCase();
@@ -334,8 +345,9 @@ export async function createCmsHost(rootDir, opts) {
   /* First-run setup banner (no password configured anywhere yet): the office
      types this token into the dashboard setup screen once, with a new
      password — then it burns and never prints again. Printed only here
-     (laptop terminal / Render logs — both private to the office), never
-     written to disk, never served, never committed. */
+     (laptop terminal / Render logs — both private to the office), kept only
+     in git-ignored data/.setup-token until claimed, never served, never
+     committed. The token survives restarts, so any boot's log line works. */
   try {
     const st = selfObj.rpc && selfObj.rpc.setupStatus
       ? JSON.parse(selfObj.rpc.setupStatus({ conn: { id: "boot-setup-check", net: ["local", 0, 0] } }, ""))
@@ -344,6 +356,11 @@ export async function createCmsHost(rootDir, opts) {
       console.log("cms backend: NO OFFICE PASSWORD YET — first-run setup needed (no default password ships).");
       console.log(`cms backend: open /admin on this copy, choose first-run setup, and enter this one-time token: ${setupToken}`);
       console.log("cms backend: then set a password of 8+ characters. It carries to every deploy by itself — set it ONCE here, never on two copies.");
+    } else if (st && st.ok && !st.needsSetup) {
+      /* A password exists (setup claimed, or a dashboard change landed):
+         the stable token is dead weight — drop it so no old log line can
+         confuse anyone later. */
+      try { await unlink(setupTokenPath); } catch { /* already gone */ }
     }
   } catch { /* the dashboard setup screen says the same thing */ }
   /* The store may be newer than the file (a password change since the last
@@ -465,6 +482,17 @@ export async function createCmsHost(rootDir, opts) {
     } catch {
       /* the publish itself already landed */
     }
+    /* A successful setup claim burns the stable token file too: the next boot
+       mints a fresh token that the server refuses (already-set) instead of
+       re-offering a dead one. A denied claim keeps the file — retry with it. */
+    if (method === "claimSetup") {
+      try {
+        const done = JSON.parse(typeof out === "string" ? out : JSON.stringify(out === undefined ? { ok: true } : out));
+        if (done && done.ok === true) {
+          try { await unlink(setupTokenPath); } catch { /* already gone */ }
+        }
+      } catch { /* unparsable answer — keep the token, the office retries */ }
+    }
     const res = { status: 200, body: typeof out === "string" ? out : JSON.stringify(out === undefined ? { ok: true } : out) };
     emitRpc(res.status, res.body);
     return res;
@@ -479,7 +507,8 @@ export async function createCmsHost(rootDir, opts) {
   }
 
   /* setupToken rides the return for tests (security-test.mjs claims setup
-     with it) — memory-only, never served over HTTP, never written anywhere. */
+     with it) — never served over HTTP, never committed (it also rests in
+     git-ignored data/.setup-token until claimed). */
   return { openConn, closeConn, setConnNet, attachSender, detachSender, call, setupToken };
 }
 

@@ -15,8 +15,8 @@
    setup token the backend printed to its own terminal/log plus a new password
    (8+ characters — its hash rides the repo inside data/auth.json, so prefer
    a long one: short passwords fall easier to offline brute force). The token
-   is random per boot,
-   memory-only, and burns on first use; whoever holds the host console (or the
+   is minted once and stable across restarts until claimed (git-ignored file,
+   never committed), and burns on first use; whoever holds the host console (or the
    Render logs) is the office. Claim it once on the office computer — the next
    auto-push + rebuild carries the password to every other copy by itself.
 
@@ -154,9 +154,10 @@ try {
 }
 /* Effective main-password hash: setup/dashboard hash wins, then the host env.
    Empty when no password is configured anywhere — no shipped fallback. */
-/* First-run setup token: random per boot, memory-only, ridden in by the host
-   ahead of this source (see cms-local.mjs) — it never touches disk, git, or
-   any answer. The ONLY way to create the first office password (see
+/* First-run setup token: minted once by the host and stable across restarts
+   (git-ignored data/.setup-token until claimed — see cms-local.mjs), ridden
+   in ahead of this source — it never touches git or any answer. The ONLY
+   way to create the first office password (see
    claimSetup): whoever reads the host's own terminal/log (the office) types it
    into the dashboard once, and it burns on first use. */
 var SETUP_TOKEN = "";
@@ -1905,14 +1906,15 @@ self.rpc = {
   },
 
   /* Create the FIRST office password (no session exists yet, so the session
-     cannot be the proof — the per-boot setup token is). Takes {token,
+     cannot be the proof — the stable setup token is). Takes {token,
      password}: the token the backend printed to its own terminal/log, and a
      8..128-character password the backend hashes itself (SHA-256, same as
      sign-in) — no pre-hashed field is accepted here, so a short password
      cannot slip past the length rule. Refused once a password exists
      ("already-set": change it from the dashboard instead), refused without
      the live token ("bad-token": only the host console ever holds it), and
-     the token burns on first success — a reboot mints a fresh one. Guessing
+     the token burns on first success (a reboot before claiming keeps the
+     same token). Guessing
      is rate-limited like login (5 tries per connection, 40 per network per
      10 minutes over a 128-bit token: infeasible). On success the claimer
      signs straight in as the main admin — or earns only the second step when
