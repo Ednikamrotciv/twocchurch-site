@@ -2213,9 +2213,10 @@ export async function publishSection(sectionId: string, note: string): Promise<P
     await sectionHealP;
   } catch {}
   let value = clone(draft[sectionId]);
-  /* The transport arms the send (notes 390, 392, 394): without a clicked play,
-     pause or stop newer than what is published, the on-air state stays out of
-     the patch — a natural end stamps nothing and needs no publish. */
+  /* The transport arms the send (notes 390, 392, 394): without a play, pause,
+     stop or stamped natural end newer than what is published, the on-air
+     state stays out of the patch — a natural end stamps its own stop, which
+     travels like a click, while the screen itself closes with no publish. */
   if (sectionId === "live") value = gateLiveCommand(value, publishedSection("live"));
   const sectionStamp = await fastSectionStampP.catch(() => "");
   if (sameJSON(value, publishedSection(sectionId))) {
@@ -8868,9 +8869,10 @@ export async function publish(note: string, content?: Snapshot): Promise<Publish
   try {
     await healP;
   } catch {}
-  /* The transport arms the send (notes 390, 392, 394): without a clicked play,
-     pause or stop newer than what is published, the on-air state stays out of
-     the patch — a natural end stamps nothing and needs no publish. */
+  /* The transport arms the send (notes 390, 392, 394): without a play, pause,
+     stop or stamped natural end newer than what is published, the on-air
+     state stays out of the patch — a natural end stamps its own stop, which
+     travels like a click, while the screen itself closes with no publish. */
   const snapshot = gateLiveSnapshot(fold.snapshot || applied);
   const { sections, changed } = buildPatch(snapshot);
   const officeStamp = await fastStampP.catch(() => "");

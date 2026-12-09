@@ -1500,16 +1500,17 @@ export function LiveTransportButtons() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [(airNow as any).state, (airNow as any).videoId, (airNow as any).target, (airNow as any).channelId, (airNow as any).title, draftField, mainWatchVid, mainVerdict]);
 
-  /* Natural end (user rule): when the main broadcast ends by itself, the
-     field clears by itself — remembered first, so the circle arrow still
-     undoes it — and the ended service files itself under Recent services at
-     once, exactly like a manual Stop did. Only with proof the field's link
+  /* Natural end (user rule): when the main broadcast ends by itself, the slot
+     stops by itself — the automatic stop stamps the stream's own end (switch
+     off, session cleared, cut at the moment it ended, ended-by channel,
+     newest command, stopped session recorded) — remembered first for the
+     circle arrow, and the ended service files itself under Recent services
+     at once, exactly like a manual Stop did. Only with proof the field's link
      is the broadcast that ended (the kept ended video matches it, or the
      field is already empty and the kept video is the hidden channel's own):
-     an upcoming pasted link is never touched. The on-air switch is never
-     flipped here (the office still Stops + Publishes to close it fully), the
-     guest slot is untouched, and nothing publishes by itself — the office
-     Publishes the cleared field like any other edit. */
+     an upcoming pasted link is never touched. The guest slot is untouched
+     (its own end clears it), and nothing publishes by itself — the office
+     Publishes the stamped end like any other edit. */
   const endedMainRef = useRef("");
   useEffect(() => {
     try {
@@ -1546,10 +1547,18 @@ export function LiveTransportButtons() {
         if (!ok && filledLiveRef.current && keptVid === filledLiveRef.current) ok = true;
         seedOk = ok;
       } catch {}
+      /* The automatic stop: stamp the stream's own end now (cut at the moment
+         it ended, not the moment noticed) — the same proof as the clear. */
+      const at = Date.now();
+      const endedAt = Number((airNow as any).endedAt) || at;
       if (curVid) {
         try { rememberMainLink(curText); } catch {}
-        write({ youtubeChannel: "", liveVideoId: "", liveVideoTitle: "", liveVideoChannelId: "", liveVideoAt: 0 });
+        write({ youtubeChannel: "", stoppedVideoId: keptVid, isLive: false, liveSince: 0, liveCut: endedAt, liveEndedBy: "channel", liveCommandAt: at, liveVideoId: "", liveVideoTitle: "", liveVideoChannelId: "", liveVideoAt: 0 });
         try { filledLiveRef.current = ""; } catch {}
+      } else {
+        /* Field already empty: still stamp the stop, so holds, badges and
+           the next Publish settle on the ended screen anyway. */
+        write({ stoppedVideoId: keptVid, isLive: false, liveSince: 0, liveCut: endedAt, liveEndedBy: "channel", liveCommandAt: at });
       }
       if (seedOk) {
         try { askForRecentServices({ videoId: keptVid, title: String((airNow as any).title || "") }); } catch {}
@@ -1562,7 +1571,9 @@ export function LiveTransportButtons() {
       endedMainRef.current = key;
       try { recheckLiveNow(); } catch {}
       if (curVid) {
-        try { fireToast("Livestream ended — moved to Recent services.", "info"); } catch {}
+        try { fireToast("Livestream ended — stopped and moved to Recent services.", "info"); } catch {}
+      } else {
+        try { fireToast("Livestream ended — stopped.", "info"); } catch {}
       }
     } catch {
       /* detection unreadable — the field stays as the office left it */
@@ -1759,9 +1770,11 @@ export function GuestTransportButtons() {
 
   /* Natural guest end (user rule): the guest slot stops + clears itself when
      the check definitively reads off after this copy saw this guest video
-     live — remembered first for the reload circle, never seeded (a guest
-     ending never files), never published by itself. Manual Play/Stop/Publish
-     are untouched: Play still starts, Stop still clears at once. */
+     live — or, for a late copy, when the kept off-answer names the stamped
+     video itself (the same proof the main slot uses) — remembered first for
+     the reload circle, never seeded (a guest ending never files), never
+     published by itself. Manual Play/Stop/Publish are untouched: Play still
+     starts, Stop still clears at once. */
   const lastGuestLiveRef = useRef<{ url: string; video: string; at: number } | null>(null);
   const guestOffStreakRef = useRef<{ key: string; n: number }>({ key: "", n: 0 });
   const endedGuestRef = useRef("");
@@ -1779,8 +1792,22 @@ export function GuestTransportButtons() {
           return;
         }
       }
-      const seen = lastGuestLiveRef.current;
-      if (!seen) return;
+      let seen = lastGuestLiveRef.current;
+      if (!seen) {
+        /* Late copy (drawer opened after the end, or the end landed while it
+           was shut): the kept off-answer names the stamped video itself — the
+           same proof the main slot uses. Only the stamped video, the guest
+           address, a check newer than the stamp, and no retype in the field. */
+        try {
+          const stampedV = parseYoutubeId(String((cms.getDraft().live as any)?.guestVideoId || ""));
+          const keptV = parseYoutubeId(String((guestAirNow as any).videoId || ""));
+          const stampAt = Number((cms.getDraft().live as any)?.guestVideoAt) || 0;
+          if (stampedV && keptV && stampedV === keptV && gUrlNow && (guestAirNow as any).state === "off" && isStatusForTarget(guestAirNow as any, gUrlNow) && stampAt && Number((guestAirNow as any).checkedAt) > stampAt) {
+            seen = { url: gUrlNow, video: keptV, at: stampAt };
+          }
+        } catch {}
+        if (!seen) return;
+      }
       const live = draftLive();
       if (!(live as any).guestIsLive) { lastGuestLiveRef.current = null; guestOffStreakRef.current = { key: "", n: 0 }; return; }
       /* Retyped or cleared by hand — stand down (a retype is a new setup). */
@@ -1809,7 +1836,7 @@ export function GuestTransportButtons() {
          once — so the ended screen stands on the latest Recent services
          thumbnail with no Publish needed. */
       try { askForRecentServices(); } catch {}
-      try { fireToast("Guest stream ended — field cleared.", "info"); } catch {}
+      try { fireToast("Guest stream ended — stopped and field cleared.", "info"); } catch {}
     } catch {
       /* detection unreadable — the field stays as the office left it */
     }

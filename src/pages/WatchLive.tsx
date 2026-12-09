@@ -19,7 +19,7 @@ import { PageHead } from "../components/layout";
 import { LiveWaiting } from "../components/liveclock";
 import { SafeSection, SafeCard } from "../components/SafeFrame";
 import { Countdown, RecentServiceCard, SermonWatch, VideoPlayer, WatchCards, platformWatchLinks } from "../components/blocks";
-import { useCmsVersion } from "../lib/cms";
+import { useCmsVersion, getDraft as cmsGetDraft, pendingSections as cmsPendingSections } from "../lib/cms";
 
 export function WatchLive() {
   const [branchId] = useLocalState<string>(KEYS.branch, DEFAULT_BRANCH_ID);
@@ -303,9 +303,25 @@ export function WatchLive() {
      Livestream URL / pin) plays by itself the moment it is published; a pasted
      link in the guest field plays only after its row\u2019s Play is published —
      exactly the manual rule the guest row already keeps. */
-  const mainFieldVideo = parseYoutubeId(String((LIVE as any).youtubeChannel || ""));
+  /* Unpublished office link previews here too (signed-out friendly): when this
+     copy holds its own unsaved live-link edit — the auto-fill, a paste, a
+     clear — the screen plays exactly what the page behind the drawer would
+     play, with no Publish needed. Copies with no unsaved live edit read the
+     published words exactly as before, so visitors are untouched. */
+  let draftMainVideo = "";
+  let draftLegacyVideo = "";
+  try {
+    if (cmsPendingSections().includes("live")) {
+      const d = (cmsGetDraft().live || {}) as any;
+      draftMainVideo = parseYoutubeId(String(d.youtubeChannel || ""));
+      draftLegacyVideo = parseYoutubeId(String(d.youtubeId || ""));
+    }
+  } catch {
+    /* draft unreadable — the published words below stand */
+  }
+  const mainFieldVideo = draftMainVideo || parseYoutubeId(String((LIVE as any).youtubeChannel || ""));
   const guestFieldVideo = parseYoutubeId(String((LIVE as any).externalYoutubeChannel || ""));
-  const legacyVideo = parseYoutubeId(String((LIVE as any).youtubeId || "")) || pinnedId;
+  const legacyVideo = draftLegacyVideo || parseYoutubeId(String((LIVE as any).youtubeId || "")) || pinnedId;
   const mainDirect = mainFieldVideo || legacyVideo;
   const guestDirect = guestFieldVideo && guestSwitchOn && !mainHolds ? guestFieldVideo : "";
   const simpleId = guestDirect || mainDirect;

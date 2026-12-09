@@ -1960,7 +1960,7 @@ export async function runAll(fs) {
   const cmsTT = text["src/lib/cms.ts"];
   const applyTT2 = text["APPLY_UPDATE.txt"];
   ok("drawer teaches nothing extra", !has(edTT2, "there is nothing to publish") && !has(edTT2, "Play and pause are one button"), "the rule lives in the checklist now, not in the drawer");
-  ok("gate holds the unstamped end", has(cmsTT, "a natural end stamps nothing and needs no publish"), "the next publish must move only what the office changed");
+  ok("gate holds the unstamped end", has(cmsTT, "a natural end stamps its own stop, which"), "the next publish must move only what the office changed or the stream ended");
   ok("apply leads with the rule", has(applyTT2, "A NATURAL END NEEDS NO PUBLISH") && has(applyTT2, "pause to hold it, then publish") && has(applyTT2, "stop to end one"), "the office must meet the rule first");
   /* UU. the fix arrives fresh with the notice on, the guest empty, no promise
      text, no stale numbers (note 396): the override stamp is this update, the
