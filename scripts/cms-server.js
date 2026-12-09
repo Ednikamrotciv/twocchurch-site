@@ -1937,7 +1937,14 @@ self.rpc = {
     } catch (e) {
       return bad("bad-payload");
     }
-    if (!payload || typeof payload.token !== "string" || payload.token !== SETUP_TOKEN) return bad("bad-token");
+    if (!payload || typeof payload.token !== "string") return bad("bad-token");
+    /* Pasted whole terminal lines, stray spaces, or capitals must not fail:
+       pull the 32-hex token out of whatever was pasted (the live token is
+       hex, so case never matters). A forged token still fails — only the
+       exact live token passes. */
+    var pastedToken = String(payload.token).trim().toLowerCase();
+    var tokenPick = /[0-9a-f]{32}/.exec(pastedToken);
+    if ((tokenPick ? tokenPick[0] : pastedToken) !== SETUP_TOKEN) return bad("bad-token");
     if (!payload || typeof payload.password !== "string" || payload.password.length < 8 || payload.password.length > 128) return bad("bad-password");
     SETUP_TOKEN = "";
     var firstHash = "";

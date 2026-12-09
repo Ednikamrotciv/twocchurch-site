@@ -317,7 +317,7 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
         : res.error === "rate"
         ? "Too many attempts from this connection. Please wait ten minutes and try again."
         : res.error === "bad-token"
-        ? "That token was not recognised — copy it exactly from the server terminal (or the Render logs). A restart prints a fresh one."
+        ? "That token was not recognised — use the 32-character code from the server terminal (or the Render logs); pasting the whole line is fine. A restart prints a fresh one, and too many wrong tries pause this connection for ten minutes."
         : res.error === "no-token"
         ? "The server did not offer setup — restart the backend and use the token it prints."
         : res.error === "bad-password"
@@ -587,12 +587,6 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
           />
         ) : setupMode === true ? (
           <>
-            <p className="muted">
-              No office password exists on this copy yet — no default ships, so there is
-              nothing to guess. Set it once here: paste the one-time token the server
-              printed to its own terminal (or the Render logs), choose the password, and
-              every later deploy carries it by itself. Set it on the office computer only.
-            </p>
             <form onSubmit={submitSetup}>
               <Field
                 label="One-time setup token"

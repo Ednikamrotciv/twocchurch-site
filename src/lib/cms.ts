@@ -5998,10 +5998,15 @@ export async function claimSetup(
   password: string
 ): Promise<{ ok: boolean; error?: string; needCode?: boolean; q?: string }> {
   if (password.length < 8 || password.length > 128) return { ok: false, error: "bad-password" };
-  if (!token || !token.trim()) return { ok: false, error: "bad-token" };
+  /* The token box often receives the whole terminal line (or stray spaces /
+     capitals) — pull the 32-hex token out before sending, mirroring the server. */
+  const pastedToken = String(token || "").trim().toLowerCase();
+  const tokenPick = /[0-9a-f]{32}/.exec(pastedToken);
+  const cleanToken = tokenPick ? tokenPick[0] : pastedToken;
+  if (!cleanToken) return { ok: false, error: "bad-token" };
   if ((!socket || status !== "online") && !(await ensureOnline())) return { ok: false, error: "offline" };
   try {
-    const res = JSON.parse(await socket.rpc.claimSetup(JSON.stringify({ token: token.trim(), password })));
+    const res = JSON.parse(await socket.rpc.claimSetup(JSON.stringify({ token: cleanToken, password })));
     if (res?.ok) {
       /* With two-factor already on, the password only earned the second step. */
       if (res.needCode) return { ok: true, needCode: true, q: typeof res.q === "string" ? res.q : "" };
