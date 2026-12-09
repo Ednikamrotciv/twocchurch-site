@@ -1035,8 +1035,8 @@ const server = http.createServer(async (req, res) => {
         try {
           const preview = typeof r.body === "string" ? r.body.slice(0, 2000) : "";
           const denied = /"ok"\s*:\s*false/.test(preview);
-          if ((rpcMatch[1] === "login" || rpcMatch[1] === "login2fa") && denied) {
-            secLog.log({ level: "low", kind: "auth-fail", ip: client, route: pathname, detail: `${rpcMatch[1]} denied (session ${id})`, hint: "a wrong password/2FA code — a few is the office mistyping; a burst escalates via auth-probing (already rate-limited). Confirm 2FA is on.", category: "api-auth", status: 200, reqId: rid, source: "local" });
+          if ((rpcMatch[1] === "login" || rpcMatch[1] === "login2fa" || rpcMatch[1] === "claimSetup") && denied) {
+            secLog.log({ level: "low", kind: "auth-fail", ip: client, route: pathname, detail: `${rpcMatch[1]} denied (session ${id})`, hint: "a wrong password/2FA code/setup token — a few is the office mistyping; a burst escalates via auth-probing (already rate-limited). Confirm 2FA is on.", category: "api-auth", status: 200, reqId: rid, source: "local" });
           } else if (rpcMatch[1] === "publish" && !denied) {
             secLog.log({ level: "info", kind: "publish", ip: client, route: pathname, detail: `publish accepted (session ${id}) — maintenance clears on this deploy`, hint: "no action — visitors lift via storage/broadcast; the deploy witness carries it to fresh browsers.", category: "api-publish", status: 200, reqId: rid, source: "local" });
           }

@@ -2,10 +2,23 @@
 /* ============================================================================
    World Overcomers — content server for #/admin
 
-   This block is PUBLIC source. It holds no plaintext secret: the admin
-   password exists here only as a SHA-256 hash. The password itself was
-   generated with 40 hex chars of entropy and handed to the church office
-   privately (see src/README.md: "Changing the admin password").
+   This block is PUBLIC source. It holds NO credential of any kind: there is
+   no shipped password and no shipped password hash. The office password exists
+   only as a SHA-256 hash inside the server's private store (data/cms-state.bin,
+   git-ignored) and in the dashboard-written data/auth.json beside it — both
+   created the moment the office sets the password, never shipped with the code.
+   Anyone reading this source learns nothing that signs in.
+
+   FIRST RUN: with no password configured anywhere (empty store, no auth file,
+   no ADMIN_HASH_OVERRIDE env), every main-password sign-in is refused and the
+   dashboard offers first-run setup instead: the office types the one-time
+   setup token the backend printed to its own terminal/log plus a new password
+   (8+ characters — its hash rides the repo inside data/auth.json, so prefer
+   a long one: short passwords fall easier to offline brute force). The token
+   is random per boot,
+   memory-only, and burns on first use; whoever holds the host console (or the
+   Render logs) is the office. Claim it once on the office computer — the next
+   auto-push + rebuild carries the password to every other copy by itself.
 
    WHY IT LOOKS LIKE THIS
    ----------------------
@@ -87,42 +100,91 @@ var MAX_SUBS = 20;
 var MAX_INVITES = 20;
 var INVITE_MS = 7 * 24 * 60 * 60 * 1000;
 
-/* SHA-256 of the admin password (hex). Generated at build time; the plaintext
-   never appears in this source. */
-var ADMIN_HASH = "ef797c8118f02dfb649607dd5d3f8c7623048c9c063d532cc95c5ed7a898a64f";
+/* NO SHIPPED CREDENTIAL — this stays the empty string in production. There is
+   no default password: with no password configured anywhere, main-password
+   sign-in is refused outright (see claimSetup below) and the dashboard offers
+   first-run setup instead of a login. NEVER put a password hash here: this
+   source ships publicly, so any value written here is brute-forceable offline
+   by everyone who reads it. The office password lives ONLY in the private
+   store (MAIN_HASH, git-ignored) and the dashboard-written data/auth.json —
+   both created at setup/change time, never shipped. Kept as a named slot (and
+   as the verify-update test seam) so the precedence below reads explicitly;
+   security-checks RED-ALERTs any 64-hex value ever placed here. */
+var ADMIN_HASH = "";
 
 /* A changed main password is stored as a hash override in the meta blob (see
-   writeMeta) — the shipped hash above stays as the fallback. Only the hash is
-   ever stored, never the password itself. */
+   writeMeta) — the slot above stays empty forever and is never a fallback.
+   Only the hash is ever stored, never the password itself. The dashboard
+   change is fully automatic: the office types the new password, the backend
+   hashes it (SHA-256, same as sign-in), saves the hash to durable storage,
+   and it is authoritative at once. The host persists the same hash to
+   data/auth.json (hash + generation only — no password, no TOTP, no roster)
+   so the next deploy and every restart retrieve it with no manual hash or env
+   work. Minimum 8 characters (prefer a long random secret): the auth file
+   rides the repo, so its hash is readable by anyone with repo access. */
 
-/* How many times the main password has changed. Reported with every sign-in
-   and content answer so a browser holding the old password signs itself out
-   the moment it hears a newer number — no reload, no confusion. */
+/* How many times the main password has been set or changed. Reported with
+   every sign-in and content answer so a browser holding the old password signs
+   itself out the moment it hears a newer number — no reload, no confusion. */
 var PWGEN = 0;
-/* Changed main password (state-only, via the office UI). Never holds the env
-   fallback below — the env is not persisted, so a later env edit still takes
-   effect after a state wipe. Only the hash is ever stored. */
+/* Main-office password hash (set at first-run setup, changed from the
+   dashboard). Seeded at boot from the durable auth file when the store has
+   none (or an older generation), then kept in the store like any account
+   state. Never holds the env fallback below — the env is not persisted, so a
+   later env edit still takes effect after a state wipe. Only the hash is ever
+   stored. */
 var MAIN_HASH = "";
-/* Protected-env override (set by the host from ADMIN_HASH_OVERRIDE, never
-   committed): when a valid 64-hex SHA-256 rides self, it becomes the
-   main-password hash when no UI-changed hash is stored — so a diskless
-   host sleep/reset keeps the office's real password. Only a hash ever rides
-   here; the plaintext appears nowhere. Normal runs ignore this entirely.
-   Kept apart from MAIN_HASH so loadState (which restores the UI-changed
-   hash) can never wipe it: effective hash is MAIN_HASH || ENV_HASH ||
-   ADMIN_HASH everywhere. */
+/* Legacy protected-env override (set by the host from ADMIN_HASH_OVERRIDE,
+   never committed): when a valid 64-hex SHA-256 rides self, it becomes the
+   main-password hash when no setup/dashboard hash is stored. It is only a
+   fallback now — the durable auth file above already carries the office
+   password across sleeps and deploys, so nobody needs to set this. Only a
+   hash ever rides here; the plaintext appears nowhere. Normal runs ignore
+   this entirely. Kept apart from MAIN_HASH so loadState (which restores the
+   setup/dashboard hash) can never wipe it: effective hash is MAIN_HASH ||
+   ENV_HASH — and empty when neither is set, in which case main-password
+   sign-in is refused until first-run setup runs. */
 var ENV_HASH = "";
 try {
   if (typeof self.__adminHashOverride === "string" && /^[0-9a-f]{64}$/.test(self.__adminHashOverride)) {
     ENV_HASH = self.__adminHashOverride;
   }
 } catch (e) {
-  /* an unreadable override must never break boot — shipped hash stands */
+  /* an unreadable override must never break boot — the store stands alone */
 }
-/* Effective main-password hash: UI-changed state wins, then the host env,
-   then the shipped default. */
+/* Effective main-password hash: setup/dashboard hash wins, then the host env.
+   Empty when no password is configured anywhere — no shipped fallback. */
+/* First-run setup token: random per boot, memory-only, ridden in by the host
+   ahead of this source (see cms-local.mjs) — it never touches disk, git, or
+   any answer. The ONLY way to create the first office password (see
+   claimSetup): whoever reads the host's own terminal/log (the office) types it
+   into the dashboard once, and it burns on first use. */
+var SETUP_TOKEN = "";
+try {
+  if (typeof self.__setupToken === "string" && /^[0-9a-f]{32}$/.test(self.__setupToken)) {
+    SETUP_TOKEN = self.__setupToken;
+  }
+} catch (e) {
+  /* an unreadable token must never break boot — setup simply stays closed */
+}
 function mainHashEffective() {
   return MAIN_HASH || ENV_HASH || ADMIN_HASH;
+}
+/* True while no office password exists anywhere: main-password sign-in is
+   refused, and the dashboard must offer first-run setup instead of a login. */
+function needsSetup() {
+  return !mainHashEffective();
+}
+
+/* Report the durable auth file's contents to the host (see cms-local.mjs):
+   hash + generation only. The host writes data/auth.json from this, which is
+   what the next deploy and every restart read back. Never holds a password. */
+function publishAuthFile() {
+  try {
+    self.__authFile = JSON.stringify({ mainHash: MAIN_HASH, pwgen: PWGEN });
+  } catch (e) {
+    /* reporting must never break auth */
+  }
 }
 
 /* ------------------------------------------------------------------- views */
@@ -997,6 +1059,35 @@ function setSection(id, value, defer) {
 
 loadState();
 
+/* Durable auth seed (the zero-manual-step password carry): the host reads
+   data/auth.json (written on every setup and every dashboard password change,
+   committed by auto-push) and rides it here as self.__authSeed before this
+   code runs. A diskless sleep or a fresh deploy boots with an empty store —
+   the seed restores the office password then, with no hash typed and no env
+   edited. Newer generation wins either way, so a running store newer than the
+   file is never downgraded; the host syncs the file back up to the store after
+   boot. Hash only, never a password. A copy with no seed, no store hash and
+   no env override has no password at all: sign-in is refused until first-run
+   setup (claimSetup) creates one. */
+try {
+  var __seed = null;
+  try { __seed = self.__authSeed; } catch (e) { __seed = null; }
+  if (__seed && typeof __seed === "object") {
+    var __sHash = String((__seed && __seed.mainHash) || "").toLowerCase();
+    var __sGen = (__seed && typeof __seed.pwgen === "number" && __seed.pwgen >= 0) ? Math.floor(__seed.pwgen) : 0;
+    if (/^[0-9a-f]{64}$/.test(__sHash)) {
+      if (!MAIN_HASH || __sGen > PWGEN) {
+        MAIN_HASH = __sHash;
+        PWGEN = __sGen;
+        try { writeMeta(); writeHeader(); } catch (e) {}
+      }
+    }
+  }
+} catch (e) {
+  /* a bad seed must never break boot — the store stands as loaded */
+}
+publishAuthFile();
+
 /* A stored handle clears once, on the first boot of this update, on every copy that runs
    it — no reset tap, no retype, and restoring it must not re-put a handle in
    the field. A pasted livestream link is kept exactly as it was. Empty stays empty (fresh copies read
@@ -1803,6 +1894,80 @@ self.rpc = {
     return ok({ adopted: ids });
   },
 
+  /* First-run setup: public read, one bit. True while no office password
+     exists anywhere (empty store, no auth file, no env override) — the
+     dashboard shows the setup screen instead of the login when this is true.
+     Names no credential; rate-limited like login so it cannot be used as an
+     oracle any faster than the login itself. */
+  setupStatus: function (info) {
+    if (!allowAttempt(info.conn)) return fail("rate");
+    return ok({ needsSetup: needsSetup() });
+  },
+
+  /* Create the FIRST office password (no session exists yet, so the session
+     cannot be the proof — the per-boot setup token is). Takes {token,
+     password}: the token the backend printed to its own terminal/log, and a
+     8..128-character password the backend hashes itself (SHA-256, same as
+     sign-in) — no pre-hashed field is accepted here, so a short password
+     cannot slip past the length rule. Refused once a password exists
+     ("already-set": change it from the dashboard instead), refused without
+     the live token ("bad-token": only the host console ever holds it), and
+     the token burns on first success — a reboot mints a fresh one. Guessing
+     is rate-limited like login (5 tries per connection, 40 per network per
+     10 minutes over a 128-bit token: infeasible). On success the claimer
+     signs straight in as the main admin — or earns only the second step when
+     two-factor is already on, exactly like a password sign-in. The hash is
+     stored, published to the host's data/auth.json (see publishAuthFile), and
+     the generation bumps, so the next deploy and every restart sign in with
+     this password and offer no second setup. Set it ONCE on the office
+     computer: the auto-push + rebuild carries it to every other copy by
+     itself — never claim setup on two copies with different passwords. */
+  claimSetup: function (info, raw) {
+    if (!allowAttempt(info.conn)) return fail("rate");
+    var bad = function (err) {
+      noteFail(connFails, info.conn.id);
+      noteFail(netFails, connectKey(info.conn));
+      return fail(err);
+    };
+    if (mainHashEffective()) return bad("already-set");
+    if (!SETUP_TOKEN) return bad("no-token");
+    var payload;
+    try {
+      payload = JSON.parse(raw);
+    } catch (e) {
+      return bad("bad-payload");
+    }
+    if (!payload || typeof payload.token !== "string" || payload.token !== SETUP_TOKEN) return bad("bad-token");
+    if (!payload || typeof payload.password !== "string" || payload.password.length < 8 || payload.password.length > 128) return bad("bad-password");
+    SETUP_TOKEN = "";
+    var firstHash = "";
+    try {
+      firstHash = sha256Hex(payload.password);
+    } catch (e) {
+      return bad("bad-password");
+    }
+    try { payload.password = ""; } catch (e) {}
+    MAIN_HASH = firstHash;
+    PWGEN++;
+    noteLog("admin", "Set the office password (first setup)", info.conn, null, null, "");
+    writeMeta();
+    publishAuthFile();
+    try {
+      pubsub.publish("content", JSON.stringify({ rev: REV, at: AT, by: BY }));
+    } catch (e) {
+      /* a missed nudge is harmless: clients refresh on next load */
+    }
+    if (TOTP) {
+      pending2fa.set(info.conn.id, Date.now());
+      if (pending2fa.size > 3000) pending2fa.clear();
+      return ok({ role: "main", needCode: true, q: TOTP.q || "" });
+    }
+    admins.add(info.conn.id);
+    adminIds.set(info.conn.id, { role: "main", name: "" });
+    touchAdmin(info.conn);
+    return ok({ role: "main", pwgen: PWGEN });
+  },
+
   login: function (info, raw) {
     if (!allowAttempt(info.conn)) return fail("rate");
     /* Either box opens whichever account matches — a sub-admin password works
@@ -2120,11 +2285,18 @@ self.rpc = {
 
   /* Change the main password. Takes the signed-in main admin — the session is
      the proof — and only while two-factor is on, plus the security answer (or
-     a current app code) with every change. The new password is hashed by the
-     caller (SHA-256 hex); only the hash is ever stored. The old password stops
-     working everywhere at once: the generation bumps, every other main-admin
-     session is signed out on the spot, and a nudge tells their tabs to clear
-     themselves — sub-admins are untouched, their passwords did not change. */
+     a current app code) with every change. The backend hashes the new
+     password itself (SHA-256, same as sign-in): the dashboard sends the
+     password over the encrypted connection and the server hashes it — a
+     legacy pre-hashed `hash` field is still accepted for older tabs. Only
+     the hash is ever stored, and it is authoritative at once: the generation
+     bumps, every other main-admin session is signed out on the spot, and a
+     nudge tells their tabs to clear themselves — sub-admins are untouched,
+     their passwords did not change. The host persists the same hash to
+     data/auth.json (see publishAuthFile), so the next deploy and every
+     restart retrieve it with no manual step. 8 characters minimum (prefer a
+     long random secret — the auth file rides the repo, so its hash is
+     readable by repo readers). */
   setMainPassword: function (info, raw) {
     var denySess = sessionDeny(info.conn);
     if (denySess || !isMain(info.conn)) return fail(denySess || "unauthorized");
@@ -2135,13 +2307,25 @@ self.rpc = {
     } catch (e) {
       return fail("bad-payload");
     }
-    if (!payload || typeof payload.hash !== "string" || !/^[0-9a-f]{64}$/.test(payload.hash)) return fail("bad-password");
+    var newHash = "";
+    if (payload && typeof payload.password === "string" && payload.password.length >= 8 && payload.password.length <= 128) {
+      try {
+        newHash = sha256Hex(payload.password);
+      } catch (e) {
+        return fail("bad-password");
+      }
+    } else if (payload && typeof payload.hash === "string" && /^[0-9a-f]{64}$/.test(payload.hash)) {
+      newHash = payload.hash;
+    } else {
+      return fail("bad-password");
+    }
     if (!payload || typeof payload.proof !== "string" || !payload.proof) return fail("bad-payload");
     var cleaned = cleanCode(payload.proof);
     var proved = !!(cleaned && totpCheck(TOTP.secret, cleaned));
     if (!proved && !fallbackKind(payload.proof)) return fail("bad-code");
-    MAIN_HASH = payload.hash;
+    MAIN_HASH = newHash;
     PWGEN++;
+    try { payload.password = ""; } catch (e) {}
     /* Every other main-admin session ends here (their password changed);
        sub-admin sessions are untouched — their passwords did not change. */
     var evicted = [];
@@ -2157,6 +2341,7 @@ self.rpc = {
     } catch (e) {}
     noteLog("admin", "Changed the main password", info.conn, null, null, "");
     writeMeta();
+    publishAuthFile();
     try {
       pubsub.publish("content", JSON.stringify({ rev: REV, at: AT, by: BY }));
     } catch (e) {

@@ -123,7 +123,12 @@ async function pushOnce(rootDir) {
     /* Secret store must never ride git (see .gitignore): the state bin carries
        password hashes + the plaintext TOTP secret. gitignore alone cannot
        untrack files committed in the past, so unstage them defensively here —
-       the working-tree files stay on the office disk, out of the commit. */
+       the working-tree files stay on the office disk, out of the commit.
+       data/auth.json DOES ride on purpose (setup/dashboard-chosen office hash
+       + generation only — no password, no TOTP, no roster): it is what the
+       next deploy boots from, so setups and password changes need no manual
+       step. No credential ships in source — ADMIN_HASH stays empty; the auth
+       file's hash is readable by repo readers — prefer a long one (8+ floor). */
     try {
       await run("git", ["rm", "--cached", "--quiet", "--", "data/cms-state.bin", "data/cms-version.txt"], rootDir);
     } catch { /* never committed, or already clean — the push rides as usual */ }

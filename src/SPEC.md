@@ -7334,3 +7334,31 @@ without a Publish press:
 typed-link and guest rules, the shut latch, the 10-minute kill guard, the
 take-off list and the recents read. Verified: edited files parse (esbuild
 transform) and the pre-ship verifier (NNN + neighbors) holds.
+
+## 441. No shipped credential: first-run setup replaces the default password
+
+The security board warned that the shipped default password was live with its
+hash public (`ADMIN_HASH` in `scripts/cms-server.js` held the SHA-256 of the
+temporary office password `12345678`, readable by everyone with the code).
+From here there is no default at all: `ADMIN_HASH` stays the empty string in
+production (the suite fails loudly on any 64-hex value there, and the board
+RED-ALERTs it as a shield hole), and a copy with no password configured
+anywhere — empty store, no `data/auth.json`, no `ADMIN_HASH_OVERRIDE` — refuses
+main-password sign-in outright. The sign-in gate reports `setupStatus` and
+offers first-run setup instead of a login: the backend mints a one-time
+128-bit token per boot (memory-only, printed to its own terminal/log, never
+written or served), the office pastes it into `/admin` once with a 12+
+character password, the token burns, and the claimer signs straight in (or
+earns only the 2FA step when the authenticator is already on). The hash
+persists to the store and `data/auth.json` exactly like a dashboard change, so
+the next auto-push + rebuild carries it to every copy by itself — set it once
+on the office computer, never on two copies. The 12-character floor holds for
+setup and dashboard changes alike (both hashes ride the repo inside the auth
+file, so short ones would fall to offline brute force); sub-admin and invite
+passwords stay at 8 (their hashes never leave the private store). Migration:
+copies still on the old default stop signing in with it and run setup once —
+nothing else moves (sessions, TOTP, roster, throttle buckets, env fallback,
+zero-manual-step carry all untouched). Verified: shipped-source scan, setup
+claim VM round-trip (forged token / short password / double claim refused),
+per-connection throttling, env fallback, edited files transpile.
+Note 442 — office-password floor lowered to 8+ at the office's request (setup + dashboard change; server, client pre-checks, gate copy, banner, docs, tests updated). The hash still rides the repo inside data/auth.json, so a long random secret is still the right choice — short passwords fall easier to offline brute force.

@@ -1,7 +1,7 @@
 import vm from "node:vm";
 import { readFile, writeFile, mkdir, stat } from "node:fs/promises";
 import path from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { recordSeen } from "./backup-data.mjs";
 import { notePublished, notePublishFast } from "./auto-push.mjs";
 import { DEFAULT_LIVE_ORIGIN, pickLiveOrigin, shouldAdoptLive, adoptPatch, referencedUploads, BACKFILL_MAX_BYTES } from "./live-follow.mjs";
@@ -147,6 +147,12 @@ export async function createCmsHost(rootDir, opts) {
       saving = true;
       try {
         await writeFile(statePath, state);
+        /* The dashboard-changed office hash rides data/auth.json beside the
+           store (see above) — written on the same save so file and store
+           never drift, then committed by auto-push below. */
+        try {
+          await persistAuthFile();
+        } catch { /* the next save retries */ }
         /* Fingerprint every store this folder's own server writes, so the
            boot guard can tell our bytes from a zip's (see backup-data.mjs). */
         try {
@@ -247,19 +253,65 @@ export async function createCmsHost(rootDir, opts) {
     const rawShareSeed = await readFile(path.join(dataDir, ".draft-share.json"), "utf8");
     if (rawShareSeed && rawShareSeed.length < 3 * 1024 * 1024) selfObj.__draftShareSeed = rawShareSeed;
   } catch { /* first stage creates it */ }
+  /* Durable auth seed (zero-manual-step password carry): data/auth.json holds
+     the dashboard-changed office hash + generation (hash only — no password,
+     no TOTP, no roster). Written on every password change below, committed by
+     auto-push, so the next deploy and every restart read it back with nobody
+     typing a hash or editing env vars. Validated here; the server merges it
+     with the store at boot (newer generation wins). */
+  try {
+    const rawAuth = await readFile(path.join(dataDir, "auth.json"), "utf8");
+    const parsed = JSON.parse(rawAuth);
+    const h = String((parsed && parsed.mainHash) || "").toLowerCase();
+    const g = parsed && typeof parsed.pwgen === "number" && parsed.pwgen >= 0 ? Math.floor(parsed.pwgen) : 0;
+    if (/^[0-9a-f]{64}$/.test(h)) selfObj.__authSeed = { mainHash: h, pwgen: g };
+  } catch { /* first run — the store stands alone until first-run setup */ }
+  /* Keep data/auth.json matching the live store: after boot the server has
+     merged seed and store (newer generation wins) and published
+     self.__authFile; after every password change it publishes again. The file
+     is tiny, hash-only, and committed by auto-push — it is what the next
+     deploy boots from. Never throws; a failed write just retries on the next
+     save. */
+  async function persistAuthFile() {
+    try {
+      const raw = selfObj.__authFile;
+      if (!raw) return false;
+      const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+      const h = String((parsed && parsed.mainHash) || "").toLowerCase();
+      if (!/^[0-9a-f]{64}$/.test(h)) return false;
+      const g = parsed && typeof parsed.pwgen === "number" && parsed.pwgen >= 0 ? Math.floor(parsed.pwgen) : 0;
+      const next = JSON.stringify({ mainHash: h, pwgen: g });
+      let prev = "";
+      try {
+        prev = (await readFile(path.join(dataDir, "auth.json"), "utf8")).trim();
+      } catch { /* first password change creates it */ }
+      if (prev !== next) {
+        await writeFile(path.join(dataDir, "auth.json"), next + "\n");
+        return true;
+      }
+      return false;
+    } catch { /* persistence never breaks serving */ }
+    return false;
+  }
   vm.createContext(sandbox);
-  // Admin-hash override from a protected environment variable (Render dashboard
-  // > Environment, never committed): when set to a 64-hex SHA-256, it becomes
-  // the main-password hash instead of the shipped default — so a diskless
-  // Render sleep/reset keeps the office's real password instead of falling
-  // back to the shipped one. The plaintext never appears anywhere; only the
-  // hash rides the env. Normal runs (and laptops) ignore this entirely.
+  // Legacy admin-hash override (Render dashboard > Environment, never
+  // committed): still honoured as a fallback when neither the store nor
+  // data/auth.json holds a dashboard-changed hash. Nobody needs to set it —
+  // the dashboard change persists itself via data/auth.json + auto-push now.
+  // The plaintext never appears anywhere; only the hash rides the env.
+  // Normal runs (and laptops) ignore this entirely.
+  // First-run setup token (no shipped credential anymore): random per boot,
+  // memory-only, never written anywhere. The server burns it on first use;
+  // the office types it into the dashboard setup screen once (see the boot
+  // banner below). Anyone reading the repo learns nothing — the token lives
+  // only in this process and in the console/log it is printed to.
+  const setupToken = randomBytes(16).toString("hex");
   let adminHashOverride = "";
   try {
     const raw = String(process.env.ADMIN_HASH_OVERRIDE || "").trim().toLowerCase();
     if (/^[0-9a-f]{64}$/.test(raw)) adminHashOverride = raw;
     else if (raw) console.warn("cms backend: ADMIN_HASH_OVERRIDE ignored (not 64-hex sha256)");
-  } catch { /* env unreadable — shipped hash stands */ }
+  } catch { /* env unreadable — no credential from env */ }
   /* Live-follow token (note 344): minted fresh on every boot, handed to the
      server code through `self` — only this process's own minute loop below
      ever learns it (see the adoptLive rpc in cms-server.js). */
@@ -269,11 +321,42 @@ export async function createCmsHost(rootDir, opts) {
      assignments run after the boot blocks and would arrive too late. */
   // All host-provided flags ride AHEAD of the server source: the boot blocks
   // read them at load time (cleanDeploy clears the store on boot; the hash
-  // override is consumed by the loadState-adjacent block). Runtime tokens
-  // (adopt, code word) are appended after — handlers read them per call.
-  vm.runInContext("self.__cleanDeploy = " + (cleanDeploy ? "true" : "false") + ";\nself.__adminHashOverride = " + JSON.stringify(adminHashOverride) + ";\n" + scriptSrc + "\nself.__adoptToken = " + JSON.stringify(adoptToken) + ";\nself.__codeWord = " + JSON.stringify(codeWord) + ";", sandbox, { filename: "cms-server.js" });
+  // override, the durable auth seed and the setup token are consumed by the
+  // loadState-adjacent block). Runtime tokens (adopt, code word) are appended
+  // after — handlers read them per call.
+  let authSeedJs = "null";
+  try {
+    authSeedJs = selfObj.__authSeed ? JSON.stringify(selfObj.__authSeed) : "null";
+  } catch { authSeedJs = "null"; }
+  vm.runInContext("self.__cleanDeploy = " + (cleanDeploy ? "true" : "false") + ";\nself.__adminHashOverride = " + JSON.stringify(adminHashOverride) + ";\nself.__authSeed = " + authSeedJs + ";\nself.__setupToken = " + JSON.stringify(setupToken) + ";\n" + scriptSrc + "\nself.__adoptToken = " + JSON.stringify(adoptToken) + ";\nself.__codeWord = " + JSON.stringify(codeWord) + ";", sandbox, { filename: "cms-server.js" });
   const rpc = selfObj.rpc || {};
   console.log(`cms backend: running the site's own server code (${Object.keys(rpc).length} rpc methods)`);
+  /* First-run setup banner (no password configured anywhere yet): the office
+     types this token into the dashboard setup screen once, with a new
+     password — then it burns and never prints again. Printed only here
+     (laptop terminal / Render logs — both private to the office), never
+     written to disk, never served, never committed. */
+  try {
+    const st = selfObj.rpc && selfObj.rpc.setupStatus
+      ? JSON.parse(selfObj.rpc.setupStatus({ conn: { id: "boot-setup-check", net: ["local", 0, 0] } }, ""))
+      : null;
+    if (st && st.ok && st.needsSetup) {
+      console.log("cms backend: NO OFFICE PASSWORD YET — first-run setup needed (no default password ships).");
+      console.log(`cms backend: open /admin on this copy, choose first-run setup, and enter this one-time token: ${setupToken}`);
+      console.log("cms backend: then set a password of 8+ characters. It carries to every deploy by itself — set it ONCE here, never on two copies.");
+    }
+  } catch { /* the dashboard setup screen says the same thing */ }
+  /* The store may be newer than the file (a password change since the last
+     push): sync the file up at once so the next deploy carries it. A file
+     updated here schedules its own commit — a disk ahead of git heals the
+     repo without another password change. */
+  try {
+    if (await persistAuthFile()) {
+      try {
+        notePublished(rootDir);
+      } catch { /* the next save retries */ }
+    }
+  } catch { /* the next save retries */ }
   /* A publish tapped on live/admin reaches this copy by itself (note 344):
      about once a minute the loop reads the live site's published words and
      adopts them when strictly newer — with no browser tab open. The adopted
@@ -373,9 +456,12 @@ export async function createCmsHost(rootDir, opts) {
     /* A real publish pushes itself out seconds later (never a mere save):
        one Publish lifts every copy — incognito, fresh profiles, new devices
        and late returns — on their next mirror read. The batching minute
-       above still covers saves. */
+       above still covers saves. A first-run setup or dashboard password
+       change rides the same fast lane: the auth file commits within seconds
+       so the next deploy carries the hash with no manual step. */
     try {
       if ((method === "publish" || method === "adoptLive" || method === "undoPublish" || method === "rollback") && !isPeekCall) notePublishFast(rootDir);
+      else if (method === "setMainPassword" || method === "claimSetup") notePublishFast(rootDir);
     } catch {
       /* the publish itself already landed */
     }
@@ -392,7 +478,9 @@ export async function createCmsHost(rootDir, opts) {
     senders.delete(id);
   }
 
-  return { openConn, closeConn, setConnNet, attachSender, detachSender, call };
+  /* setupToken rides the return for tests (security-test.mjs claims setup
+     with it) — memory-only, never served over HTTP, never written anywhere. */
+  return { openConn, closeConn, setConnNet, attachSender, detachSender, call, setupToken };
 }
 
 /* This folder's own update number (BUILD_NOTES in src/lib/hooks.ts) — the

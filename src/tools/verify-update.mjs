@@ -2289,8 +2289,10 @@ const notes = Number((text["src/lib/hooks.ts"].match(/BUILD_NOTES = (\d+)/) || [
     const pwMMM = "test-office-password-1";
     const pwDigest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(pwMMM));
     const pwHashMMM = [...new Uint8Array(pwDigest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-    const testSrc = srvMMM.replace(/var ADMIN_HASH = "[0-9a-f]+"/, 'var ADMIN_HASH = "' + pwHashMMM + '"');
-    ok("test seam swaps the password", testSrc !== srvMMM, "the shipped hash must be replaceable in tests");
+    /* Test seam: production ships ADMIN_HASH empty (no credential in public
+       source); the suite injects its own test-only hash here. */
+    const testSrc = srvMMM.replace(/var ADMIN_HASH = "[0-9a-f]*"/, 'var ADMIN_HASH = "' + pwHashMMM + '"');
+    ok("test seam swaps the password", testSrc !== srvMMM, "the empty ADMIN_HASH slot must be fillable in tests");
     const officeConn = { id: "mmm-office", net: ["local", 0, 0] };
     const officeConn2 = { id: "mmm-office-2", net: ["local", 0, 0] };
     const stateMMM = new Uint8Array(8 * 1024 * 1024);

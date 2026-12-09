@@ -45,10 +45,12 @@ only, never the roster.
 
 (5) SLEEP-WAKE STAYS ACTIVE. A sleeping box keeps serving its baked words; a wake
 re-serves the last publish whole (words + stamp + history) from the deploy bake /
-pushed mirror with no office action. On diskless hosts the words survive but sign-in
-returns to the shipped default (mount a disk at data/ to keep accounts across sleeps).
-Missing uploads heal back from the browser cache / public mirror without an office
-click, so slides never go blank after a wipe.
+pushed mirror with no office action. On diskless hosts the words survive and sign-in
+recovers the committed office hash from data/auth.json on wake (mount a disk at data/
+to keep the full store across sleeps); a copy with no password configured anywhere
+needs first-run setup, never a login — no default ships. Missing uploads heal back
+from the browser cache / public mirror without an office click, so slides never go
+blank after a wipe.
 
 (6) PUBLISH AND PUBLISH NOW ARE THE SAME. Both buttons run the attached rule above —
 same pipeline, same note, same toasts, same everywhere-effect, both directions.

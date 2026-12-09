@@ -97,15 +97,26 @@ address the proxy actually saw — the first entry is attacker-controlled).
 - Administrator accounts, password hashes, roles, sub-admins, invites,
   two-factor live in `data/cms-state.bin` and survive every deploy; clean
   deploys clear words only, never the roster.
+- No credential ships in the source: `ADMIN_HASH` stays empty, so a fresh copy
+  refuses main-password sign-in until first-run setup (one-time console token
+  + 8+ character password, claimed once on the office copy). The office
+  password is set/rotated with no manual step: the backend hashes the new
+  password, saves the hash to the store, and persists `data/auth.json`
+  (hash + generation only) which auto-push commits — the next deploy and
+  every restart boot from it. `ADMIN_HASH_OVERRIDE` remains only as a private
+  legacy fallback when no setup/dashboard hash exists. Because the auth file
+  rides the repo, its hash is readable by repo readers — the floor is
+  8 characters, but prefer a long random secret (short passwords fall
+  easier to offline brute force).
 - Publish, user management, password changes, security-report doors all
   enforce server-side session checks (`sessionDeny`/`sessionLive`); public
   reads (content, stamps, version) stay public by design.
-- `ADMIN_HASH_OVERRIDE`: set it (64-hex SHA-256 of the password, never the
-  password) in Render dashboard > Environment to keep the office's real
-  password across diskless sleep/resets instead of falling back to the
-  shipped default. Sessions themselves stay in-memory by design (15-min
-  idle expiry; a restart signs the office back in — deploy-bound sessions
-  do this automatically).
+- `ADMIN_HASH_OVERRIDE`: legacy fallback only (64-hex SHA-256 of the password,
+  never the password) in Render dashboard > Environment for a hash set before
+  the dashboard route existed. The dashboard change persists itself via
+  `data/auth.json` now — nobody needs to set this. Sessions themselves stay
+  in-memory by design (15-min idle expiry; a restart signs the office back
+  in — deploy-bound sessions do this automatically).
 - The WAF body gate never blocks credential or publish bodies on signatures
   (hash-compared / allow-listed); per-IP buckets + server-side limits still
   apply, so guessing is throttled without locking out legit logins.
@@ -119,7 +130,8 @@ address the proxy actually saw — the first entry is attacker-controlled).
   in-memory buckets (if ever scaled horizontally, add sticky sessions or a
   shared store — see `createWaf` note).
 - Optional env: `TRUST_PROXY=1` (non-Render reverse proxy),
-  `ADMIN_HASH_OVERRIDE=<64-hex>` (stable office password without a disk),
+  `ADMIN_HASH_OVERRIDE=<64-hex>` (legacy fallback only — the dashboard
+  password persists itself via `data/auth.json`, this is not needed),
   `SECURITY_LOG_DIR=/var/data/security` (evidence on a mounted disk),
   `SECURITY_PERSISTENT=1` (assert persistence reporting when the dir is
   mounted at `data/`).

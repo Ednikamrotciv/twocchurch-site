@@ -25,7 +25,7 @@ const ALLOW_METHODS = new Set(["GET", "POST", "OPTIONS", "HEAD"]);
 
 // --- static signatures (compiled once) ---
 const RE_TRAVERSAL = /(?:\.\.(?:\/|\\|%2f|%5c|%252f|%255c)|%2e%2e|%252e|%c0%ae|%00|%0d|%0a|\\\.\.\/|__proto__)/i;
-const RE_SENSITIVE = /(^|\/)(\.git)(\/|$)|(^|\/)(\.env)(\/|$)|(^|\/)data\/cms-state\.bin($|\?)|(^|\/)data\/cms-version\.txt($|\?)|(^|\/)cms-server\.txt($|\?)/i;
+const RE_SENSITIVE = /(^|\/)(\.git)(\/|$)|(^|\/)(\.env)(\/|$)|(^|\/)data\/cms-state\.bin($|\?)|(^|\/)data\/cms-version\.txt($|\?)|(^|\/)data\/auth\.json($|\?)|(^|\/)cms-server\.txt($|\?)/i;
 const RE_SQLI =
   /(\bunion\b.{0,24}\bselect\b|\bselect\b.{0,24}\bfrom\b.{0,24}\bwhere\b|'\s*or\s+'?1'?=?'?1|"\s*or\s+"?1"?=?\"?1|;\s*drop\s+table\b|\bdrop\s+table\b|\binsert\s+into\b\s*\w+|\bdelete\s+from\b\s*\w+|\bexec\s*\(\s*@|\bwaitfor\s+delay\b|\binformation_schema\b)/i;
 const RE_XSS = /(<\s*script\b|<\s*iframe\b|<\s*object\b|<\s*embed\b|<\s*svg\b[^>]*onload|javascript\s*:|data\s*:\s*text\/html|onerror\s*=|onload\s*=|%3c\s*script)/i;
@@ -38,7 +38,11 @@ const YT_HOSTS = new Set(["www.youtube.com", "youtube.com", "m.youtube.com", "yo
 // RPCs whose POST body legitimately contains full page HTML — never signature-scanned.
 const HTML_BODY_RPCS = new Set(["publish", "adoptLive", "adoptFeed", "getContent", "stageDraft"]);
 // Credential doors get their own strict context buckets (see RATE below).
-const AUTH_RPCS = new Set(["login", "login2fa", "setSubPassword"]);
+// setMainPassword rides here too: the dashboard sends the new password in the
+// clear (like login) for the backend to hash — a human-chosen password must
+// never trip a signature. claimSetup rides here as well: the first password
+// plus its setup token travel the same way.
+const AUTH_RPCS = new Set(["login", "login2fa", "setSubPassword", "setMainPassword", "claimSetup"]);
 // Admin-only RPCs (privilege-escalation watch in session-anomaly.mjs).
 export const PRIVILEGED_RPCS = new Set([
   "publish",
@@ -200,10 +204,10 @@ function isViteDevPath(p) {
 
 const SAFE_EXT = /\.(js|mjs|cjs|css|map|png|jpg|jpeg|webp|gif|avif|svg|ico|woff2?|ttf|otf|mp3|mp4|webm|mov|m4v|ogv|ogg|oga|opus|wav|m4a|aac|flac|mid|midi|txt|webmanifest)$/i;
 
-const AUTH_LOGIN_RPCS = new Set(["login", "login2fa"]);
+const AUTH_LOGIN_RPCS = new Set(["login", "login2fa", "claimSetup"]);
 const RECOVERY_RPCS = new Set(["setSubPassword"]);
 const PUBLISH_RPCS = new Set(["publish", "undoPublish", "rollback", "adoptLive", "adoptFeed"]);
-const STATUS_READ_RPCS = new Set(["contentRev", "getContent", "checkAdmin", "liveReport"]);
+const STATUS_READ_RPCS = new Set(["contentRev", "getContent", "checkAdmin", "liveReport", "setupStatus"]);
 
 // Category names are logged with every security event (endpoint categories).
 export function endpointCategory(pathname, method = "GET") {
@@ -403,7 +407,7 @@ export function createWaf() {
         category,
         reason: "sensitive-file probe",
         severity: "high",
-        hint: "someone asked for a secret-bearing file (git/env/state). data/cms-state.bin is never served — keep it that way. Rate-limit will throttle repeats.",
+        hint: "someone asked for a secret-bearing file (git/env/state/auth). data/cms-state.bin and data/auth.json are never served — keep it that way. Rate-limit will throttle repeats.",
       };
     }
     // 5) static signatures on the URL/query (GET-safe: no legit query contains these)

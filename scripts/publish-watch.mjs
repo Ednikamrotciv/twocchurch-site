@@ -129,7 +129,7 @@ export function createPublishWatch({ getOfficeStamp, getLiveUrl, log } = {}) {
           ip: "-",
           route: liveUrl,
           detail: `first Publish has NOT reached the live box after ~50s (${why}) — other browsers/devices stay on maintenance`,
-          hint: "1) In the admin tab read the toast by the Publish button: if it says the live login was denied, type the live box's CURRENT password once on the Status tab (diskless hosts reset it to the shipped default on sleep). 2) This terminal: 'auto-deploy … not a git checkout' means this folder cannot push — publish from a git checkout, or click Publish on live/admin too. 3) If the live box is just asleep, its retry + wake carry it — or Publish once on live/admin for an instant lift.",
+          hint: "1) In the admin tab read the toast by the Publish button: if it says the live login was denied, type the live box's CURRENT password once on the Status tab (a diskless sleep recovers the committed office hash on wake; a copy with no password configured needs first-run setup, not a login). 2) This terminal: 'auto-deploy … not a git checkout' means this folder cannot push — publish from a git checkout, or click Publish on live/admin too. 3) If the live box is just asleep, its retry + wake carry it — or Publish once on live/admin for an instant lift.",
           source: "live",
           online: live && !live.unreachable ? true : false,
         });

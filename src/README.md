@@ -1124,35 +1124,44 @@ inside Node (`npm run dev` via `scripts/vite-cms-backend.mjs`, production via `n
 
 ### The admin password
 
-- Set to the **temporary password `12345678`** at the user's request (Aug 2026) so the office can
-  get in immediately; rotate it to a machine-generated 40-hex-char secret before going public.
-- Only its **SHA-256 hash** lives in the shipped source (`ADMIN_HASH` in `scripts/cms-server.js`);
-  the plaintext appears nowhere in the code.
-- The password is sent over HTTPS, hashed server-side (synchronous pure-JS SHA-256 in the
-  server file) and compared. Failed attempts are rate-limited per connection and per
-  network group.
+- **No password ships with the code.** There is no default password and no
+  password hash in the source (`ADMIN_HASH` in `scripts/cms-server.js` stays
+  the empty string on purpose — `npm run security:test` fails loudly if any
+  hash is ever placed there). Anyone reading the repo learns nothing that
+  signs in.
+- **First run is setup, not login:** with no password configured anywhere
+  (fresh copy, empty store, no auth file, no env override), the sign-in card
+  offers first-run setup instead. The backend prints a one-time token to its
+  own terminal on boot (or the Render logs on a deploy); the office pastes it
+  into `/admin` once, chooses a password of **at least 8 characters**, and
+  the token burns. Set it **once on the office computer** — the auto-push +
+  rebuild carries it to every other copy by itself. (Headless alternative:
+  set `ADMIN_HASH_OVERRIDE` to the password's SHA-256 hex privately in the
+  Render dashboard and restart — same precedence as a setup password.)
+- Only the password's **SHA-256 hash** is ever stored (private store
+  `data/cms-state.bin`, git-ignored) and in the dashboard-written
+  `data/auth.json` (hash + generation only) that the next deploy boots from.
+  Because the auth file rides the repo, its hash is readable by repo readers —
+  hence the 8-character minimum — but prefer a long random secret: short
+  passwords fall easier to offline brute force.
+- The password is sent over HTTPS, hashed server-side (synchronous pure-JS
+  SHA-256 in the server file) and compared. Failed attempts are rate-limited
+  per connection and per network group. The first password and every change
+  are additionally guarded by the per-boot setup token / authenticator proof
+  respectively.
 - Sessions are **deploy-bound and idle-expiring** (SPEC note 433): the unlocked state is kept
   in `sessionStorage` for that browser tab, but every new deploy signs in again and 15 minutes
   without an admin action ends the session — a publish then fails until the office signs in
   again. The server re-checks every privileged call and only ever trusts a connection id it
   has authenticated itself, stamped within the last 15 minutes. The administrator *accounts*
-  themselves (this password's override, sub-admins, invites, two-factor) live in the server
+  themselves (this password's hash, sub-admins, invites, two-factor) live in the server
   store beside the words and survive every deploy — deployments never reset them and nobody
   ever has to register again.
-- **To change the password:** pick a new secret, compute its SHA-256 hex, and replace
-  `ADMIN_HASH` in `scripts/cms-server.js`:
-
-```sh
-node -e 'console.log(require("node:crypto").createHash("sha256").update("THE-NEW-PASSWORD","utf8").digest("hex"))'
-```
-
-then give the password to the office and tell nobody else. (Changing the server file bumps its
-version stamp, which clears the publish *history* on next boot while keeping every published
-section — so rotate it before content piles up, or re-publish once afterwards.)
-
-Because the hash is public, a human-chosen password can be recovered offline by anyone who reads
-the source — the current `12345678` is intentionally **temporary**; prefer a machine-generated
-secret (40 hex chars is fine) for the real thing.
+- **To change the password:** use the dashboard (Tools → Office password) —
+  the backend hashes it, saves it, and the next deploy carries it everywhere
+  by itself. (Legacy manual route — no longer needed and no longer able to
+  ship a credential: set `ADMIN_HASH_OVERRIDE` privately per above, or run
+  first-run setup again on a copy whose store/file/override hold no hash.)
 
 ### Sub-admins (SPEC note 164)
 
@@ -1168,8 +1177,9 @@ secret (40 hex chars is fine) for the real thing.
   invite. Records live in the server's meta blob (`subs`/`invites`, hashes only, caps 20/20);
   every privileged call re-checks the connection server-side, and the roster RPC never sends
   hashes out.
-- Sub-admin password hashes are **not** in the shipped source (unlike `ADMIN_HASH`), so they
-  can only be attacked online, behind the same per-connection / per-network rate limits as login.
+- Sub-admin password hashes live only in the private server store — like the
+  office hash, they are never in the shipped source, so they can only be
+  attacked online, behind the same per-connection / per-network rate limits as login.
 
 ### Main-admin two-factor (SPEC notes 165, 170)
 
@@ -1193,13 +1203,14 @@ secret (40 hex chars is fine) for the real thing.
 - The office password itself can be changed from the **Tools** tab (*Office password*
   card, main admin only) — but only while the authenticator app is on, and it first
   asks for the security answer (or a current app code), which travels with the change:
-  the signed-in session alone is not enough. The new password applies here and is
-  then carried to the other copy (local ↔ deployed) by the same save, so one new
-  password works in both places; only its SHA-256 hash is ever stored or sent.
-  If the other copy is unreachable, repeat the same change there. Diskless hosts
-  (Render free) also keep `ADMIN_HASH_OVERRIDE` (64-hex hash, never the password)
-  in the dashboard so sleeps keep the office password; update it to the new hash
-  after a password change or the next sleep falls back to it.
+  the signed-in session alone is not enough. Type the new password and the backend
+  hashes it, saves the hash, and makes it live at once — it rides the next
+  auto-push + deploy to every copy by itself, so nobody types a hash or edits
+  env vars. A best-effort carry also applies it to the other copy immediately;
+  when that copy is unreachable the deploy still lands it. Only the hash is
+  ever stored; the password travels over the encrypted connection like sign-in
+  does. (`ADMIN_HASH_OVERRIDE` remains only as a legacy fallback when no
+  dashboard-changed hash exists — it is not needed.)
 - The main password cannot be retired from the UI anymore (the **Main admin** card was
   removed at the office's request, SPEC note 169) — it always works. The server still
   refuses every change that would leave no way in (deleting the last sub-admin or revoking

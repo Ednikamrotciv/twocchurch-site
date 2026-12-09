@@ -11,9 +11,13 @@
 //  3. Classification/aggregation: repeats collapse to one incident; single
 //     blocks/throttles never count as breaches; log-injection sanitized.
 //  4. Real content-server auth (the shipped scripts/cms-server.js booted in a
-//     temp dir via scripts/cms-local.mjs): wrong password denied, per-conn and
-//     per-network login rate limits, publish/undoPublish/setMainPassword/
-//     adoptLive denied without session+token, checkAdmin false for strangers,
+//     temp dir via scripts/cms-local.mjs): no password ships in source (a
+//     64-hex ADMIN_HASH fails the suite); a fresh copy refuses every password
+//     and reports needsSetup; first-run setup claims exactly once with the
+//     per-boot console token (bad token / short password denied); the new
+//     password signs in; wrong password denied; per-conn and per-network
+//     login rate limits; publish/undoPublish/setMainPassword/adoptLive
+//     denied without session+token; checkAdmin false for strangers;
 //     ADMIN_HASH_OVERRIDE login works (env-loaded secret, hash only).
 //  5. PDF builder emits a valid PDF; persistence reporter answers.
 //
@@ -25,7 +29,7 @@
 import { createWaf, normalizeIp, isLoopbackIp, ipClass, getClientIp, isSafePath, endpointCategory, RATE_LIMITS } from "./waf.mjs";
 import { createSecurityLog, classifyEvent, buildPdfBuffer } from "./security-log.mjs";
 import { createSessionAnomaly } from "./session-anomaly.mjs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -148,6 +152,8 @@ const req = (pathname, method = "GET", ip = "127.0.0.1", search = "") =>
   // publish HTML body passes signature scans; credential bodies exempt
   ok(w4.checkBody({ rpc: "publish", body: "<div>hello</div><script>var x=1;</script>", ip: "10.9.9.13" }).allow, "publish HTML body not signature-scanned");
   ok(w4.checkBody({ rpc: "login", body: "'; DROP TABLE users; --", ip: "10.9.9.13" }).allow, "login body not signature-blocked (hash-compared server-side)");
+  ok(w4.checkBody({ rpc: "claimSetup", body: JSON.stringify({ token: "t", password: "<script>alert(1)</script>" }), ip: "10.9.9.13" }).allow, "claimSetup body not signature-blocked (setup password hashed server-side)");
+  ok(w4.checkBody({ rpc: "setupStatus", body: "", ip: "10.9.9.13" }).allow, "setupStatus read allowed");
 }
 
 // --- 5. IP handling ---
@@ -214,14 +220,26 @@ const req = (pathname, method = "GET", ip = "127.0.0.1", search = "") =>
   await rm(dir, { recursive: true, force: true });
 }
 
-// --- 8. real content server: auth, authz, per-net limits, env hash ---
+// --- 8. real content server: no shipped credential, setup claim, authz, env hash ---
 {
+  // No credential may ship: the source is public, so any 64-hex ADMIN_HASH
+  // would be offline-brute-forceable by every reader (this is the regression
+  // test for the shipped-default removal — it fails the suite, loudly).
+  const shippedSrc = await readFile(join(process.cwd(), "scripts", "cms-server.js"), "utf8");
+  ok(!/var\s+ADMIN_HASH\s*=\s*"[0-9a-f]{64}"/i.test(shippedSrc), "no password hash ships in public source (ADMIN_HASH stays empty)");
+  ok(/claimSetup/.test(shippedSrc) && /SETUP_TOKEN/.test(shippedSrc), "first-run setup path present (claimSetup + per-boot token)");
+
   const dir = await mkdtemp(join(tmpdir(), "wom-cms-"));
   const { createCmsHost } = await import("./cms-local.mjs");
   const host = await createCmsHost(dir, {});
   const J = (r) => JSON.parse(r.body);
+  // Fresh copy: no password anywhere — setup is needed, every password refused.
+  let st = await host.call("setupStatus", "stranger", "");
+  ok(J(st).ok === true && J(st).needsSetup === true, "fresh copy reports needsSetup (no default password)");
   let r = await host.call("login", "attacker", "wrong-password");
   ok(J(r).ok === false && J(r).err === "denied", "wrong password denied");
+  r = await host.call("login", "attacker", "12345678");
+  ok(J(r).ok === false && J(r).err === "denied", "the old shipped default no longer signs in");
   r = await host.call("checkAdmin", "attacker", "");
   ok(J(r).ok === true && J(r).admin === false, "stranger checkAdmin=false (security doors would 403)");
   r = await host.call("publish", "attacker", JSON.stringify({ by: "x", sections: {} }));
@@ -232,6 +250,24 @@ const req = (pathname, method = "GET", ip = "127.0.0.1", search = "") =>
   ok(J(r).ok === false, "setMainPassword without session denied");
   r = await host.call("adoptLive", "attacker", JSON.stringify({ token: "forged", sections: {} }));
   ok(J(r).ok === false && J(r).err === "denied", "adoptLive with forged token denied");
+  // First-run setup: forged token and short password refused, real claim once.
+  r = await host.call("claimSetup", "founder", JSON.stringify({ token: "0".repeat(32), password: "a-long-enough-first-password" }));
+  ok(J(r).ok === false && J(r).err === "bad-token", "setup with forged token denied");
+  r = await host.call("claimSetup", "founder", JSON.stringify({ token: host.setupToken, password: "short" }));
+  ok(J(r).ok === false && J(r).err === "bad-password", "setup with short password denied (8+ required — its hash rides the repo)");
+  r = await host.call("claimSetup", "founder", JSON.stringify({ token: host.setupToken, password: "a-long-enough-first-password" }));
+  ok(J(r).ok === true && J(r).role === "main", "setup claims once with the console token (claimer signed in as main)");
+  r = await host.call("claimSetup", "latecomer", JSON.stringify({ token: host.setupToken, password: "another-long-password-here" }));
+  ok(J(r).ok === false && J(r).err === "already-set", "second setup claim refused (one office password)");
+  st = await host.call("setupStatus", "stranger", "");
+  ok(J(st).ok === true && J(st).needsSetup === false, "setup no longer needed once the password exists");
+  // single main session: the founder is still live, so sign them out first.
+  r = await host.call("logout", "founder", "");
+  ok(J(r).ok === true, "founder signs out (single main slot freed)");
+  r = await host.call("login", "office2", "a-long-enough-first-password");
+  ok(J(r).ok === true && J(r).role === "main", "the setup password signs a fresh session in");
+  r = await host.call("login", "attacker2", "wrong-password");
+  ok(J(r).ok === false && J(r).err === "denied", "wrong password still denied after setup");
   // per-connection login limit: 5 bad tries then 'rate'
   let rateSeen = "";
   for (let i = 0; i < 7; i++) {

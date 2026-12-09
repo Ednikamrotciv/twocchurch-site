@@ -5060,7 +5060,7 @@ function noteServerPwgen(pw: unknown): boolean {
   const hasSession = authed || !!sessionPassword();
   if (hasSession && savedPwRole() !== "sub") {
     /* A number alone never signs this tab out (note 296): a restarted box
-       reports generation 0 with the default password back, and burning the
+       reports generation 0 with no password configured yet, and burning the
        saved session on that would log the office out on every restart — the
        re-login below would never even be attempted. The saved session
        re-proves itself instead: only an explicit denial ends it. Idle and
@@ -5975,6 +5975,67 @@ export async function login2fa(code: string, password: string): Promise<{ ok: bo
     return { ok: false, error: err?.message || "error" };
   }
 }
+/** First-run setup probe: true while no office password exists anywhere.
+    The sign-in gate shows the setup screen (token + new password) instead of
+    the login when this is true. Public read — it names no credential. */
+export async function setupStatus(): Promise<{ needsSetup: boolean }> {
+  if ((!socket || status !== "online") && !(await ensureOnline())) return { needsSetup: false };
+  try {
+    const res = JSON.parse(await socket.rpc.setupStatus(""));
+    return { needsSetup: res?.needsSetup === true };
+  } catch {
+    return { needsSetup: false };
+  }
+}
+
+/** First-run setup: create the office password with the one-time token the
+    backend printed to its own terminal/log. 8+ characters (its hash rides
+    the repo inside data/auth.json). On success this tab signs straight in as
+    the main admin — or earns only the 2FA step when the authenticator is
+    already on, exactly like a password sign-in (finish with login2fa). */
+export async function claimSetup(
+  token: string,
+  password: string
+): Promise<{ ok: boolean; error?: string; needCode?: boolean; q?: string }> {
+  if (password.length < 8 || password.length > 128) return { ok: false, error: "bad-password" };
+  if (!token || !token.trim()) return { ok: false, error: "bad-token" };
+  if ((!socket || status !== "online") && !(await ensureOnline())) return { ok: false, error: "offline" };
+  try {
+    const res = JSON.parse(await socket.rpc.claimSetup(JSON.stringify({ token: token.trim(), password })));
+    if (res?.ok) {
+      /* With two-factor already on, the password only earned the second step. */
+      if (res.needCode) return { ok: true, needCode: true, q: typeof res.q === "string" ? res.q : "" };
+      authed = true;
+      myRole = "main";
+      myName = "";
+      try {
+        sessionStorage.setItem(SESSION_KEY, password);
+      } catch {}
+      try {
+        sessionStorage.setItem(SESSION_DEPLOY_KEY, sessionScope());
+      } catch {}
+      signOutReason = "";
+      recordPwgen((res as any).pwgen, "main");
+      touchAdminActivity();
+      notify();
+      await flushPending();
+      try {
+        resumeRelayRetry();
+      } catch {}
+      try {
+        startSharedDraftWatch();
+      } catch {}
+      try {
+        fetchSharedDraft().catch(() => {});
+      } catch {}
+      stageSharedDraftSoon();
+      return { ok: true };
+    }
+    return { ok: false, error: res?.err || "denied" };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || "error" };
+  }
+}
 export function isAuthed() {
   return authed;
 }
@@ -6128,12 +6189,15 @@ export async function setMainOff(off: boolean): Promise<{ ok: boolean; off?: boo
   return { ok: false, error: res?.err || res?.error || "denied" };
 }
 
-/** Main admin only: change the office password (two-factor on; only the hash leaves).
-    The change applies here and then, best-effort, on the other copy (local
-    vs deployed) so one new password works in both places: the office browser
-    knows the new password at this moment, so it carries the same hash + proof
-    across. A failed carry never fails the primary change — the office just
-    repeats the change on the other copy. */
+/** Main admin only: change the office password (two-factor on).
+    The dashboard sends the new password over the encrypted connection and the
+    backend hashes it (SHA-256, same as sign-in) — a legacy pre-hashed `hash`
+    rides along for older servers. The hash is saved to durable storage by the
+    backend and is authoritative at once; it rides the next deploy out by
+    itself, so the office never types a hash or edits env vars. The change
+    also carries best-effort to the other copy (local vs deployed) so the new
+    password works in both places before that deploy lands. A failed carry
+    never fails the primary change. */
 export async function setMainPassword(password: string, proof: string): Promise<{ ok: boolean; error?: string; synced?: boolean; syncError?: string }> {
   if (password.length < 8 || password.length > 128) return { ok: false, error: "bad-password" };
   if (!proof || !proof.trim()) return { ok: false, error: "bad-proof" };
@@ -6143,7 +6207,7 @@ export async function setMainPassword(password: string, proof: string): Promise<
   } catch {}
   try {
     const hash = await sha256HexText(password);
-    const res = await adminRpc("setMainPassword", { hash, proof });
+    const res = await adminRpc("setMainPassword", { password, hash, proof });
     if (res?.ok) {
       try {
         sessionStorage.setItem(SESSION_KEY, password);
@@ -6156,13 +6220,15 @@ export async function setMainPassword(password: string, proof: string): Promise<
       signOutReason = "";
       touchAdminActivity();
       /* Carry the same change to the other copy (deployed <-> local) so the
-         new password works in both places. Best-effort: uses the old password
-         to sign in there plus the same proof (still valid inside its TOTP
-         window when both copies share the authenticator). */
+         new password works in both places before the auto-deploy lands it.
+         Best-effort: uses the old password to sign in there plus the same
+         proof (still valid inside its TOTP window when both copies share the
+         authenticator). Even when the carry fails, the primary copy's deploy
+         still carries the new hash out by itself. */
       let synced = false;
       let syncError = "";
       try {
-        const carry = await carryMainPasswordToOther(hash, proof, oldPw);
+        const carry = await carryMainPasswordToOther(password, hash, proof, oldPw);
         synced = carry.synced;
         syncError = carry.error || "";
       } catch (e: any) {
@@ -6177,10 +6243,11 @@ export async function setMainPassword(password: string, proof: string): Promise<
 }
 
 /* Best-effort carry of a main-password change to the other backend (local vs
-   deployed). Returns { synced: true } when the other copy accepted the same
-   hash, else { synced: false, error }. Never throws. Skips when no other
-   copy is known or reachable. */
-async function carryMainPasswordToOther(hash: string, proof: string, oldPw: string): Promise<{ synced: boolean; error?: string }> {
+   deployed). Returns { synced: true } when the other copy accepted the change,
+   else { synced: false, error }. Never throws. Skips when no other copy is
+   known or reachable. The new password rides along (the backend hashes it);
+   the legacy pre-hashed field rides too for older servers. */
+async function carryMainPasswordToOther(newPassword: string, hash: string, proof: string, oldPw: string): Promise<{ synced: boolean; error?: string }> {
   try {
     const w = window as any;
     const hasLocalShim = typeof w.createServerSocket === "function";
@@ -6189,7 +6256,7 @@ async function carryMainPasswordToOther(hash: string, proof: string, oldPw: stri
     /* Case 1: this tab runs on the local backend (dev/office computer) — the
        other copy is the deployed office server. */
     if (hasLocalShim && remote && remote !== origin) {
-      const r = await rpcToBase(remote, "setMainPassword", { hash, proof }, oldPw);
+      const r = await rpcToBase(remote, "setMainPassword", { password: newPassword, hash, proof }, oldPw);
       if (r.ok) return { synced: true };
       /* A fresh sign-in there with the old password may be what it takes. */
       return { synced: false, error: r.error || "remote-refused" };
@@ -6205,7 +6272,7 @@ async function carryMainPasswordToOther(hash: string, proof: string, oldPw: stri
         local = "";
       }
       if (!local || local === origin) return { synced: false, error: "no-local" };
-      const r = await rpcToBase(local, "setMainPassword", { hash, proof }, oldPw);
+      const r = await rpcToBase(local, "setMainPassword", { password: newPassword, hash, proof }, oldPw);
       if (r.ok) return { synced: true };
       return { synced: false, error: r.error || "local-refused" };
     }

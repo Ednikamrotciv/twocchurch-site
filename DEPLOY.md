@@ -164,21 +164,24 @@ A Render Web Service works as the always-on backend:
   one the worst a restart does is return to the last deploy, never to empty.
   Either way, keep taking Tools backups: they are the way back if words are
   ever deleted by hand.
-- Administrator *accounts* need the disk (note 433): the main-password change,
-  sub-admins, invites and two-factor live in `data/cms-state.bin` beside the
-  words, so on a diskless service every sleep/restart keeps the words but
-  returns sign-in to the shipped default password and forgets sub-admins —
-  nobody is locked out (the default password still works), but the office
-  signs sub-admins up again. Mount a persistent disk at `data` to keep
-  accounts across sleeps exactly like words. Either way a code deploy never
-  resets accounts: clean deploys clear words only, never the roster.
-- **Without a disk, keep the office password anyway:** set
-  `ADMIN_HASH_OVERRIDE` in the Render dashboard (Service → Environment) to
-  the 64-hex SHA-256 of the office password (compute locally with
-  `node -e "console.log(require('crypto').createHash('sha256').update('YOUR-PASSWORD','utf8').digest('hex'))"` —
-  never commit the password or the hash to git). Diskless sleeps then keep
-  the real password instead of falling back to the shipped default.
-  With a disk mounted at `data`, this is unnecessary.
+- Administrator *accounts*: sub-admins, invites and two-factor live in
+  `data/cms-state.bin` beside the words, so on a diskless service every
+  sleep/restart forgets sub-admins — nobody is locked out (the office password
+  still works), but the office signs sub-admins up again. Mount a persistent
+  disk at `data` to keep the full roster across sleeps exactly like words.
+  Either way a code deploy never resets accounts: clean deploys clear words
+  only, never the roster.
+- **The office password needs no disk and no settings — and no default ships:**
+  on a fresh deploy with no password configured anywhere, the backend prints
+  a one-time setup token to the Render logs and `/admin` offers first-run
+  setup instead of a login: paste the token once, set a password of 8+
+  characters, and it works everywhere from the next deploy. Do it **once from
+  the office copy** (the dashboard change hashes server-side, persists to
+  `data/auth.json`, and rides the next auto-push + rebuild out); never claim
+  setup on two copies with different passwords. Nobody types a hash, nobody
+  edits Render env vars. (Legacy: `ADMIN_HASH_OVERRIDE` in the Render
+  dashboard still works as a private fallback when no setup/dashboard hash
+  exists — it is simply not needed.)
 - **Security evidence without a disk is ephemeral:** `data/security-events.jsonl`
   and the PDFs live on the local disk, which Render wipes on sleep/restart
   unless a disk is mounted. The server logs this at boot and

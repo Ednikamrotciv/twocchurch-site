@@ -649,8 +649,8 @@ export function cmsBackend() {
               try {
                 const preview = typeof r.body === "string" ? r.body.slice(0, 2000) : "";
                 const denied = /"ok"\s*:\s*false/.test(preview);
-                if ((rpcMatch[1] === "login" || rpcMatch[1] === "login2fa") && denied && secLog) {
-                  secLog.log({ level: "low", kind: "auth-fail", ip: client, route: pathname, detail: `${rpcMatch[1]} denied in dev (session ${id})`, hint: "a few is mistyping; a burst escalates via auth-probing (already rate-limited).", category: "api-auth", status: 200, reqId: rid, source: "local" });
+                if ((rpcMatch[1] === "login" || rpcMatch[1] === "login2fa" || rpcMatch[1] === "claimSetup") && denied && secLog) {
+                  secLog.log({ level: "low", kind: "auth-fail", ip: client, route: pathname, detail: `${rpcMatch[1]} denied in dev (session ${id})`, hint: "a few is mistyping (or a wrong setup token); a burst escalates via auth-probing (already rate-limited).", category: "api-auth", status: 200, reqId: rid, source: "local" });
                 } else if (rpcMatch[1] === "publish" && !denied && secLog) {
                   secLog.log({ level: "info", kind: "publish", ip: client, route: pathname, detail: `dev publish accepted (session ${id}) — maintenance clears on this boot`, hint: "no action — the deploy witness carries it to fresh browsers.", category: "api-publish", status: 200, reqId: rid, source: "local" });
                 }

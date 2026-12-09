@@ -14,8 +14,9 @@
 //   - Real attacks / shield holes -> high/critical -> RED ALERT (red in the
 //     terminal, red in the PDF). These are the most serious problems.
 //   - Operational gaps that are NOT attacks (ephemeral disk, no snapshot yet,
-//     live box asleep, default-password hygiene) -> low/medium -> WARNING or
-//     NOTICE (yellow/green/grey, never red).
+//     live box asleep, no password configured yet) -> low/medium -> WARNING or
+//     NOTICE (yellow/green/grey, never red). A password hash shipped in public
+//     source is NOT operational — it is a shield hole (RED ALERT).
 //
 // Used by:
 //   - scripts/security-status.mjs  (terminal table on `npm run dev` via predev)
@@ -307,6 +308,10 @@ export async function runSecurityChecks(rootDir) {
     const hasSessionGate = /sessionDeny|sessionLive/.test(serverSrc);
     const hasTotp = /totpCheck|TOTP/.test(serverSrc);
     const hasConnLimit = /allowAttempt|netFails|pending2fa/.test(serverSrc);
+    /* No credential may ever ship: the source is public, so any hash written
+       there is offline-brute-forceable by everyone. The ADMIN_HASH slot must
+       stay the empty string (first-run setup creates the real hash at boot). */
+    const shipsCredential = /var\s+ADMIN_HASH\s*=\s*"[0-9a-f]{64}"/i.test(serverSrc || "");
     const override = String(process.env.ADMIN_HASH_OVERRIDE || "").trim();
     const overrideOk = /^[0-9a-fA-F]{64}$/.test(override);
     let events = [];
@@ -316,18 +321,22 @@ export async function runSecurityChecks(rootDir) {
       out.push(row(AREAS[3], "RED ALERT", "critical", true,
         "admin session gate not found in scripts/cms-server.js — sign-in checks may be bypassed",
         "restore scripts/cms-server.js from backup; do not publish until sessionDeny/sessionLive guard every admin RPC."));
+    } else if (shipsCredential) {
+      out.push(row(AREAS[3], "RED ALERT", "critical", true,
+        "a password hash ships in the public source (ADMIN_HASH is filled) — everyone reading the repo can brute-force it offline",
+        "empty ADMIN_HASH in scripts/cms-server.js (it must stay \"\"); the office sets the real password once via first-run setup (console token), which persists itself via data/auth.json."));
     } else if (probing >= 2) {
       out.push(row(AREAS[3], "RED ALERT", "high", true,
         `password-guessing pace in the last 24h (${probing} probing incident(s)) — per-IP + per-connection throttles are holding`,
         "confirm 2FA is on (Admin Security); block repeat IPs at the host firewall if it continues."));
     } else if (!overrideOk) {
-      /* The hash lives in Render (office request) — but a missing override is
-         still warned about exactly when it matters, never cleaned away:
-         - on Render without it, a diskless sleep falls back to the shipped
-           default (a state-changed password only survives with a disk);
-         - on the office computer without a state-changed password either,
-           the shipped default is live (public hash, temporary password).
-         A persisted UI-changed password locally is the only quiet case. */
+      /* The setup/dashboard hash persists itself (data/auth.json, committed by
+         auto-push) — a missing env override is no longer a warning on its
+         own. Two states matter now, and neither ships a credential:
+         - a persisted office hash exists (store and/or auth file): quiet;
+         - nothing is configured anywhere: the copy refuses main-password
+           sign-in outright and offers first-run setup (console token) — no
+           public value can sign in, so this is a NOTICE, never a WARNING. */
       let stateHasMain = false;
       try {
         const st = await readFile(path.join(ROOT, "data", "cms-state.bin")).catch(() => null);
@@ -345,23 +354,28 @@ export async function runSecurityChecks(rootDir) {
           }
         }
       } catch {}
+      let fileHasMain = false;
+      try {
+        const rawAuth = JSON.parse(await readFile(path.join(ROOT, "data", "auth.json"), "utf8"));
+        if (rawAuth && typeof rawAuth.mainHash === "string" && /^[0-9a-fA-F]{64}$/.test(rawAuth.mainHash)) fileHasMain = true;
+      } catch {}
       const onRender = !!process.env.RENDER;
-      if (onRender) {
-        out.push(row(AREAS[3], "WARNING", "medium", false,
-          `server-side hash sign-in ${hasTotp ? "+ 2FA" : "(no 2FA found)"} ${hasConnLimit ? "+ per-connection/network throttles" : ""} — but ADMIN_HASH_OVERRIDE not set, so a diskless sleep falls back to the shipped default`,
-          "set ADMIN_HASH_OVERRIDE to the 64-hex SHA-256 of the office password (never the password) in the host dashboard, or mount a persistent disk at data/."));
-      } else if (stateHasMain) {
+      if (stateHasMain || fileHasMain) {
         out.push(row(AREAS[3], "SECURE", "low", false,
-          `server-side hash-only secrets ${hasTotp ? "+ 2FA" : ""} ${hasConnLimit ? "+ per-connection/network throttles" : ""} + office password persisted in data/cms-state.bin`,
+          `server-side hash-only secrets ${hasTotp ? "+ 2FA" : ""} ${hasConnLimit ? "+ per-connection/network throttles" : ""} + office password persisted (${stateHasMain ? "store" : ""}${stateHasMain && fileHasMain ? " + " : ""}${fileHasMain ? "data/auth.json (rides the next deploy)" : ""}); no credential ships in source`,
           "no plaintext password anywhere in code; sessions idle-expire in 15 min."));
+      } else if (onRender) {
+        out.push(row(AREAS[3], "NOTICE", "low", false,
+          `server-side hash sign-in ${hasTotp ? "+ 2FA" : "(no 2FA found)"} ${hasConnLimit ? "+ per-connection/network throttles" : ""} — no office password configured yet on this deploy; main sign-in is refused until first-run setup (console token in the Render logs)`,
+          "claim setup once from the office copy (or set ADMIN_HASH_OVERRIDE privately); the password then rides every deploy by itself."));
       } else {
-        out.push(row(AREAS[3], "WARNING", "medium", false,
-          `server-side hash sign-in ${hasTotp ? "+ 2FA" : "(no 2FA found)"} ${hasConnLimit ? "+ per-connection/network throttles" : ""} — but the shipped default password is live (its hash is public)`,
-          "change the office password from Admin Tools (needs the authenticator on), and set ADMIN_HASH_OVERRIDE on Render so sleeps keep it."));
+        out.push(row(AREAS[3], "NOTICE", "low", false,
+          `server-side hash sign-in ${hasTotp ? "+ 2FA" : "(no 2FA found)"} ${hasConnLimit ? "+ per-connection/network throttles" : ""} — no office password configured yet; the dashboard offers first-run setup (one-time token printed above), no public credential exists`,
+          "type the printed token plus an 8+ character password into /admin once; nothing to rotate, nothing public to brute-force."));
       }
     } else {
       out.push(row(AREAS[3], "SECURE", "low", false,
-        `server-side hash-only secrets ${hasTotp ? "+ 2FA" : ""} ${hasConnLimit ? "+ per-connection/network throttles" : ""} + ADMIN_HASH_OVERRIDE stable across sleeps`,
+        `server-side hash-only secrets ${hasTotp ? "+ 2FA" : ""} ${hasConnLimit ? "+ per-connection/network throttles" : ""} + legacy ADMIN_HASH_OVERRIDE stable across sleeps (dashboard auth file now persists itself — the override is not needed)`,
         "no plaintext password anywhere in code; sessions idle-expire in 15 min."));
     }
   } catch (e) {

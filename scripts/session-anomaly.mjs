@@ -221,7 +221,7 @@ export function createSessionAnomaly({ log } = {}) {
         }
         return;
       }
-      if ((rpc === "login" || rpc === "login2fa" || rpc === "setSubPassword") && failed) {
+      if ((rpc === "login" || rpc === "login2fa" || rpc === "setSubPassword" || rpc === "claimSetup") && failed) {
         c.denied.push(now);
         prune(c.denied, now, TEN_MIN);
         if (c.denied.length === 6 || c.denied.length === 15) {

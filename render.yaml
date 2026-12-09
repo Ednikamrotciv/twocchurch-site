@@ -11,6 +11,12 @@ services:
     # (data/cms-state.bin) + baked seed.json + feed mirror. Works on Free
     # (ephemeral disk restores from the bake/mirror) and on a Persistent Disk
     # (mount it at /opt/render/project/src/data — no code change needed).
+    # Office-password persistence: no credential ships in source (ADMIN_HASH
+    # stays empty — a hash there would be brute-forceable by every reader).
+    # First-run setup (one-time console token + 8+ character password, once
+    # on the office copy) hashes server-side and rides data/auth.json
+    # (committed by auto-push) — every deploy and restart boots from it with
+    # no manual hash or env step.
     envVars:
       - key: NODE_VERSION
         value: 24

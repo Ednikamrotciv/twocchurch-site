@@ -166,6 +166,30 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
   const [needQ, setNeedQ] = useState("");
   const [useAnswer, setUseAnswer] = useState(false);
   const [secondCode, setSecondCode] = useState("");
+  /* First-run setup: no office password exists anywhere yet (no default
+     ships), so the gate offers setup — one-time token from the server's own
+     terminal/log plus the first password — instead of a login. null while
+     the copy is being asked. */
+  const [setupMode, setSetupMode] = useState<boolean | null>(null);
+  const [setupToken, setSetupToken] = useState("");
+  const [setupPw, setSetupPw] = useState("");
+  const [setupConfirm, setSetupConfirm] = useState("");
+
+  useEffect(() => {
+    if (setupMode !== null) return;
+    let cancelled = false;
+    cms.setupStatus()
+      .then((s) => {
+        if (!cancelled) setSetupMode(s.needsSetup === true);
+      })
+      .catch(() => {
+        if (!cancelled) setSetupMode(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.status]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -237,6 +261,70 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
       setPassword("");
     }
     setSecondCode("");
+  };
+
+  const submitSetup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!setupToken.trim()) {
+      setError("Paste the one-time token from the server terminal (or the Render logs).");
+      return;
+    }
+    if (setupPw.length < 8) {
+      setError("Choose a password of at least 8 characters — its hash rides the repo, so prefer a long one.");
+      return;
+    }
+    if (setupPw !== setupConfirm) {
+      setError("The two passwords do not match.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    const res = await cms.claimSetup(setupToken, setupPw);
+    setBusy(false);
+    if (res.ok && res.needCode) {
+      /* Two-factor was already on: the password earned only the second step. */
+      setPassword(setupPw);
+      setNeedCode(true);
+      setNeedQ(res.q || "");
+      setUseAnswer(false);
+      setSecondCode("");
+      setSetupPw("");
+      setSetupConfirm("");
+      setSetupToken("");
+      setError("");
+      return;
+    }
+    if (res.ok) {
+      setSetupPw("");
+      setSetupConfirm("");
+      setSetupToken("");
+      fireToast("Office password set — it works on every copy from the next deploy.", "info");
+      onDone?.();
+      return;
+    }
+    if (res.error === "already-set") {
+      /* Another copy (or tab) claimed first: this one holds the password now. */
+      setSetupMode(false);
+      setSetupPw("");
+      setSetupConfirm("");
+      setSetupToken("");
+      setError("Someone already set the password on this copy — sign in with it instead.");
+      return;
+    }
+    setError(
+      res.error === "offline"
+        ? "The content server is not reachable from this page yet. Try again in a moment."
+        : res.error === "rate"
+        ? "Too many attempts from this connection. Please wait ten minutes and try again."
+        : res.error === "bad-token"
+        ? "That token was not recognised — copy it exactly from the server terminal (or the Render logs). A restart prints a fresh one."
+        : res.error === "no-token"
+        ? "The server did not offer setup — restart the backend and use the token it prints."
+        : res.error === "bad-password"
+        ? "Choose a password of at least 8 characters."
+        : "Something went wrong — please try again."
+    );
+    if (res.error !== "bad-password") setSetupPw("");
   };
 
   const submitCode = async (e: React.FormEvent) => {
@@ -497,6 +585,78 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
             onSubmit={submitSub}
             onBack={() => { setSubMode(false); setSubPw(""); setError(""); }}
           />
+        ) : setupMode === true ? (
+          <>
+            <p className="muted">
+              No office password exists on this copy yet — no default ships, so there is
+              nothing to guess. Set it once here: paste the one-time token the server
+              printed to its own terminal (or the Render logs), choose the password, and
+              every later deploy carries it by itself. Set it on the office computer only.
+            </p>
+            <form onSubmit={submitSetup}>
+              <Field
+                label="One-time setup token"
+                error={error}
+                hint="Printed by the backend on boot. It burns the moment it is used — a restart prints a fresh one."
+              >
+                <Input
+                  value={setupToken}
+                  onChange={(e) => setSetupToken(e.target.value)}
+                  placeholder="Paste the token here"
+                  aria-label="One-time setup token"
+                  autoComplete="off"
+                />
+              </Field>
+              <Field
+                label="Create the office password"
+                error={undefined}
+                hint="At least 8 characters — its hash rides the repo, so prefer a long one."
+              >
+                <Input
+                  type="password"
+                  autoComplete="new-password"
+                  value={setupPw}
+                  onChange={(e) => setSetupPw(e.target.value)}
+                  placeholder="At least 8 characters"
+                  aria-label="New office password"
+                />
+              </Field>
+              <Field label="Repeat the password" error={undefined}>
+                <Input
+                  type="password"
+                  autoComplete="new-password"
+                  value={setupConfirm}
+                  onChange={(e) => setSetupConfirm(e.target.value)}
+                  placeholder="Same password again"
+                  aria-label="Repeat the office password"
+                />
+              </Field>
+              <div className="btn-row">
+                <Btn type="submit" disabled={busy || !setupToken.trim() || !setupPw || !setupConfirm} icon="lock">
+                  {busy ? "Setting…" : "Set the office password"}
+                </Btn>
+                {onExit ? (
+                  <Btn variant="ghost" icon="external" onClick={onExit}>
+                    Open the live site
+                  </Btn>
+                ) : (
+                  <Btn variant="ghost" to="/" icon="arrowLeft">
+                    Back to the website
+                  </Btn>
+                )}
+              </div>
+            </form>
+            <p className="muted" style={{ marginTop: "0.8rem" }}>
+              <button type="button" className="admin__linkbtn" onClick={() => { setInviteMode(true); setError(""); }}>
+                Use a one-time invite code
+              </button>
+            </p>
+            <p className="muted">
+              <button type="button" className="admin__linkbtn" onClick={() => { setSubMode(true); setError(""); }}>
+                Sign in as a sub-admin
+              </button>
+            </p>
+          </>
         ) : (
           <>
             <form onSubmit={submit}>
@@ -3918,7 +4078,7 @@ function ChangePassword() {
       return;
     }
     if (newPw.length < 8) {
-      setError("Choose a password of at least 8 characters.");
+      setError("Choose a password of at least 8 characters — its hash rides the repo, so prefer a long one.");
       return;
     }
     if (newPw !== confirmPw) {
@@ -3932,7 +4092,7 @@ function ChangePassword() {
     if (res.ok) {
       close();
       if ((res as any).synced) fireToast("Password changed here and on the other copy.", "info");
-      else fireToast("Password changed here. Repeat the same change on the other copy so both accept the new password.", "info");
+      else fireToast("Password changed — it works here now and rides the next deploy to the other copy by itself.", "info");
       return;
     }
     if ((res as any).error === "main-active") {
@@ -3948,7 +4108,7 @@ function ChangePassword() {
         : res.error === "offline"
         ? "The content server is not reachable — please try again when it is back."
         : res.error === "bad-password"
-        ? "Choose a password of at least 8 characters."
+        ? "Choose a password of at least 8 characters — its hash rides the repo."
         : "Could not change it — please try again."
     );
   };
@@ -3965,7 +4125,7 @@ function ChangePassword() {
           <p className="muted">Switch the authenticator app on first — the office password can only be changed while the second lock is on.</p>
         ) : (
           <>
-            <p>Change the password that signs the admin in. It first asks for your security answer — then the old password stops working the moment the new one is saved.</p>
+            <p>Change the password that signs the admin in. It first asks for your security answer — then the old password stops working the moment the new one is saved, and the next deploy carries it to every copy by itself (no hash to type, no settings to edit).</p>
             <Btn size="sm" variant="ghost" icon="pencil" onClick={open}>
               Change the password
             </Btn>
@@ -3987,7 +4147,7 @@ function ChangePassword() {
               maxLength={140}
             />
           </Field>
-          <Field label="New password" error={undefined} hint="At least 8 characters — it works on every device from the moment you save it.">
+          <Field label="New password" error={undefined} hint="At least 8 characters — its hash rides the repo, so prefer a long one. It works on every device from the moment you save it.">
             <Input
               type="password"
               autoComplete="new-password"
