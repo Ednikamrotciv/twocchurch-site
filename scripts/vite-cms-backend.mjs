@@ -473,6 +473,20 @@ export function cmsBackend() {
             res.end(body);
             return;
           }
+          // Render-token sync door (same contract as scripts/serve.mjs: only
+          // while setup is still open, throttled + logged).
+          if (pathname === "/__setup-token" && req.method === "GET") {
+            let token = "";
+            try {
+              if (cms && typeof cms.getSetupTokenForSync === "function") token = await cms.getSetupTokenForSync();
+            } catch {}
+            try {
+              if (secLog) secLog.log({ level: "low", kind: "setup-token-sync", ip: client, route: pathname, detail: token ? "setup token served to a syncing copy" : "setup token asked but none open (already claimed or minting failed)", hint: token ? "one fetch per office boot is normal; a burst here is someone racing the office claim — claim promptly" : "no action — setup is closed on this copy", category: "api-auth", status: 200, reqId: rid, source: "local" });
+            } catch {}
+            res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+            res.end(JSON.stringify(token ? { ok: true, token } : { ok: false }));
+            return;
+          }
           if (pathname === "/__security/report.pdf" && req.method === "GET") {
             if (!(await isAdminConn(String(url.searchParams.get("conn") || "")))) {
               try {

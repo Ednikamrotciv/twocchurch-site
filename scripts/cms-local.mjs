@@ -57,6 +57,41 @@ function clearPublishLog(state, scriptSrc) {
   }
 }
 
+/* Pull the live Render token home (render-token-only sync): when this copy
+   holds no token file, ask the live backend for its token so every terminal
+   and every PDF shows the SAME code. Best-effort with a short timeout — any
+   failure falls back to a locally minted token, so boot never stalls. Only
+   attempted from a real project folder (package.json present), so one-shot
+   test sandboxes keep minting locally without touching the network. */
+async function fetchRenderToken(rootDir) {
+  try {
+    if (typeof fetch !== "function") return "";
+    let looksLikeProject = false;
+    try {
+      await readFile(path.join(rootDir, "package.json"), "utf8");
+      looksLikeProject = true;
+    } catch { /* test sandbox or bare folder — never fetch */ }
+    if (!looksLikeProject) return "";
+    let fileText = "";
+    try {
+      fileText = await readFile(path.join(rootDir, "cms-server.txt"), "utf8");
+    } catch { /* default live origin answers */ }
+    const origin = pickLiveOrigin(fileText) || "";
+    if (!origin || !/^https?:\/\/[^/\s]+$/i.test(origin)) return "";
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch {} }, 8000) : 0;
+    try {
+      const res = await fetch(origin.replace(/\/+$/, "") + "/__setup-token", { cache: "no-store", signal: ctrl ? ctrl.signal : undefined });
+      if (!res || !res.ok) return "";
+      const data = await res.json().catch(() => null);
+      const t = String((data && data.token) || "").trim().toLowerCase();
+      return /^[0-9a-f]{32}$/.test(t) ? t : "";
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  } catch { return ""; }
+}
+
 export async function createCmsHost(rootDir, opts) {
   /* The site's own content server (sign-in, publishing, uploads, live
      updates): one plain code file, run here in Node for `npm run dev` and
@@ -300,32 +335,49 @@ export async function createCmsHost(rootDir, opts) {
   // the dashboard change persists itself via data/auth.json + auto-push now.
   // The plaintext never appears anywhere; only the hash rides the env.
   // Normal runs (and laptops) ignore this entirely.
-  // First-run setup token (no shipped credential anymore): minted once
-  // OFF-RENDER ONLY, then STABLE across restarts AND shared by every copy
-  // until claimed — kept in data/.setup-token, which rides git like auth.json
-  // (never in source, never served): the first push carries the office-minted
-  // token out, so the terminal token and the Render token are one and the
-  // same — ONLY the Render token (this file) is ever used. Render NEVER mints:
-  // it boots from the baked/committed file, so two different tokens can never
-  // exist. A sleep or reboot never invalidates the token sitting in older
-  // logs. The server burns it on first successful claim (file deleted below,
-  // deletion pushed out); the office types it into the dashboard setup screen
-  // once (see the boot banner). Claim ONCE on one copy — a second copy's claim
-  // with another password would fight the first until the next deploy carries
-  // one hash.
+  // First-run setup token (no shipped credential anymore): ONE token, the
+  // Render token. Render mints it when it holds none; the office copy pulls
+  // it home on boot (see fetchRenderToken) and keeps it in data/.setup-token,
+  // which rides git like auth.json (never in source, never served) — so every
+  // terminal and every PDF shows the SAME code. A local mint happens only as
+  // a fallback when the live box is unreachable; the office push converges
+  // copies onto one file afterwards. Always use a terminal's token on THAT
+  // SAME copy's /admin. A sleep or reboot never invalidates the token sitting
+  // in older logs. The server burns it on first successful claim (file deleted
+  // below, deletion pushed out); the office types it into the dashboard setup
+  // screen once (see the boot banner). Claim ONCE on the office copy — a live-
+  // box claim lives on the ephemeral disk only, so always repeat the same
+  // password on the office copy and push.
   const setupTokenPath = path.join(dataDir, ".setup-token");
   const isRender = !!process.env.RENDER;
   let setupToken = "";
+  let setupTokenSource = "";
   try {
     const saved = String(await readFile(setupTokenPath, "utf8")).trim().toLowerCase();
-    if (/^[0-9a-f]{32}$/.test(saved)) setupToken = saved;
-  } catch { /* first run — mint below (office only) */ }
+    if (/^[0-9a-f]{32}$/.test(saved)) {
+      setupToken = saved;
+      setupTokenSource = "file";
+    }
+  } catch { /* first run — sync or mint below */ }
   if (!setupToken && !isRender) {
-    // ONLY non-Render processes mint (local `npm run dev` / `npm start` /
-    // bakes / tests). This minted value IS the Render token once pushed +
-    // rebuilt — Render itself never mints, it only reads this file.
+    // No token on disk: pull the live Render token first, so this terminal
+    // and its PDF show the same code as the Render logs (render token only).
+    const synced = await fetchRenderToken(rootDir);
+    if (synced) {
+      setupToken = synced;
+      setupTokenSource = "render";
+      try { await writeFile(setupTokenPath, setupToken + "\n", "utf8"); } catch { /* memory-only fallback */ }
+      console.log("cms backend: using the live Render token (synced from the live backend).");
+    }
+  }
+  if (!setupToken) {
+    // Fallback only (live unreachable, or this IS the live box minting its
+    // own): mint here so setup can never dead-end with no token. The office
+    // push converges copies onto one file afterwards.
     setupToken = randomBytes(16).toString("hex");
+    setupTokenSource = isRender ? "render-minted" : "local-minted";
     try { await writeFile(setupTokenPath, setupToken + "\n", "utf8"); } catch { /* memory-only fallback */ }
+    if (!isRender) console.log("cms backend: live unreachable — minted a local token instead (claim here, or sync again on next boot).");
   }
   let adminHashOverride = "";
   try {
@@ -366,15 +418,18 @@ export async function createCmsHost(rootDir, opts) {
       if (setupToken) {
         console.log("cms backend: NO OFFICE PASSWORD YET — first-run setup needed (no default password ships).");
         console.log(`cms backend: RENDER SETUP TOKEN (only token — same on local + Render): ${setupToken}`);
-        console.log("cms backend: open /admin on this copy, choose first-run setup, and enter the Render setup token above");
+        console.log(`cms backend: copy-paste line (token only): ${setupToken}`);
+        console.log(isRender
+          ? "cms backend: open the LIVE /admin in a browser, choose first-run setup, and enter the Render setup token above"
+          : "cms backend: open the /admin served by THIS backend (http://localhost:5173/admin), choose first-run setup, and enter the Render setup token above");
         console.log("cms backend: then set a password of 8+ characters. It carries to every deploy by itself — set it ONCE here, never on two copies.");
       } else if (isRender) {
-        // Render boots from the committed file only and never mints, so a
-        // missing file means the office has not pushed its token yet — setup
-        // stays closed (claimSetup answers "no-token") until the rebuild that
-        // carries data/.setup-token lands.
-        console.log("cms backend: NO OFFICE PASSWORD YET — and no setup token baked in (Render never mints).");
-        console.log("cms backend: run `npm run dev` locally once (it mints + prints the Render setup token), push, and rebuild — then claim setup once on the office copy.");
+        // Almost unreachable (Render mints like any copy) — only when the
+        // disk write failed AND no file existed. Setup stays closed
+        // (claimSetup answers "no-token") until the rebuild that carries
+        // data/.setup-token lands.
+        console.log("cms backend: NO OFFICE PASSWORD YET — and no setup token on this copy (minting failed).");
+        console.log("cms backend: run `npm run dev` locally once (it mints + prints the setup token), push, and rebuild — then claim setup once on the office copy.");
       } else {
         console.log("cms backend: NO OFFICE PASSWORD YET — setup token unavailable (data/.setup-token unreadable and minting failed).");
       }
@@ -514,12 +569,23 @@ export async function createCmsHost(rootDir, opts) {
     }
     /* A successful setup claim burns the stable token file too: the next boot
        mints a fresh token that the server refuses (already-set) instead of
-       re-offering a dead one. A denied claim keeps the file — retry with it. */
+       re-offering a dead one. A denied claim keeps the file — retry with it.
+       Every outcome is logged here so the terminal says WHY a pasted token
+       failed (wrong copy, already claimed, throttled) instead of only the
+       browser error. Never logs the token itself. */
     if (method === "claimSetup") {
       try {
         const done = JSON.parse(typeof out === "string" ? out : JSON.stringify(out === undefined ? { ok: true } : out));
         if (done && done.ok === true) {
+          console.log("cms backend: first-run setup claimed — office password set.");
           try { await unlink(setupTokenPath); } catch { /* already gone */ }
+        } else {
+          const err = (done && done.err) || "error";
+          if (err === "bad-token") console.log("cms backend: setup claim denied (bad-token) — the pasted code does not match the RENDER SETUP TOKEN printed above. Use THIS backend's /admin with the token from THIS terminal; a restart prints the same one.");
+          else if (err === "no-token") console.log("cms backend: setup claim denied (no-token) — this copy holds no setup token (already claimed here, or minting failed; a restart prints the token).");
+          else if (err === "already-set") console.log("cms backend: setup claim denied (already-set) — an office password already exists; sign in with it instead of claiming again.");
+          else if (err === "rate") console.log("cms backend: setup claim throttled (rate) — too many tries from that connection; wait ten minutes and try once with the token above.");
+          else console.log(`cms backend: setup claim denied (${err}).`);
         }
       } catch { /* unparsable answer — keep the token, the office retries */ }
     }
@@ -536,10 +602,26 @@ export async function createCmsHost(rootDir, opts) {
     senders.delete(id);
   }
 
+  /* Render-token sync door (GET /__setup-token): hands this copy's live token
+     to a syncing office copy that holds no file yet. Returns "" unless setup
+     is still open AND a token is live — so the door self-closes the moment
+     the password is claimed (callers then get {ok:false}, same as a copy
+     that never minted). Read-only: setupStatus never burns the rate limiter. */
+  async function getSetupTokenForSync() {
+    try {
+      const fn = selfObj.rpc && selfObj.rpc.setupStatus;
+      if (typeof fn !== "function") return "";
+      const st = JSON.parse(await fn({ conn: { id: "token-sync", net: ["local", 0, 0] } }, ""));
+      if (st && st.ok && st.needsSetup && /^[0-9a-f]{32}$/.test(setupToken)) return setupToken;
+    } catch { /* never break serving */ }
+    return "";
+  }
+
   /* setupToken rides the return for tests (security-test.mjs claims setup
-     with it) — never served over HTTP, never in source (it also rests in
-     data/.setup-token, which rides git like auth.json until claimed). */
-  return { openConn, closeConn, setConnNet, attachSender, detachSender, call, setupToken };
+     with it) — never in source (it also rests in data/.setup-token, which
+     rides git like auth.json until claimed). Served ONLY through the
+     needsSetup-gated /__setup-token sync door above — never in pages. */
+  return { openConn, closeConn, setConnNet, attachSender, detachSender, call, setupToken, getSetupTokenForSync };
 }
 
 /* This folder's own update number (BUILD_NOTES in src/lib/hooks.ts) — the

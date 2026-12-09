@@ -41,6 +41,10 @@ import { nextService, onAir, churchTimezone } from "./lib/store";
 import { useNow } from "./lib/hooks";
 import { SERVICES } from "./data/site";
 import { resolvePath, warmPageChunks } from "./lib/routes";
+
+const SafeFrameComponent = SafeFrame as unknown as React.ComponentType<
+  React.PropsWithChildren<object>
+>;
 import { ADMIN_RETURN_MS, readAdminReturn } from "./lib/adminReturn";
 import { ct } from "./data/copy";
 import { SITE } from "./data/site";
@@ -52,9 +56,6 @@ const Admin = React.lazy(
     import("./pages/Admin").then((m) => ({ default: m.Admin })),
   ),
 );
-const SafeFrameView = SafeFrame as unknown as React.ComponentType<{
-  children?: React.ReactNode;
-}>;
 
 /* Explicit local preview only (?maintenance=1): the office's way to see the
    notice on demand. Visitors on a fresh deploy see it until Publish clears it. */
@@ -231,13 +232,11 @@ export function App() {
         {/* Never a loader page: nothing flashes while the admin chunk arrives —
             the site shell stays on screen, and a crash inside it lands on the
             error card — not a white page. */}
-        {React.createElement(
-          SafeFrameView,
-          null,
+        <SafeFrameComponent>
           <React.Suspense fallback={null}>
             <Admin />
-          </React.Suspense>,
-        )}
+          </React.Suspense>
+        </SafeFrameComponent>
         <LangAsk />
       </>
     );
@@ -371,11 +370,9 @@ function SiteApp() {
       {previewing && <PreviewBanner />}
       <Header />
       <main id="main" key={to}>
-        {React.createElement(
-          SafeFrameView,
-          null,
-          <React.Suspense fallback={null}>{page}</React.Suspense>,
-        )}
+        <SafeFrameComponent>
+          <React.Suspense fallback={null}>{page}</React.Suspense>
+        </SafeFrameComponent>
       </main>
       <Footer />
       <ScrollTop />

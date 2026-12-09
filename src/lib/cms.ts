@@ -5999,10 +5999,12 @@ export async function claimSetup(
 ): Promise<{ ok: boolean; error?: string; needCode?: boolean; q?: string }> {
   if (password.length < 8 || password.length > 128) return { ok: false, error: "bad-password" };
   /* The token box often receives the whole terminal line (or stray spaces /
-     capitals) — pull the 32-hex token out before sending, mirroring the server. */
-  const pastedToken = String(token || "").trim().toLowerCase();
-  const tokenPick = /[0-9a-f]{32}/.exec(pastedToken);
-  const cleanToken = tokenPick ? tokenPick[0] : pastedToken;
+     capitals, or a newline where the terminal wrapped mid-token) — first look
+     for a 32-hex run, else strip every non-hex character and take the trailing
+     code (the banner prints the token last), mirroring the server. */
+  const pastedLower = String(token || "").toLowerCase();
+  const tokenRun = /[0-9a-f]{32}/.exec(pastedLower);
+  const cleanToken = tokenRun ? tokenRun[0] : pastedLower.replace(/[^0-9a-f]/g, "").slice(-32);
   if (!cleanToken) return { ok: false, error: "bad-token" };
   if ((!socket || status !== "online") && !(await ensureOnline())) return { ok: false, error: "offline" };
   try {

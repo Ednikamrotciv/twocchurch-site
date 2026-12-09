@@ -217,6 +217,9 @@ export function endpointCategory(pathname, method = "GET") {
   if (p === "/__cms/events" && m === "GET") return "status-sse";
   if (STATUS_EXACT.has(p) && m === "GET") return "status";
   if (p === "/__security/events.json" || p === "/__security/report.pdf") return "security";
+  // First-run setup token sync (office boot pulls the Render token): strict
+  // auth bucket — one fetch per office boot is normal, a burst is a race.
+  if (p === "/__setup-token" && m === "GET") return "api-auth";
   if ((p === "/__upload" || p === "/__restore-file" || p === "/__delete-file" || p === "/__restore-trash") && m === "POST") return "upload";
   if (p.startsWith("/__cms/") && m === "POST") {
     const rpc = p.slice("/__cms/".length);

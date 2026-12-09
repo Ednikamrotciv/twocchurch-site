@@ -91,6 +91,17 @@ address the proxy actually saw — the first entry is attacker-controlled).
   mounted path. The live in-memory log + admin doors keep working regardless.
 - Terminal output is sanitized (no newlines/control chars from request
   data): logged paths cannot inject fake lines (log injection).
+- `GET /__setup-token` serves the live first-run setup token in plaintext
+  while setup is still open (no password configured anywhere AND a token
+  live) so a fresh office copy can pull the Render token home on boot —
+  after the claim it answers `{ok:false}`, same as a copy that never minted.
+  Strict auth-bucket throttling + every hit logged (a burst reads as someone
+  racing the office claim). Tradeoff, stated plainly: during the pre-claim
+  window this door widens the existing "whoever claims first owns the admin"
+  race from repo readers to anyone who finds the URL — so claim PROMPTLY
+  (office copy, once), and the door closes itself. Test pre-claim:
+  `curl https://SITE/__setup-token` → `{"ok":true,...}`; post-claim →
+  `{"ok":false}`.
 
 ## 6. Authentication & CMS (unchanged guarantees, hardened wiring)
 

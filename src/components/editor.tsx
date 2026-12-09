@@ -317,7 +317,7 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
         : res.error === "rate"
         ? "Too many attempts from this connection. Please wait ten minutes and try again."
         : res.error === "bad-token"
-        ? "That token was not recognised — use the 32-character code from the server terminal (or the Render logs); pasting the whole line is fine. A restart prints a fresh one, and too many wrong tries pause this connection for ten minutes."
+        ? "That token was not recognised — use the 32-character code from the server terminal (or the Render logs); pasting the whole line is fine. A restart prints the same one, and too many wrong tries pause this connection for ten minutes."
         : res.error === "no-token"
         ? "The server did not offer setup — restart the backend and use the token it prints."
         : res.error === "bad-password"

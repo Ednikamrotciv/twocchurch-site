@@ -154,12 +154,12 @@ try {
 }
 /* Effective main-password hash: setup/dashboard hash wins, then the host env.
    Empty when no password is configured anywhere — no shipped fallback. */
-/* First-run setup token: minted once by the OFFICE host (non-Render), stable
-   across restarts AND shared by every copy (data/.setup-token until claimed
-   — one token for the terminal and Render alike, see cms-local.mjs), ridden
-   in ahead of this source — it never touches source or any answer. Render
-   NEVER mints: it only reads the committed file, so ONLY the Render token is
-   ever used. The ONLY
+/* First-run setup token: minted once per copy when missing (local AND Render),
+   stable across restarts — kept in data/.setup-token until claimed (one file
+   that rides git to every copy, see cms-local.mjs), ridden in ahead of this
+   source — it never touches source or any answer. The office push converges
+   copies onto one token; until then always use a terminal's token on THAT
+   SAME copy's /admin. The ONLY
    way to create the first office password (see
    claimSetup): whoever reads the host's own terminal/log (the office) types it
    into the dashboard once, and it burns on first use. */
@@ -1943,13 +1943,17 @@ self.rpc = {
       return bad("bad-payload");
     }
     if (!payload || typeof payload.token !== "string") return bad("bad-token");
-    /* Pasted whole terminal lines, stray spaces, or capitals must not fail:
-       pull the 32-hex token out of whatever was pasted (the live token is
-       hex, so case never matters). A forged token still fails — only the
-       exact live token passes. */
-    var pastedToken = String(payload.token).trim().toLowerCase();
-    var tokenPick = /[0-9a-f]{32}/.exec(pastedToken);
-    if ((tokenPick ? tokenPick[0] : pastedToken) !== SETUP_TOKEN) return bad("bad-token");
+    /* Pasted whole terminal lines, stray spaces, or capitals must not fail —
+       and neither must a terminal that WRAPPED mid-token (the paste then
+       carries a newline inside the code, so no 32-hex run survives): first
+       look for a 32-hex run (clean token or whole-line paste), else drop
+       every non-hex character and take the trailing code (the banner prints
+       the token last, so a wrapped paste still ends with it). A forged token
+       still fails — only the exact live token passes. */
+    var pastedLower = String(payload.token || "").toLowerCase();
+    var tokenRun = /[0-9a-f]{32}/.exec(pastedLower);
+    var pastedToken = tokenRun ? tokenRun[0] : pastedLower.replace(/[^0-9a-f]/g, "").slice(-32);
+    if (pastedToken !== SETUP_TOKEN) return bad("bad-token");
     if (!payload || typeof payload.password !== "string" || payload.password.length < 8 || payload.password.length > 128) return bad("bad-password");
     SETUP_TOKEN = "";
     var firstHash = "";

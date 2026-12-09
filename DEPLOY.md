@@ -172,15 +172,15 @@ A Render Web Service works as the always-on backend:
   Either way a code deploy never resets accounts: clean deploys clear words
   only, never the roster.
 - **The office password needs no disk and no settings — and no default ships:**
-  only the Render token is ever used (single `data/.setup-token` file, minted
-  once by the office copy — Render never mints). Run `npm run dev` locally
-  once: it mints the token and prints it as `RENDER SETUP TOKEN` in the local
-  terminal. Push + rebuild, and the backend prints that same Render token to
-  the Render logs — the same token as the office terminal —
+  on a fresh deploy with no password configured anywhere, the backend prints
+  the one-time `RENDER SETUP TOKEN` to the Render logs — a fresh office copy
+  pulls that same token home on its first boot, so `npm run dev` prints the
+  same code locally —
   and `/admin` offers first-run
   setup instead of a login: paste the token once, set a password of 8+
-  characters, and it works everywhere from the next deploy. Do it **once from
-  the office copy** (the dashboard change hashes server-side, persists to
+  characters, and it works everywhere from the next deploy. Always use a
+  terminal's token on THAT SAME copy's `/admin` (both show the same Render
+  token once the office copy has booted). Do it **once from the office copy** (the dashboard change hashes server-side, persists to
   `data/auth.json`, and rides the next auto-push + rebuild out); never claim
   setup on two copies with different passwords. Nobody types a hash, nobody
   edits Render env vars. (Legacy: `ADMIN_HASH_OVERRIDE` in the Render

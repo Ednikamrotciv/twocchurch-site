@@ -11,9 +11,12 @@ Edits apply in the browser the moment you save (Vite HMR). Sign-in, Publish,
 uploads, recent services and the live badge all work in dev — it runs the same
 backend the production server runs, so what you see is what the office gets.
 
-First run prints the Render setup token in this terminal (`RENDER SETUP TOKEN`
-— only this token is ever used, Render itself never mints one): open `/admin`,
-choose first-run setup, paste it once, and set an 8+ character password.
+First run pulls the Render setup token home and prints it in this terminal
+(`RENDER SETUP TOKEN` plus a `copy-paste line` — the same code as the Render
+logs): open the `/admin` served by this dev server
+(`http://localhost:5173/admin`), choose first-run setup, paste it once, and set
+an 8+ character password. The security-report PDF carries the same token while
+setup is still open.
 
 If dev ever shows a stale or blank page after updating these files, run once:
 

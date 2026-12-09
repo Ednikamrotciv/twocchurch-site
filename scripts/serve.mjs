@@ -564,6 +564,26 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    // --- Render-token sync door (office boot pulls the live token home).
+    // Serves this copy's live setup token ONLY while setup is still open
+    // (needsSetup + token live — getSetupTokenForSync enforces both, so the
+    // door self-closes on claim). Strict auth-bucket throttling via the WAF
+    // category in scripts/waf.mjs; every hit is logged, so a burst here reads
+    // as someone racing the office claim. The token also rides git
+    // (data/.setup-token) — this door just saves the office a manual copy.
+    if (pathname === "/__setup-token" && req.method === "GET") {
+      let token = "";
+      try {
+        if (cms && typeof cms.getSetupTokenForSync === "function") token = await cms.getSetupTokenForSync();
+      } catch { /* best-effort — answers closed below */ }
+      try {
+        secLog.log({ level: "low", kind: "setup-token-sync", ip: client, route: pathname, detail: token ? "setup token served to a syncing office copy" : "setup token asked but none open (already claimed or minting failed)", hint: token ? "one fetch per office boot is normal; a burst here is someone racing the office claim — claim promptly" : "no action — setup is closed on this copy", category: "api-auth", status: 200, reqId: rid, source: "local" });
+      } catch {}
+      res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+      res.end(JSON.stringify(token ? { ok: true, token } : { ok: false }));
+      return;
+    }
+
     if (pathname === "/scripts/local-shim.js" && req.method === "GET") {
       const shim = await readFile(path.join(ROOT, "scripts", "local-shim.js"), "utf8");
       const body = shim.split("__SITE_VERSION__").join(SITE_VERSION);
