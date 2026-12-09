@@ -1124,10 +1124,11 @@ inside Node (`npm run dev` via `scripts/vite-cms-backend.mjs`, production via `n
 
 ### The admin password
 
-- No password ships anywhere (note 445): the source carries an empty slot, and
-  password hashes are never committed — the old committed hash (of a weak
-  temporary password) is public to every repo reader, so rotating is not
-  optional. Set the password once per machine with `npm run set-admin-hash`
+- One password everywhere, automatically (note 457): change it once on either
+  copy and it rides to the other by itself — no card, no code, nothing to set
+  up. Hashes are never committed (the state bin + local cache are git-ignored
+  and unstaged defensively). If the copies ever hold different passwords, set
+  the same one on both copies once, with `npm run set-admin-hash` if needed
   (it saves a git-ignored local cache + prints the hash for the host env),
   and set `ADMIN_HASH_OVERRIDE` on diskless hosts.
 - The password is sent over HTTPS, hashed server-side (synchronous pure-JS SHA-256 in the

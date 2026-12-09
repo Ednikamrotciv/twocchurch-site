@@ -536,7 +536,7 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
               ip: "-",
               route: clean,
               detail: `live deploy answered ${r ? r.status : "no response"}`,
-              hint: "check the host logs; on Render free tier this is usually a sleep — a keep-awake ping (e.g. UptimeRobot every 5 min to /version.json) avoids the 30-60s cold boot. Office copy keeps serving baked words and syncs on return.",
+              hint: "a deploy/restart naps it briefly. On a paid plan (Starter and up) Render never sleeps the box — a longer outage is a failed deploy, a crashed process or a full disk: check Render Events + Logs and confirm the instance type is Starter or higher. A persistent disk saves your data, not wakefulness. Office copy keeps serving baked words and syncs on return.",
               source: "live",
               online: false,
             });
@@ -551,8 +551,8 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
             kind: "live-offline",
             ip: "-",
             route: clean,
-            detail: "live deploy unreachable (offline, sleeping, or no network)",
-            hint: "check host logs / keep-awake ping; office copy keeps serving baked words and syncs on return.",
+            detail: "live deploy unreachable (offline, restarting, or no network)",
+            hint: "a deploy/restart naps it briefly. On a paid plan (Starter and up) Render never sleeps the box — a longer outage is a failed deploy, a crashed process or a full disk: check Render Events + Logs and confirm the instance type is Starter or higher. A persistent disk saves your data, not wakefulness. Office copy keeps serving baked words and syncs on return.",
             source: "live",
             online: false,
           });

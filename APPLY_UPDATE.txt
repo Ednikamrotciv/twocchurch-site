@@ -1,4 +1,4 @@
-APPLY THIS UPDATE (454) — ONE UNIFIED UPDATE (ALL OLD UPDATES REMOVED)
+APPLY THIS UPDATE (458) — ONE UNIFIED UPDATE (ALL OLD UPDATES REMOVED)
 =============================================================================
 Single update, one zip — every older update is superseded by this one. Extract fully
 incl. index.html on BOTH sides (office computer + any always-on host), then follow the
@@ -65,6 +65,12 @@ and change the default to a machine-generated secret in Admin Security.
 
 (4i) 454 ADDENDUM — THE WARNING NOW NAMES THE REASON. Found the real gap: a change the server refused left no trace outside the dashboard popup. Now every refused change is logged (terminal + monitoring + report evidence) with its reason and fix, and area 4 reads it back to you: "Last change attempt on THIS backend FAILED (need-2fa/...)" plus what to do — or, if a change succeeded but no hash is on disk, that the backend is stale/unwritable (restart it). A successful same-copy change still reads SECURE at once in report and PDF (451). If the row shows no attempt at all, the change never reached this copy — repeat it here or use `npm run set-admin-hash` (453).
 
+(4j) 455 ADDENDUM — NO MANUAL COMMAND; SLEEP TRUTH. After a successful password change the terminal board reprints itself plus status.json + PDF refresh — watch SECURE appear, no `npm run security:status` needed. The dashboard password card now names which copy the change lands on (each copy keeps its own password), and the "every device" wording is fixed. About sleep: a persistent disk protects DATA, not wakefulness — sleep is set by the Render plan (free sleeps, Starter+ stays awake). If it still sleeps, verify the instance type in the Render dashboard (service → Settings → instance type = Starter or higher); keep a keep-awake ping as backup. The snapshots WARNING clears itself after one restart (`dev:fresh` + restart) or one `npm run backup`.
+
+(4l) 457 ADDENDUM — NO CARD, NO CODE, NO SETUP. The Password sync card is deleted: there is nothing to make, paste or enable on either copy. Every password change proves the password it replaces, so one change on EITHER copy rides to the other by itself within about a minute — no second change, no set-admin-hash, no re-run (the board reprints + PDF refreshes on both terminals by itself). The dashboard needs no status line; the posture board proves it: "Synced everywhere — one password everywhere". If the two copies ever hold DIFFERENT custom passwords (each changed apart while offline, or left over from before), sync stays put and the board + terminal say the one-time fix: set the SAME password on both copies once (Admin Security on each) — from then on one change works everywhere. Security: only hashes travel (never passwords), over direct HTTPS only (never the public feed/bake/git); the shipped default can never authenticate outward (it is public), with one safe exception — a copy still on the default accepts proof of the default, conceding nothing an intruder lacks. Sleep truth unchanged from 456: Starter ($7, 0.5 CPU) NEVER sleeps; an offline paid box is a failed deploy, an OOM crash, or a full disk. Redeploy BOTH hosts with this update — nothing to set up after.
+
+(4m) 458 ADDENDUM — ONE MAIN ADMIN AT A TIME. While one main admin is signed in, no other main admin can sign in until that session ends (sign-out, tab close, or 15 idle minutes) — the second sign-in is refused with a plain message, on the password step and again at the 2FA step. Sub-admins are unaffected. Sign-out now frees the seat on the server at once (previously local-only). A reloading tab retries its silent sign-in for a few seconds (its old close can land a moment late) and never loses its saved session over it. There is no "Synced everywhere" toast anywhere — sync state reads on the posture board/terminal only. Redeploy BOTH hosts with this update — nothing to set up.
+
 (5) HOST BUILDS SURVIVE A MISSING/STALE LOCKFILE. render.yaml + netlify.toml now
 build with `(npm ci || npm install) && npm run build`: clean install off the lock
 when it matches, fresh resolve otherwise. Update zips never carry
@@ -86,15 +92,17 @@ BOTH sides (same zip), `npm run dev:fresh` + restart the office backend, hard re
 sign in with the shipped default (the new deploy asks for it; dev restarts keep
 you signed in); OPTIONAL: change the password in Admin Security (needs 2FA) and —
 for a custom password on a diskless host — set ADMIN_HASH_OVERRIDE on Render to
-the new 64-hex hash; Publish ONCE from any signed-in admin copy — every copy lifts
+the new 64-hex hash (one change works everywhere by itself — no card, no code,
+nothing to set up); Publish ONCE from any signed-in admin copy — every copy lifts
 within seconds online (or at first sync); THEN bake-seed, commit+push full step-0
-set, rebuild BOTH hosts; Publish on each host; reload ALL admin tabs; confirm area
-4 reads SECURE after a custom password, WARNING on the shipped default. Proof: window.__womBuild = { notes: 454,
-code: "unified454" }; verifier section OOO (no hashes in git + full-security
-PDFs + dev-start PDF refresh + 5-minute/3-minute monitoring cadence) passes. Files: src/lib/hooks.ts (454/unified454) + index.html (wom-notes/code),
+set, rebuild BOTH hosts; Publish on each host; reload ALL admin tabs; sign in once as main (a second main sign-in waits until the first ends); confirm area
+4 reads SECURE after a custom password, WARNING on the shipped default. Proof: window.__womBuild = { notes: 458,
+code: "unified458" }; verifier section OOO (no hashes in git + full-security
+PDFs + dev-start PDF refresh + 5-minute/3-minute monitoring cadence + automatic password sync + single main seat) passes. Files: src/lib/hooks.ts (458/unified458) + index.html (wom-notes/code),
 scripts/security-log.mjs (board + legend + persistence in every PDF, buildPdfWithBoard),
-scripts/serve.mjs + scripts/vite-cms-backend.mjs (admin download awaits the board),
+scripts/serve.mjs + scripts/vite-cms-backend.mjs (admin download awaits the board + password-sync board refresh),
 scripts/security-status.mjs + scripts/security-report.mjs (incident evidence + persistence note),
-scripts/cms-local.mjs + scripts/cms-server.js + scripts/waf.mjs + scripts/security-checks.mjs + scripts/set-admin-override.mjs + .gitignore (no shipped credential, local-only hash cache, committed-credential RED ALERT, AUTH_RPCS covers setMainPassword),
-scripts/auto-push.mjs (unstages auth records), render.yaml + netlify.toml (resilient install),
-src/SPEC.md (note 454), src/tools/verify-update.mjs (OOO lock), src/TODO.md + src/README.md + DEPLOY.md + scripts/SECURITY.md (no-hash docs).
+scripts/cms-local.mjs (password-proof push/pull + local auth meta) + scripts/cms-server.js (proof-gated sync doors + single main seat + signOut) + scripts/waf.mjs (sync doors in auth bucket, no provision doors) + scripts/security-checks.mjs (automatic-sync area 4 + Starter truth) + scripts/set-admin-override.mjs + .gitignore (no shipped credential, local-only hash cache, committed-credential RED ALERT, AUTH_RPCS covers setMainPassword + sync doors),
+scripts/refresh-board.mjs (self-refreshing board), scripts/auto-push.mjs (unstages auth records), render.yaml (Starter + disk + persistent env) + netlify.toml (resilient install),
+src/SPEC.md (note 458), src/tools/verify-update.mjs (OOO lock), src/TODO.md + src/README.md + DEPLOY.md + scripts/SECURITY.md (automatic-sync docs),
+src/lib/cms.ts (password-card copy + logout frees the seat + silent-login retry) + src/components/editor.tsx (sync card removed + busy-seat sign-in message).

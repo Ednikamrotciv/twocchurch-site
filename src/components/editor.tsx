@@ -193,9 +193,12 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
         ? "The content server is not reachable from this page yet. Try again in a moment."
         : res.error === "rate"
         ? "Too many attempts from this connection. Please wait ten minutes and try again."
+        : res.error === "main-active"
+        ? "Another main admin is signed in right now — they must sign out first (sessions also end after 15 idle minutes). Then try again."
         : "That password was not recognised."
     );
-    setPassword("");
+    /* A busy seat is worth one more click, not retyping: keep the password. */
+    if (res.error !== "main-active") setPassword("");
   };
 
   const submitSecondCode = async (e: React.FormEvent) => {
@@ -222,11 +225,13 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
         ? "Too many attempts from this connection. Please wait ten minutes and try again."
         : res.error === "no-pending"
         ? "That step expired — enter your password again from the start."
+        : res.error === "main-active"
+        ? "Another main admin signed in while you were answering — they must sign out first (sessions also end after 15 idle minutes). Then enter your password again from the start."
         : useAnswer
         ? "That answer was not recognised — try again."
         : "That code was not recognised — try the current one from your authenticator app."
     );
-    if (res.error === "no-pending") {
+    if (res.error === "no-pending" || res.error === "main-active") {
       setNeedCode(false);
       setNeedQ("");
       setUseAnswer(false);
@@ -341,6 +346,8 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
         ? "The content server is not reachable from this page yet. Wait a moment and try again."
         : res.error === "rate"
         ? "Too many attempts from this connection. Please wait ten minutes and try again."
+        : res.error === "main-active"
+        ? "Another main admin is signed in right now — they must sign out first (sessions also end after 15 idle minutes). Then try again."
         : cms.websiteIsUnsaved()
         ? "That password was not recognised. This website is not saved yet, so a reload forgets sub-admins — save the website first, then create the invite code again."
         : "That password was not recognised."
@@ -3955,6 +3962,7 @@ function ChangePassword() {
         ) : (
           <>
             <p>Change the password that signs the admin in. It first asks for your security answer — then the old password stops working the moment the new one is saved.</p>
+            <p className="muted">This changes the password on: <b>{cms.adminTargetLabel()}</b>. The new password rides to the other copy by itself within about a minute — change it once, anywhere, and it works everywhere.</p>
             <Btn size="sm" variant="ghost" icon="pencil" onClick={open}>
               Change the password
             </Btn>
@@ -3976,7 +3984,7 @@ function ChangePassword() {
               maxLength={140}
             />
           </Field>
-          <Field label="New password" error={undefined} hint="At least 8 characters — it works on every device from the moment you save it.">
+          <Field label="New password" error={undefined} hint="At least 8 characters — it works on the other copy too, by itself, within about a minute.">
             <Input
               type="password"
               autoComplete="new-password"
@@ -4009,6 +4017,7 @@ function ChangePassword() {
     </Card>
   );
 }
+
 
 /* A sub-admin only ever sees this while the main password is switched off — so
    someone can always switch it back on. */

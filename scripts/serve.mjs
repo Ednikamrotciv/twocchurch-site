@@ -13,6 +13,7 @@ import { MIME } from "./mime.mjs";
 import { createSecurityLog } from "./security-log.mjs";
 import { createWaf, getClientIp, isSafePath, endpointCategory, ipClass, normalizeIp } from "./waf.mjs";
 import { createSessionAnomaly } from "./session-anomaly.mjs";
+import { refreshBoardNow } from "./refresh-board.mjs";
 import { createPublishWatch } from "./publish-watch.mjs";
 import { createHash } from "node:crypto";
 
@@ -306,13 +307,25 @@ const cms = await (async () => {
         if (m === "setMainPassword") {
           if (ok) {
             try { secLog.log({ level: "info", kind: "password-change", ip: "-", route: "-", detail: "office password changed — store + local cache flushed", hint: "area 4 reads SECURE on this copy now; on a diskless host a custom password also needs ADMIN_HASH_OVERRIDE.", category: "api-auth", status: 200, source: "local" }); } catch {}
-            try { const p = secLog.writeLatestPdf({ latestOnly: true, quiet: true }); if (p && typeof p.catch === "function") p.catch(() => {}); } catch {}
+            /* Board + status.json + PDF refresh themselves at once (note 455):
+               the operator sees the new board in this terminal with no
+               `npm run security:status` by hand. Fire-and-forget. */
+            try { refreshBoardNow({ rootDir: ROOT, secLog }).catch(() => {}); } catch {}
           } else {
             /* Failed changes were invisible (note 454): the dashboard shows
                the reason, but the terminal/monitoring never did — so "I
                changed it but still WARNING" was undiagnosable. Log it. */
             try { secLog.log({ level: "low", kind: "password-change", ip: "-", route: "-", detail: `office password change FAILED (${err || "denied"}) — nothing was changed`, hint: err === "need-2fa" ? "switch the authenticator app on first (Admin Security), then change the password again." : err === "bad-code" ? "the security answer/app code was wrong — retry with the current code." : err === "bad-password" ? "use at least 8 characters." : "sign in as the main admin on THIS copy first, then retry.", category: "api-auth", status: 200, source: "local" }); } catch {}
           }
+        }
+        /* Password sync applied from the other copy (note 457 — AUTOMATIC): a newer
+           generation arrived over the password-proof door — hash only, never
+           logged. Same at-once board + PDF refresh as a local change, so the
+           operator watches SECURE appear here too with no command by hand.
+           Ties and older generations (kept:true) stay silent — nothing moved. */
+        if (m === "pushAuth" && ok && !/"kept"\s*:\s*true/.test(b)) {
+          try { secLog.log({ level: "info", kind: "password-change", ip: "-", route: "-", detail: "password sync applied from the other copy — store + local cache flushed", hint: "area 4 reads SECURE on this copy now; the same password works everywhere.", category: "api-auth", status: 200, source: "local" }); } catch {}
+          try { refreshBoardNow({ rootDir: ROOT, secLog }).catch(() => {}); } catch {}
         }
       } catch {
         /* observation never breaks serving */

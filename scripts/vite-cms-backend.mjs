@@ -15,6 +15,7 @@ import { MIME } from "./mime.mjs";
 import { createSecurityLog } from "./security-log.mjs";
 import { createWaf, getClientIp, isSafePath, endpointCategory, ipClass, normalizeIp } from "./waf.mjs";
 import { createSessionAnomaly } from "./session-anomaly.mjs";
+import { refreshBoardNow } from "./refresh-board.mjs";
 import { createPublishWatch } from "./publish-watch.mjs";
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
@@ -292,10 +293,19 @@ export function cmsBackend() {
               if (m === "setMainPassword" && secLog) {
                 if (ok) {
                   try { secLog.log({ level: "info", kind: "password-change", ip: "-", route: "-", detail: "office password changed (dev) — store + local cache flushed", hint: "area 4 reads SECURE on this copy now.", category: "api-auth", status: 200, source: "local" }); } catch {}
-                  try { const p = secLog.writeLatestPdf({ latestOnly: true, quiet: true }); if (p && typeof p.catch === "function") p.catch(() => {}); } catch {}
+                  /* Board + status.json + PDF refresh themselves at once
+                     (note 455): no `npm run security:status` by hand.
+                     Fire-and-forget. */
+                  try { refreshBoardNow({ rootDir: ROOT, secLog }).catch(() => {}); } catch {}
                 } else {
                   try { secLog.log({ level: "low", kind: "password-change", ip: "-", route: "-", detail: `office password change FAILED (dev) (${err || "denied"}) — nothing was changed`, hint: err === "need-2fa" ? "switch the authenticator app on first, then change the password again." : err === "bad-code" ? "the security answer/app code was wrong — retry with the current code." : "sign in as the main admin on THIS copy first, then retry.", category: "api-auth", status: 200, source: "local" }); } catch {}
                 }
+              }
+              /* Password sync applied from the other copy (note 457 — AUTOMATIC,
+                 dev): same at-once board + PDF refresh as a local change. */
+              if (m === "pushAuth" && ok && secLog && !/"kept"\s*:\s*true/.test(b)) {
+                try { secLog.log({ level: "info", kind: "password-change", ip: "-", route: "-", detail: "password sync applied from the other copy (dev) — store + local cache flushed", hint: "the same password works everywhere.", category: "api-auth", status: 200, source: "local" }); } catch {}
+                try { refreshBoardNow({ rootDir: ROOT, secLog }).catch(() => {}); } catch {}
               }
             } catch {}
           },

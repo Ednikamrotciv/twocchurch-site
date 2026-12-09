@@ -38,7 +38,10 @@ const YT_HOSTS = new Set(["www.youtube.com", "youtube.com", "m.youtube.com", "yo
 // RPCs whose POST body legitimately contains full page HTML — never signature-scanned.
 const HTML_BODY_RPCS = new Set(["publish", "adoptLive", "adoptFeed", "getContent", "stageDraft"]);
 // Credential doors get their own strict context buckets (see RATE below).
-const AUTH_RPCS = new Set(["login", "login2fa", "setSubPassword", "setMainPassword"]);
+// pushAuth/pullAuth carry password proofs, not sessions (password-sync, note
+// 457 — AUTOMATIC, no provisioned token): guessed proofs must meet the same
+// strict pace as password guessing.
+const AUTH_RPCS = new Set(["login", "login2fa", "setSubPassword", "setMainPassword", "pushAuth", "pullAuth"]);
 // Admin-only RPCs (privilege-escalation watch in session-anomaly.mjs).
 export const PRIVILEGED_RPCS = new Set([
   "publish",
@@ -200,7 +203,7 @@ function isViteDevPath(p) {
 
 const SAFE_EXT = /\.(js|mjs|cjs|css|map|png|jpg|jpeg|webp|gif|avif|svg|ico|woff2?|ttf|otf|mp3|mp4|webm|mov|m4v|ogv|ogg|oga|opus|wav|m4a|aac|flac|mid|midi|txt|webmanifest)$/i;
 
-const AUTH_LOGIN_RPCS = new Set(["login", "login2fa"]);
+const AUTH_LOGIN_RPCS = new Set(["login", "login2fa", "pushAuth", "pullAuth"]);
 const RECOVERY_RPCS = new Set(["setSubPassword"]);
 const PUBLISH_RPCS = new Set(["publish", "undoPublish", "rollback", "adoptLive", "adoptFeed"]);
 const STATUS_READ_RPCS = new Set(["contentRev", "getContent", "checkAdmin", "liveReport"]);

@@ -109,6 +109,15 @@ address the proxy actually saw — the first entry is attacker-controlled).
 - Publish, user management, password changes, security-report doors all
   enforce server-side session checks (`sessionDeny`/`sessionLive`); public
   reads (content, stamps, version) stay public by design.
+- One password everywhere, automatically (note 457 — no card, no code, no
+  setup): every password change proves the password it replaces, so one
+  change on either copy rides to the other by itself within about a minute —
+  hash-only over direct HTTPS, never the public feed/bake/git. pushAuth /
+  pullAuth verify the proof against the held (or just-previous) hash and apply
+  strictly newer generations only; the shipped default never authenticates
+  outward. Rate-limited like login; no provision doors exist. If the copies
+  ever hold different custom passwords, sync stays put and the board names
+  the one-time fix (set the same password on both copies once).
 - Shipped default restored per office request (note 446): the source carries the
   office password hash (`ADMIN_HASH` in scripts/cms-server.js); a dashboard
   change (Tools → *Office password*) overrides it in the live store
@@ -130,6 +139,11 @@ address the proxy actually saw — the first entry is attacker-controlled).
 
 ## 7. Render production checklist
 
+- Paid plan truth (note 456): Starter ($7, 0.5 CPU) and up NEVER sleep —
+  sleep is free-plan-only. A paid box that goes offline is a failed deploy, a
+  crashed process (OOM on 0.5 CPU) or a full disk — check Events + Logs and
+  confirm the instance type. render.yaml declares it: plan starter,
+  numInstances 1, a 1 GB disk mounted at data/, SECURITY_PERSISTENT=1.
 - Start command `node scripts/serve.mjs`; single instance is exact for the
   in-memory buckets (if ever scaled horizontally, add sticky sessions or a
   shared store — see `createWaf` note).
@@ -173,7 +187,8 @@ If an incident needs review:
    Control), restart the backend (rotates the adopt token), rotate the admin
    password (Admin → Security) if the session was admin.
 2. `suspicious-pattern` volume / `live-offline` → usually a scraper, stuck
-   tab, or Render sleep — the throttle + keep-awake ping hint covers it.
+   tab, or a deploy/restart nap (paid plans never sleep — free-plan sleep is
+   the only sleep); the throttle + Events/Logs hint covers it.
 3. Keep `npm run backup` snapshots: the PDF + JSONL are evidence, not
    content; Tools → Backup/Restore + Publish is the way back for words.
 

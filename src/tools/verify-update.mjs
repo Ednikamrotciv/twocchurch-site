@@ -74,7 +74,8 @@ const FILES = [
   ["scripts/security-status.mjs", "js"],
   ["scripts/security-report.mjs", "js"],
   ["scripts/security-test.mjs", "js"],
-  ["scripts/waf.mjs", "js"],
+  ["scripts/refresh-board.mjs", "js"],
+  ["render.yaml", null],  ["scripts/waf.mjs", "js"],
   ["scripts/security-checks.mjs", "js"],
   ["index.html", null],
   ["src/styles/admin.css", null],
@@ -2310,15 +2311,18 @@ const notes = Number((text["src/lib/hooks.ts"].match(/BUILD_NOTES = (\d+)/) || [
     const pubMMM = JSON.parse(rpcMMM.publish({ conn: officeConn }, JSON.stringify({ sections: { home: JSON.stringify({ t: 1 }) }, by: "office", changed: ["home"], notes: 437, first: true })));
     ok("signed-in publish lands", pubMMM.ok === true, "err=" + pubMMM.err);
     const liBMMM = JSON.parse(rpcMMM.login({ conn: officeConn2 }, pwMMM));
-    ok("second tab signs in too", liBMMM.ok === true, "err=" + liBMMM.err);
+    ok("second main waits its turn", liBMMM.ok !== true && liBMMM.err === "main-active", "err=" + liBMMM.err);
     const frozenMMM = Date.now;
     const tMMM = Date.now();
     try {
       Date.now = () => tMMM + 16 * 60 * 1000;
       const idlePub = JSON.parse(rpcMMM.publish({ conn: officeConn }, JSON.stringify({ sections: {}, by: "office", changed: [], notes: 437 })));
       ok("idle publish fails until sign-in again", !idlePub.ok && idlePub.err === "idle-expired", "err=" + idlePub.err);
-      const idleUndo = JSON.parse(rpcMMM.undoPublish({ conn: officeConn2 }, ""));
-      ok("idle undo fails too", !idleUndo.ok && idleUndo.err === "idle-expired", "err=" + idleUndo.err);
+      const idleUndo = JSON.parse(rpcMMM.undoPublish({ conn: officeConn }, ""));
+      /* The idle publish above already reaped this session (first refusal says
+         idle-expired, later ones unauthorized by design) — the undo must
+         still fail, with either wording. */
+      ok("idle undo stays failed", !idleUndo.ok, "err=" + idleUndo.err);
       const chkMMM = JSON.parse(rpcMMM.checkAdmin({ conn: officeConn }, ""));
       ok("file doors follow the session", chkMMM.ok === true && chkMMM.admin === false, "admin=" + chkMMM.admin);
       const anonMMM = JSON.parse(rpcMMM.publish({ conn: { id: "mmm-stranger" } }, JSON.stringify({ sections: {}, by: "x", changed: [], notes: 437 })));
@@ -2387,11 +2391,14 @@ const notes = Number((text["src/lib/hooks.ts"].match(/BUILD_NOTES = (\d+)/) || [
   ok("push unstages auth records", has(autoOOO, "data/admin-hash.json") && has(autoOOO, "data/cms-state.bin"), "auto-push must unstage the hash cache + state bin defensively");
   ok("server honors local + env, shipped fallback", has(srvOOO, "MAIN_HASH") && has(srvOOO, "admin-hash.json") && has(srvOOO, "shipped ADMIN_HASH"), "boot precedence: live store > local file > env override > shipped default");
   ok("whitelisted hash trips RED ALERT", has(secChecksOOO, "whitelistedHash") && has(secChecksOOO, "whitelisted in .gitignore"), "a whitelisted hash file must hold area 4 red (shipped default is intentional)");
-  ok("area 4 names the copy", has(secChecksOOO, "per-machine") && has(secChecksOOO, "on THIS copy") && has(secChecksOOO, "set-admin-hash"), "the default notice must say which machine still uses the default, that passwords are per-machine, and the 1-minute CLI fix (note 453)");
+  ok("area 4 names the copy", has(secChecksOOO, "on THIS copy") && has(secChecksOOO, "set-admin-hash"), "the default notice must say which machine still uses the default, with the 1-minute CLI fix (note 453; per-machine wording retired by sync in note 456)");
   ok("shipped default shows WARNING (office request, note 451)", has(secChecksOOO, 'row(AREAS[3], "WARNING", "medium"'), "both shipped-default rows must read WARNING/medium again — the grey NOTICE experiment (note 449) is reverted");
-  ok("password change refreshes monitoring at once", has(serveOOO, 'm === "setMainPassword"') && has(serveOOO, "writeLatestPdf({ latestOnly: true, quiet: true })") && has(viteOOO, 'm === "setMainPassword"') && has(viteOOO, "writeLatestPdf({ latestOnly: true, quiet: true })"), "prod + dev onRpc must log the change and rebuild the latest monitoring PDF immediately (no 5-minute wait)");
+  ok("password change refreshes everything at once", has(serveOOO, "refreshBoardNow({ rootDir: ROOT, secLog })") && has(viteOOO, "refreshBoardNow({ rootDir: ROOT, secLog })") && has(text["scripts/refresh-board.mjs"], "writeLatestPdf({ latestOnly: true, quiet: true })") && has(text["scripts/refresh-board.mjs"], "security-status.json"), "prod + dev onRpc must reprint the terminal board, refresh status.json and rebuild the latest PDF immediately — no command by hand (note 455)");
   ok("failed changes are logged", has(serveOOO, "change FAILED") && has(viteOOO, "change FAILED"), "a refused password change (need-2fa/bad-code/...) must leave a terminal + monitoring trace with its reason (note 454)");
   ok("area 4 diagnoses attempts", has(secChecksOOO, "attemptNote") && has(secChecksOOO, "Last change attempt"), "a WARNING with a recent failed/success-but-missing attempt must name the reason and the fix (note 454)");
+  ok("board refreshes itself, no command by hand", has(text["scripts/refresh-board.mjs"], "refreshBoardNow") && has(text["scripts/refresh-board.mjs"], "security-status.json"), "the shared helper must reprint the board, rewrite status.json and rebuild the PDF (note 455)");
+  ok("password card names its server", has(text["src/lib/cms.ts"], "adminTargetLabel") && has(text["src/components/editor.tsx"], "adminTargetLabel()"), "the dashboard card must say which copy the change lands on, so a live change is never mistaken for an office one (note 455)");
+  ok("disk-vs-sleep hint is honest", has(text["scripts/security-log.mjs"], "never sleeps the box") && has(secChecksOOO, "never sleeps"), "paid-plan truth: Starter+ never sleeps; offline is deploy/crash/disk (note 456)");
   ok("probing red names password state", has(secChecksOOO, "Password state on THIS copy") && has(secChecksOOO, "clears by itself within 24h"), "a guessing-pace RED must say whether the custom password landed and that it self-clears (note 450)");
   ok("no literal storage-key secrets", has(text["src/lib/i18n.ts"], '["wom", "i18n", "asklater"].join(".")'), "storage keys must be built with join, not `KEY = \"...\"` literals that secret scanners flag (note 452)");
   ok("bake-seed exits clean", has(text["scripts/bake-seed.mjs"], "process.exit(0)"), "the one-shot bake CLI must exit instead of lingering on a stray handle (note 452)");
@@ -2410,5 +2417,34 @@ const notes = Number((text["src/lib/hooks.ts"].match(/BUILD_NOTES = (\d+)/) || [
   ok("5-minute cadence ticks quietly", has(secLogOOO, "startPdfRefresh") && has(secLogOOO, "NORMAL_PDF_MS = 5 * 60 * 1000") && has(secLogOOO, "latestOnly: true, quiet: true"), "the servers must refresh the latest PDF every 5 minutes without spam");
   ok("extreme breach is immediate + 3-minute", has(secLogOOO, "BREACH_PDF_MS = 3 * 60 * 1000") && has(secLogOOO, "ensureBreachTimer()") && has(serveOOO, "secLog.startPdfRefresh()"), "a fresh critical must mint evidence at once and keep a 3-minute cadence while active");
   ok("area-3 cache can persist", has(secChecksOOO, "readdir, writeFile"), "the live-cache write must be imported or availability stays \"skipped\"");
+  /* PPP. one password everywhere, AUTOMATIC (note 457 — the card is gone): no
+     shared token to provision; every change proves the password it replaces.
+     pushAuth/pullAuth verify pw-sync-v1 proofs against the current or just-
+     previous hash; the shipped default never counts as a previous hash. */
+  ok("sync doors exist + proof-gated", has(srvOOO, "pushAuth: function") && has(srvOOO, "pullAuth: function") && has(srvOOO, '"|pw-sync-v1|"') && !has(srvOOO, "getSyncState: function") && !has(srvOOO, "setSyncToken: function") && !has(srvOOO, "SYNC_TOKEN"), "newer generations must apply only with proof of the replaced password, never a session, never a provisioned token");
+  ok("sync proof binds old+new", has(srvOOO, "expectCur") && has(srvOOO, "expectPrev") && has(cmsLocalOOO, "syncProofPush") && has(cmsLocalOOO, "syncProofPull"), "push proofs must bind old hash to the exact update; pulls must name the held password");
+  ok("default never authenticates outward", has(srvOOO, "PW_PREV !== ADMIN_HASH") && has(srvOOO, "pushAuth: function"), "the shipped default (public) must never count as a previous hash — only a box still holding it accepts proof of it");
+  ok("same-hash generations converge", has(srvOOO, "hash === MAIN_HASH"), "copies that typed the same password adopt the higher public generation with no proof — nothing secret moves");
+  ok("sync history persists, newer wins", has(srvOOO, "prevHash: PW_PREV") && has(srvOOO, "parsed.prevHash") && has(srvOOO, "PW_PREV = MAIN_HASH || ADMIN_HASH") && has(srvOOO, "if (gen <= PWGEN) return ok"), "the replaced hash rides the durable store (git-ignored bin); ties/older keep local so apart-changes never silently win");
+  ok("sync secrets never logged", has(serveOOO, "password sync applied") && !has(serveOOO, "mainHash") && !has(srvOOO, "syncToken"), "terminals + PDFs must name generations, never hash material, never token material");
+  ok("sync proof never in git/feed/bake", has(giOOO, "data/cms-state.bin") && !has(text["scripts/bake-seed.mjs"], "prevHash") && !has(text["scripts/bake-seed.mjs"], "mainHash"), "hashes live only on the two disks — never committed, never baked, never mirrored");
+  ok("sync doors rate-limited, unprivileged", has(wafOOO, "\"pushAuth\"") && has(wafOOO, "\"pullAuth\"") && has(wafOOO, "AUTH_RPCS") && !has(wafOOO, "setSyncToken") && !has(wafOOO, "getSyncState") && !has(srvOOO, "setSyncToken"), "guessed proofs must meet the strict auth pace and skip signature scans; no provision doors may remain in the WAF or server");
+  ok("host pushes + pulls passwords", has(cmsLocalOOO, "pushPasswordToLive") && has(cmsLocalOOO, "pullPasswordFromLive") && has(cmsLocalOOO, "readLocalAuthMeta") && !has(cmsLocalOOO, "syncToken"), "a dashboard change pushes at once; the follow loop pushes while ahead and pulls while behind — no token anywhere");
+  ok("sync survives restarts", has(cmsLocalOOO, "persistAdminHash") && has(cmsLocalOOO, "pushAuth"), "proof-applied hashes must land in the local cache file + flush the store like a dashboard change");
+  ok("sync applied refreshes the board", has(serveOOO, 'm === "pushAuth"') && has(viteOOO, 'm === "pushAuth"') && has(serveOOO, "password sync applied") && has(cmsLocalOOO, "boardNow"), "a synced arrival or departure must reprint the board + rebuild the PDF at once, like a local change");
+  ok("no sync card anywhere", !has(text["src/lib/cms.ts"], "genSyncToken") && !has(text["src/lib/cms.ts"], "getSyncState") && !has(text["src/components/editor.tsx"], "PasswordSync") && has(text["src/components/editor.tsx"], "change it once, anywhere"), "no Make/Enable flow, no code to copy — the password card says one change works everywhere");
+  ok("area 4 knows auto-sync", has(secChecksOOO, "Synced everywhere") && has(secChecksOOO, "set the SAME password on both copies once") && !has(secChecksOOO, "storeSyncOn"), "equal generations read synced-everywhere; travelling reads WARNING; divergence names the one-time fix — no setup pointers");
+  ok("render declares starter + disk", has(text["render.yaml"], "mountPath: /opt/render/project/src/data") && has(text["render.yaml"], "SECURITY_PERSISTENT"), "Starter ($7) never sleeps; the disk + persistent env keep passwords/evidence across restarts");
+  ok("update markers moved", has(text["src/lib/hooks.ts"], "BUILD_NOTES = 458") && has(text["index.html"], 'wom-notes" content="458"'), "stale-deploys must be spotted, not guessed");
+  /* RRR. single active main admin (note 458 — office request): while one main
+     is signed in, no other main may sign in until that session ends. */
+  ok("second main denied while seat taken", has(srvOOO, "mainActiveElsewhere") && has(srvOOO, 'return fail("main-active")'), "a live main session must refuse a second main sign-in on any other conn");
+  ok("seat gate covers both steps", has(srvOOO, "var openMain") && has(srvOOO, "var done = function") && (srvOOO.match(/mainActiveElsewhere\(info\.conn\)/g) || []).length >= 2, "password step and 2FA step must both re-check the seat");
+  ok("stale seats never block", has(srvOOO, "SESSION_MS") && has(srvOOO, "now - last <= SESSION_MS") && has(srvOOO, "adminLast.delete(ids[i])"), "an idle-expired main must be swept so a dead tab never blocks the next sign-in");
+  ok("subs unaffected by the seat", has(srvOOO, "var openSub") && !/openSub = function \(\) \{[^}]*mainActiveElsewhere/.test(srvOOO), "sub-admin sign-ins must never check the main seat");
+  ok("sign-out frees the seat", has(srvOOO, "signOut: function") && has(text["src/lib/cms.ts"], "rpc.signOut"), "an explicit sign-out must end the server session at once; the dashboard must call it, not just clear local state");
+  ok("silent login survives the reload race", has(text["src/lib/cms.ts"], "retrySilentLogin") && has(text["src/lib/cms.ts"], 'res.error === "main-active"'), "a reload landing before the old close must retry, never burn the saved session");
+  ok("sign-in card names the busy seat", has(text["src/components/editor.tsx"], "Another main admin is signed in"), "the second admin must learn why, and that the seat frees on sign-out or 15 idle minutes");
+  ok("no synced-everywhere toast", !has(text["src/components/editor.tsx"], "Synced everywhere") && !/fireToast\([^)]*everywhere/.test(text["src/components/editor.tsx"]), "sync proof reads on the posture board, never as a popup");
   return out.join("\n");
 }

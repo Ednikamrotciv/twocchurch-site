@@ -2628,6 +2628,24 @@ function syncRecordImagesIntoPhotoSlots(d: Snapshot, sectionId: string, prevVal:
 
 /* ------------------------------------------------------------------ socket */
 
+/* Which server an admin write (password change, publish) reaches first from
+   THIS tab (note 455): the same priority as socketFactory — the injected
+   office socket when this page is served by a backend, else the configured
+   live address, else nowhere. Shown on the password card so the office knows
+   where the click lands (note 457: the password rides to the other copy by
+   itself afterwards, no setup). */
+export function adminTargetLabel(): string {
+  try {
+    const w = window as any;
+    if (w && typeof w.createServerSocket === "function") return "this server — the copy behind this page";
+    const r = serverUrl();
+    if (r) return "the LIVE site at " + String(r).replace(/\/+$/, "");
+    return "nowhere — not connected";
+  } catch {
+    return "this copy";
+  }
+}
+
 function socketFactory(): (() => any) | null {
   /* Local runs: the dev/production server injects its own same-origin socket
      (scripts/local-shim.js) — sign-in, publishing, uploads, live updates. */
@@ -4898,6 +4916,7 @@ function connect() {
         try {
           const res = await login(saved, true);
           if (!res.ok && res.error === "denied") clearSession();
+          else if (!res.ok && res.error === "main-active") retrySilentLogin(saved, 0);
           else if (res.ok) await flushPending();
         } catch {}
       }
@@ -5894,7 +5913,40 @@ export async function login(
 }
 
 export function logout() {
+  /* Note 458 (single main seat): ending the session here must free the server
+     seat at once — otherwise the next sign-in anywhere else is refused until
+     the 15 idle minutes pass. Fire-and-forget: the local sign-out never waits
+     on the network (a closing tab is freed by the socket close instead). */
+  try {
+    if (socket && status === "online") {
+      const p = (socket as any).rpc.signOut("{}");
+      if (p && typeof p.catch === "function") p.catch(() => {});
+    }
+  } catch {}
   clearSession();
+}
+
+/* A reload's silent re-login can land before the server processes the old
+   tab-close (note 458 — single main seat): the seat looks taken for a moment,
+   then frees itself. Retry a few times with backoff; a genuinely busy seat
+   (another admin signed in) simply never clears and the tab stays signed out
+   with its saved session intact for the next attempt. */
+function retrySilentLogin(password: string, attempt: number): void {
+  try {
+    if (attempt >= 4 || authed) return;
+    if (!socket || status !== "online") return;
+    if (!silentSessionUsable()) return;
+    window.setTimeout(async () => {
+      try {
+        if (authed) return;
+        if (!socket || status !== "online") return;
+        const res = await login(password, true);
+        if (!res.ok && res.error === "main-active") retrySilentLogin(password, attempt + 1);
+        else if (!res.ok && res.error === "denied") clearSession();
+        else if (res.ok) await flushPending();
+      } catch {}
+    }, 2000 * (attempt + 1));
+  } catch {}
 }
 
 /** Second step of a two-factor sign-in. `password` is only kept for the tab's
@@ -6088,7 +6140,9 @@ export async function setMainOff(off: boolean): Promise<{ ok: boolean; off?: boo
   return { ok: false, error: res?.err || res?.error || "denied" };
 }
 
-/** Main admin only: change the office password (two-factor on; only the hash leaves). */
+/** Main admin only: change the office password (two-factor on; only the hash leaves).
+    The new password rides to the other copy by itself within about a minute —
+    change it once, anywhere (note 457). */
 export async function setMainPassword(password: string, proof: string): Promise<{ ok: boolean; error?: string }> {
   if (password.length < 8 || password.length > 128) return { ok: false, error: "bad-password" };
   if (!proof || !proof.trim()) return { ok: false, error: "bad-proof" };
@@ -6113,6 +6167,7 @@ export async function setMainPassword(password: string, proof: string): Promise<
     return { ok: false, error: err?.message || "error" };
   }
 }
+
 
 /** Spend a one-time invite code to set the sub-admin's own password. After
     this the code is dead and the password signs in like the main admin's,

@@ -323,8 +323,8 @@ export async function runSecurityChecks(rootDir) {
         "run npm run build then npm start locally; check host logs for the live box."));
     } else if (liveState === "offline") {
       out.push(row(AREAS[2], "WARNING", "medium", false,
-        `live box unreachable (${liveUrl}) — usually Render sleep, not an attack; office copy keeps serving`,
-        "check host logs; keep a keep-awake ping (e.g. UptimeRobot every 5 min to /version.json); office copy syncs on return."));
+        `live box unreachable (${liveUrl}) — a deploy/restart naps it briefly; on a paid plan (Starter and up) Render never sleeps it, so a longer outage is a failed deploy, a crashed process or a full disk — not sleep. Office copy keeps serving`,
+        "open the Render dashboard → Events + Logs for this service (a failing health check or out-of-memory restart shows there); confirm the instance type is Starter or higher; a keep-awake ping (e.g. UptimeRobot every 5 min to /version.json) stays useful as an outage alarm. Office copy syncs on return."));
     } else if (liveState === "online") {
       out.push(row(AREAS[2], "SECURE", "low", false,
         `live backend online (${liveUrl})${distExists ? "; local dist built" : "; local dist not built (dev mode ok)"}`,
@@ -391,11 +391,12 @@ export async function runSecurityChecks(rootDir) {
       }
     } catch { storeHasCustom = false; }
     const hasCustom = overrideOk || durableOk || storeHasCustom;
-    /* Cross-machine detection (note 448 — passwords are per-machine): the
-       public getContent answer carries the password generation number
-       (pwgen, no secret), so a change made on the LIVE site is visible here
-       as livePwgen > office storePwgen. Best-effort short fetch — a sleeping
-       box simply yields null and the WARNING below stays generic. */
+    /* Cross-copy generations (note 457 — AUTOMATIC, no card, no code): the public
+       getContent answer carries the password generation number (pwgen, no
+       secret). A newer generation either way arrives by itself within about a
+       minute — the row below says which side is newer while it travels. Best-
+       effort short fetch — an unreachable box simply yields null and the rows
+       below stay generic. */
     let livePwgen = null;
     try {
       let liveUrl = "";
@@ -479,14 +480,19 @@ export async function runSecurityChecks(rootDir) {
     } else if (!hasCustom && livePwgen !== null && livePwgen > storePwgen) {
       out.push(row(AREAS[3], "WARNING", "medium", false,
         `server-side hash sign-in ${hasTotp ? "+ 2FA" : "(no 2FA found)"} ${hasConnLimit ? "+ per-connection/network throttles" : ""} — password changed on the LIVE site (generation ${livePwgen}) but THIS copy (${ROOT}) still uses the shipped default (generation ${storePwgen})${attemptNote}`,
-        "passwords are per-machine — the live change cannot copy itself here (the live site never reveals the hash; that is the security, not a bug). Fastest fix on this copy (1 minute, no dashboard needed): run `npm run set-admin-hash`, type the SAME password you use on live, restart the backend — or repeat the change in Admin Security (needs 2FA). Then re-run the report here — SECURE at once, no stale rows."));
+        "the 1-minute fix on this copy: type the SAME password you use on live here (Admin Security, needs 2FA) — or run `npm run set-admin-hash` and restart. From then on one change on either copy works everywhere by itself."));
     } else if (!hasCustom) {
       out.push(row(AREAS[3], "WARNING", "medium", false,
         `server-side hash sign-in ${hasTotp ? "+ 2FA" : "(no 2FA found)"} ${hasConnLimit ? "+ per-connection/network throttles" : ""} — shipped default password active on THIS copy (${ROOT}); store: no custom, file: ${durableOk ? "present" : "missing"}, env: ${overrideOk ? "set" : "not set"}${livePwgen !== null ? `, live: generation ${livePwgen}` : ""}${attemptNote}`,
-        "change it on this copy (Admin Security, needs 2FA), then re-run the report here — it turns SECURE at once, no restart needed. No dashboard at hand? `npm run set-admin-hash`, type a password, restart the backend — same result via the local cache file. If you re-extracted updates into a fresh folder, data/ was left behind: extract over the existing folder instead, or change the password again here. Diskless hosts also set ADMIN_HASH_OVERRIDE so sleeps keep a custom password."));
+        "change it on this copy (Admin Security, needs 2FA) — from then on one change on either copy works everywhere by itself. No dashboard at hand? `npm run set-admin-hash`, type a password, restart the backend. If you re-extracted updates into a fresh folder, data/ was left behind: extract over the existing folder instead. Diskless hosts also set ADMIN_HASH_OVERRIDE so restarts keep a custom password."));
+    } else if (livePwgen !== null && livePwgen !== storePwgen) {
+      out.push(row(AREAS[3], "WARNING", "medium", false,
+        `server-side hash sign-in ${hasTotp ? "+ 2FA" : "(no 2FA found)"} ${hasConnLimit ? "+ per-connection/network throttles" : ""} — a newer password (generation ${Math.max(livePwgen, storePwgen)}) is travelling ${livePwgen > storePwgen ? "here from live" : "to live from here"} (this copy: generation ${storePwgen}, live: generation ${livePwgen})${attemptNote}`,
+        "nothing to type — the newer generation applies by itself within about a minute. If both copies are online and this persists after a few minutes, the copies hold different passwords: set the SAME password on both copies once (Admin Security on each); from then on one change works everywhere by itself."));
     } else {
+      const everywhere = livePwgen !== null && livePwgen === storePwgen;
       out.push(row(AREAS[3], "SECURE", "low", false,
-        `server-side hash-only secrets ${hasTotp ? "+ 2FA" : ""} ${hasConnLimit ? "+ per-connection/network throttles" : ""} + custom password active${storeHasCustom ? " (live store)" : ""}${durableOk && !storeHasCustom ? " (local cache)" : ""}${overrideOk && !storeHasCustom && !durableOk ? " (env override)" : ""} — shipped default replaced`,
+        `server-side hash-only secrets ${hasTotp ? "+ 2FA" : ""} ${hasConnLimit ? "+ per-connection/network throttles" : ""} + custom password active${storeHasCustom ? " (live store)" : ""}${durableOk && !storeHasCustom ? " (local cache)" : ""}${overrideOk && !storeHasCustom && !durableOk ? " (env override)" : ""} — shipped default replaced${livePwgen === null ? " (other copy unreachable — changes apply there when it is back)" : ` (generation ${storePwgen}${everywhere ? " on both copies — Synced everywhere — one password everywhere" : ""})`}`,
         "no plaintext password anywhere in code or git; sessions idle-expire in 15 min."));
     }
   } catch (e) {

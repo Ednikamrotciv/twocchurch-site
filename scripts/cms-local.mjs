@@ -72,6 +72,8 @@ export async function persistAdminHash(rootDir, raw, bodyText) {
       const p = JSON.parse(String(raw || ""));
       if (p && typeof p.hash === "string" && /^[0-9a-f]{64}$/.test(p.hash)) {
         hash = p.hash;
+      } else if (p && typeof p.mainHash === "string" && /^[0-9a-f]{64}$/.test(p.mainHash)) {
+        hash = p.mainHash.toLowerCase();
       } else if (p && typeof p.password === "string" && p.password.length >= 8 && p.password.length <= 128) {
         hash = createHash("sha256").update(p.password, "utf8").digest("hex");
       }
@@ -86,6 +88,167 @@ export async function persistAdminHash(rootDir, raw, bodyText) {
     await mkdir(dir, { recursive: true });
     await writeFile(path.join(dir, "admin-hash.json"), JSON.stringify({ sha256: hash, at: new Date().toISOString(), ...(pwgen ? { pwgen } : {}) }));
   } catch { /* best effort — the live change already landed */ }
+}
+
+/* Password sync across copies (note 457 — AUTOMATIC, no card, no code): read
+   the durable auth record (hash + generation + previous hash) straight from
+   the store file. Best-effort: a missing/unreadable store just means nothing
+   to sync. Hashes never leave this process except over HTTPS to the other
+   copy — never to git, never to the public feed/bake. */
+export async function readLocalAuthMeta(rootDir) {
+  const empty = { mainHash: "", pwgen: 0, prevHash: "" };
+  try {
+    const bin = await readFile(path.join(rootDir, "data", "cms-state.bin"));
+    if (bin.length < 34 || bin[0] !== 0xc7 || bin[1] !== 2) return empty;
+    const dv = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+    const metaChars = dv.getUint32(14, false);
+    const sectionChars = dv.getUint32(26, false);
+    const base = (34 + 64 * 48) / 2;
+    if ((base + sectionChars + metaChars) * 2 > bin.length || !metaChars || metaChars > 500000) return empty;
+    const metaText = Buffer.from(bin.buffer, bin.byteOffset + (base + sectionChars) * 2, metaChars * 2).toString("utf16le");
+    const parsed = JSON.parse(metaText);
+    return {
+      mainHash: parsed && typeof parsed.mainHash === "string" && /^[0-9a-fA-F]{64}$/.test(parsed.mainHash) ? parsed.mainHash.toLowerCase() : "",
+      pwgen: parsed && typeof parsed.pwgen === "number" && isFinite(parsed.pwgen) && parsed.pwgen >= 0 ? Math.floor(parsed.pwgen) : 0,
+      prevHash: parsed && typeof parsed.prevHash === "string" && /^[0-9a-fA-F]{64}$/.test(parsed.prevHash) ? parsed.prevHash.toLowerCase() : "",
+    };
+  } catch { return empty; }
+}
+
+/* Password-proof builders (note 457): what the other copy verifies — the
+   push proof binds the replaced password to that exact update, the pull
+   proof names the password this copy holds now. Hash-only, never the
+   password. Node crypto here; the server recomputes the same strings with
+   its own pure-JS SHA-256. */
+function syncProofPush(oldHash, gen, newHash) {
+  return createHash("sha256").update(oldHash + "|pw-sync-v1|" + gen + "|" + newHash, "utf8").digest("hex");
+}
+function syncProofPull(heldHash) {
+  return createHash("sha256").update(heldHash + "|pw-sync-v1|pull", "utf8").digest("hex");
+}
+/* The shipped default hash both copies know from source — usable as proof
+   ONLY against a copy that still holds the default (public there, so nothing
+   is conceded). Parsed from the server source so a future rotation stays in
+   step; empty when unparseable. */
+let shippedDefaultCache = { dir: "", hash: "" };
+async function shippedDefaultHash(rootDir) {
+  try {
+    if (shippedDefaultCache.dir === rootDir && shippedDefaultCache.hash) return shippedDefaultCache.hash;
+    const src = await readFile(path.join(rootDir, "scripts", "cms-server.js"), "utf8");
+    const m = /var ADMIN_HASH = "([0-9a-f]{64})"/.exec(src);
+    if (m) shippedDefaultCache = { dir: rootDir, hash: m[1] };
+    return m ? m[1] : "";
+  } catch { return ""; }
+}
+/* Diverged-password guidance prints at most once per half hour per outcome —
+   the follow loop runs every minute and must not spam the terminal. */
+let lastSyncWarn = { outcome: "", at: 0 };
+function syncWarn(outcome, line) {
+  try {
+    const now = Date.now();
+    if (lastSyncWarn.outcome === outcome && now - lastSyncWarn.at < 30 * 60 * 1000) return;
+    lastSyncWarn = { outcome, at: now };
+    console.warn(line);
+  } catch { /* guidance never breaks the loop */ }
+}
+/* Reprint the terminal board + status.json + PDF after a synced departure or
+   arrival (note 455's at-once refresh, extended to sync): best-effort, never
+   throws, never slows the loop. */
+async function boardNow(rootDir) {
+  try {
+    const m = await import("./refresh-board.mjs");
+    if (m && typeof m.refreshBoardNow === "function") await m.refreshBoardNow({ rootDir });
+  } catch { /* monitoring refreshes on its own cadence */ }
+}
+
+async function liveOriginForSync(rootDir) {
+  try {
+    const raw = await readFile(path.join(rootDir, "cms-server.txt"), "utf8");
+    const origin = pickLiveOrigin(raw);
+    if (origin) return origin;
+  } catch { /* no setup file — the default answers */ }
+  return DEFAULT_LIVE_ORIGIN;
+}
+
+async function postJson(origin, rpc, body, ms = 8000) {
+  const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), ms) : 0;
+  try {
+    const res = await fetch(origin + "/__cms/" + rpc + "?conn=pwsync", {
+      method: "POST",
+      headers: { "content-type": "text/plain;charset=utf-8" },
+      body: JSON.stringify(body),
+      cache: "no-store",
+      signal: ctrl ? ctrl.signal : undefined,
+    });
+    if (!res.ok) return null;
+    return await res.json().catch(() => null);
+  } catch { return null; }
+  finally { if (timer) clearTimeout(timer); }
+}
+
+/* Push this copy's password to live right after a dashboard change (and on
+   every follow round while ahead): proved with the replaced password,
+   hash-only, never public. Only when a custom hash is stored here — a copy
+   that never changed has nothing newer to teach. Never throws — a sleeping
+   live box just retries next round. */
+export async function pushPasswordToLive(rootDir) {
+  try {
+    const meta = await readLocalAuthMeta(rootDir);
+    if (!meta.mainHash) return { ok: false, reason: "no-custom" };
+    const origin = await liveOriginForSync(rootDir);
+    if (!origin) return { ok: false, reason: "no-live" };
+    /* Proof of the password this change replaced (the shipped default when
+       nothing custom was stored before — that only convinces a copy still on
+       the default, which concedes nothing). Falls back to the default when
+       the previous hash predates this update. */
+    const oldHash = meta.prevHash || (await shippedDefaultHash(rootDir));
+    if (!oldHash) return { ok: false, reason: "no-proof" };
+    const out = await postJson(origin, "pushAuth", { mainHash: meta.mainHash, pwgen: meta.pwgen, proof: syncProofPush(oldHash, meta.pwgen, meta.mainHash) });
+    if (out && out.ok === true) {
+      if (!out.kept) {
+        console.log(`password sync: live now uses generation ${out.pwgen ?? meta.pwgen} (pushed from this copy)`);
+        await boardNow(rootDir);
+      }
+      return { ok: true };
+    }
+    if (out && out.err === "denied") syncWarn("diverged", "password sync: live kept its password (it holds a different one) — set the SAME password on both copies once (Admin Security on each); from then on one change works everywhere by itself.");
+    return { ok: false, reason: "live-kept" };
+  } catch { return { ok: false, reason: "error" }; }
+}
+
+/* Pull live's newer password home (live changed while this copy was offline):
+   prove this copy's password; live reveals its hash only to a copy that
+   knows a recent one. The newer generation lands through this copy's own
+   pushAuth door (same proof rules as a remote push), then the cache flushes
+   like a dashboard change. Strictly newer generations only. Never throws. */
+export async function pullPasswordFromLive(rootDir, rpcCall, livePwgen) {
+  try {
+    const meta = await readLocalAuthMeta(rootDir);
+    if (!(typeof livePwgen === "number" && isFinite(livePwgen) && Math.floor(livePwgen) > meta.pwgen)) return { ok: false, reason: "not-newer" };
+    const origin = await liveOriginForSync(rootDir);
+    if (!origin) return { ok: false, reason: "no-live" };
+    const held = meta.mainHash || (await shippedDefaultHash(rootDir));
+    if (!held) return { ok: false, reason: "no-proof" };
+    const got = await postJson(origin, "pullAuth", { proof: syncProofPull(held) });
+    if (!got || got.ok !== true || typeof got.mainHash !== "string" || !/^[0-9a-fA-F]{64}$/.test(got.mainHash)) {
+      if (got && got.err === "denied") syncWarn("diverged", "password sync: live holds a different password — set the SAME password on both copies once (Admin Security on each); from then on one change works everywhere by itself.");
+      return { ok: false, reason: "no-hash" };
+    }
+    const gen = Math.floor(Number(got.pwgen));
+    const newHash = String(got.mainHash).toLowerCase();
+    if (!(gen > meta.pwgen)) return { ok: false, reason: "not-newer" };
+    const applied = await rpcCall("pushAuth", "pwsync", JSON.stringify({ mainHash: newHash, pwgen: gen, proof: syncProofPush(held, gen, newHash) }));
+    let out = null;
+    try { out = JSON.parse(applied.body); } catch { return { ok: false, reason: "apply-failed" }; }
+    if (out && out.ok === true && !out.kept) {
+      try { await persistAdminHash(rootDir, JSON.stringify({ hash: newHash }), JSON.stringify({ pwgen: gen })); } catch {}
+      console.log(`password sync: adopted generation ${gen} published on live — this copy uses it now`);
+      await boardNow(rootDir);
+      return { ok: true };
+    }
+    return { ok: false, reason: "apply-failed" };
+  } catch { return { ok: false, reason: "error" }; }
 }
 
 export async function createCmsHost(rootDir, opts) {
@@ -497,10 +660,16 @@ export async function createCmsHost(rootDir, opts) {
        unchanged (the server already holds the new hash in memory and in the
        store); this only makes it survive + visible. Never breaks. */
     try {
-      if (method === "setMainPassword" && res.status === 200 && /"ok"\s*:\s*true/.test(res.body)) {
+      if ((method === "setMainPassword" || method === "pushAuth") && res.status === 200 && /"ok"\s*:\s*true/.test(res.body)) {
         await persistAdminHash(rootDir, raw, res.body);
         await saveNow();
         try { notePublishFast(rootDir); } catch { /* the change itself already landed */ }
+        /* One password everywhere (note 457 — AUTOMATIC): the new hash rides
+           to the live box by itself — proved with the replaced password,
+           hash-only, never public. A sleeping live box just takes it on the
+           next follow round; a diverged live box keeps its own and the
+           terminal says the one-time fix. */
+        try { if (method === "setMainPassword") await pushPasswordToLive(rootDir); } catch { /* the retry loop below carries it */ }
       }
     } catch {
       /* the password change itself already landed */
@@ -654,6 +823,21 @@ function startLiveFollow({ rootDir, rpcCall, adoptToken, codeWord }) {
         return;
       }
       if (!local || local.ok !== true) return;
+      /* One password everywhere (note 457 — AUTOMATIC): generations ride the
+         public getContent answer (a number, no secret). A newer generation
+         either way syncs itself over the password-proof doors — no dashboard
+         click, no card, no code, and it runs even when the words need nothing
+         (a password-only change) or the updates differ (passwords are not
+         code). */
+      try {
+        const liveGen = typeof live.pwgen === "number" && isFinite(live.pwgen) ? Math.floor(live.pwgen) : 0;
+        const localGen = typeof local.pwgen === "number" && isFinite(local.pwgen) ? Math.floor(local.pwgen) : 0;
+        if (liveGen > localGen) {
+          await pullPasswordFromLive(rootDir, rpcCall, liveGen);
+        } else if (localGen > liveGen) {
+          await pushPasswordToLive(rootDir);
+        }
+      } catch { /* words below still adopt; passwords retry next round */ }
       let localSections = {};
       try {
         localSections = local.sections ? JSON.parse(local.sections) : {};
