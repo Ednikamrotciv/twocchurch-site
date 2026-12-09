@@ -350,41 +350,54 @@ export async function createCmsHost(rootDir, opts) {
   // password on the office copy and push.
   const setupTokenPath = path.join(dataDir, ".setup-token");
   const isRender = !!process.env.RENDER;
-  let setupToken = "";
-  let setupTokenSource = "";
-  try {
-    const saved = String(await readFile(setupTokenPath, "utf8")).trim().toLowerCase();
-    if (/^[0-9a-f]{32}$/.test(saved)) {
-      setupToken = saved;
-      setupTokenSource = "file";
-    }
-  } catch { /* first run — sync or mint below */ }
-  if (!setupToken && !isRender) {
-    // No token on disk: pull the live Render token first, so this terminal
-    // and its PDF show the same code as the Render logs (render token only).
-    const synced = await fetchRenderToken(rootDir);
-    if (synced) {
-      setupToken = synced;
-      setupTokenSource = "render";
-      try { await writeFile(setupTokenPath, setupToken + "\n", "utf8"); } catch { /* memory-only fallback */ }
-      console.log("cms backend: using the live Render token (synced from the live backend).");
-    }
-  }
-  if (!setupToken) {
-    // Fallback only (live unreachable, or this IS the live box minting its
-    // own): mint here so setup can never dead-end with no token. The office
-    // push converges copies onto one file afterwards.
-    setupToken = randomBytes(16).toString("hex");
-    setupTokenSource = isRender ? "render-minted" : "local-minted";
-    try { await writeFile(setupTokenPath, setupToken + "\n", "utf8"); } catch { /* memory-only fallback */ }
-    if (!isRender) console.log("cms backend: live unreachable — minted a local token instead (claim here, or sync again on next boot).");
-  }
+  // Cheap pre-check: when an office password is already configured (env
+  // override or the persisted auth file), setup is closed — skip the sync
+  // AND the mint entirely, so no decoy token is ever printed, saved, or
+  // baked into a PDF. The VM's setupStatus stays authoritative (banner below).
   let adminHashOverride = "";
   try {
     const raw = String(process.env.ADMIN_HASH_OVERRIDE || "").trim().toLowerCase();
     if (/^[0-9a-f]{64}$/.test(raw)) adminHashOverride = raw;
     else if (raw) console.warn("cms backend: ADMIN_HASH_OVERRIDE ignored (not 64-hex sha256)");
   } catch { /* env unreadable — no credential from env */ }
+  let passwordKnown = !!adminHashOverride;
+  if (!passwordKnown) {
+    try {
+      const rawAuth = await readFile(path.join(dataDir, "auth.json"), "utf8");
+      if (/^[0-9a-f]{64}$/.test(String((JSON.parse(rawAuth) || {}).mainHash || "").toLowerCase())) passwordKnown = true;
+    } catch { /* no auth file yet — setup may still be open */ }
+  }
+  let setupToken = "";
+  let setupTokenSource = "";
+  if (!passwordKnown) {
+    try {
+      const saved = String(await readFile(setupTokenPath, "utf8")).trim().toLowerCase();
+      if (/^[0-9a-f]{32}$/.test(saved)) {
+        setupToken = saved;
+        setupTokenSource = "file";
+      }
+    } catch { /* first run — sync or mint below */ }
+    if (!setupToken && !isRender) {
+      // No token on disk: pull the live Render token first, so this terminal
+      // and its PDF show the same code as the Render logs (render token only).
+      const synced = await fetchRenderToken(rootDir);
+      if (synced) {
+        setupToken = synced;
+        setupTokenSource = "render";
+        try { await writeFile(setupTokenPath, setupToken + "\n", "utf8"); } catch { /* memory-only fallback */ }
+        console.log("cms backend: using the live Render token (synced from the live backend).");
+      }
+    }
+    if (!setupToken) {
+      // Fallback only (live unreachable, or this IS the live box minting its
+      // own): mint here so setup can never dead-end with no token. The office
+      // push converges copies onto one file afterwards.
+      setupToken = randomBytes(16).toString("hex");
+      setupTokenSource = isRender ? "render-minted" : "local-minted";
+      try { await writeFile(setupTokenPath, setupToken + "\n", "utf8"); } catch { /* memory-only fallback */ }
+      if (!isRender) console.log("cms backend: live unreachable — minted a local token instead (claim here, or sync again on next boot).");
+    }
+  }
   /* Live-follow token (note 344): minted fresh on every boot, handed to the
      server code through `self` — only this process's own minute loop below
      ever learns it (see the adoptLive rpc in cms-server.js). */
@@ -408,8 +421,8 @@ export async function createCmsHost(rootDir, opts) {
      types this token into the dashboard setup screen once, with a new
      password — then it burns and never prints again. This printed value IS
      the Render token (the single data/.setup-token file Render boots from) —
-     local `npm run dev` prints the Render token. Never served,
-     never in source. */
+     local `npm run dev` prints the Render token. Never in source; served only
+     through the needsSetup-gated /__setup-token sync door. */
   try {
     const st = selfObj.rpc && selfObj.rpc.setupStatus
       ? JSON.parse(selfObj.rpc.setupStatus({ conn: { id: "boot-setup-check", net: ["local", 0, 0] } }, ""))

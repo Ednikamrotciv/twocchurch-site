@@ -246,6 +246,27 @@ export function buildPdfBuffer(allEvents, breachCount, incidents, statusRows = n
 
 export function createSecurityLog({ rootDir, service = "site" } = {}) {
   const base = rootDir || process.cwd();
+  // Live setup-token provider (wired by serve.mjs / vite-cms-backend.mjs to
+  // the CMS host): the PDF then carries the SAME in-memory token the terminal
+  // prints, never a stale file snapshot. Unset in scripts/tests — those keep
+  // the file fallback below.
+  let setupTokenProvider = null;
+  function setSetupTokenProvider(fn) {
+    try {
+      setupTokenProvider = typeof fn === "function" ? fn : null;
+    } catch { setupTokenProvider = null; }
+  }
+  // Resolve the token for a report: live provider first (exact terminal
+  // value, even when the file write is still in flight), file second.
+  async function resolveSetupToken() {
+    try {
+      if (setupTokenProvider) {
+        const live = String(await setupTokenProvider() || "").trim().toLowerCase();
+        if (/^[0-9a-f]{32}$/.test(live)) return live;
+      }
+    } catch { /* fall through to the file */ }
+    return readSetupTokenSync(base);
+  }
   // $SECURITY_LOG_DIR lets Render mount a persistent disk just for evidence
   // without moving the content store. Default stays data/ beside the code.
   const dir = process.env.SECURITY_LOG_DIR || path.join(base, "data");
@@ -424,7 +445,7 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
       const { runSecurityChecks } = await import("./security-checks.mjs");
       statusRows = await runSecurityChecks(base);
     } catch { statusRows = null; }
-    const buf = buildPdfBuffer(events.slice(-300), review.length, list.slice(-120), statusRows, readSetupTokenSync(base));
+    const buf = buildPdfBuffer(events.slice(-300), review.length, list.slice(-120), statusRows, await resolveSetupToken());
     try {
       await mkdir(dir, { recursive: true });
       const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
@@ -532,5 +553,13 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
     return () => clearInterval(h);
   }
 
-  return { log, getEvents, getIncidents, getPersistence, incidentsNeedingReview, writeLatestPdf, startLiveWatch, buildPdf: () => buildPdfBuffer(events.slice(-300), incidentsNeedingReview().length, incidentList().slice(-120), null, readSetupTokenSync(base)), _events: events };
+  // Sync buildPdf stays for the test suite + scripts (file token). Live HTTP
+  // doors use buildPdfLive below so the download matches the terminal.
+  async function buildPdfLive() {
+    const list = incidentList();
+    const review = incidentsNeedingReview();
+    return buildPdfBuffer(events.slice(-300), review.length, list.slice(-120), null, await resolveSetupToken());
+  }
+
+  return { log, getEvents, getIncidents, getPersistence, incidentsNeedingReview, writeLatestPdf, startLiveWatch, setSetupTokenProvider, buildPdfLive, buildPdf: () => buildPdfBuffer(events.slice(-300), incidentsNeedingReview().length, incidentList().slice(-120), null, readSetupTokenSync(base)), _events: events };
 }

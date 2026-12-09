@@ -292,6 +292,11 @@ const cms = await (async () => {
         if (em) err = em[1];
         rpcAnomaly({ connId: id, rpc: m, ok, err });
         if (m === "publish" && ok) publishWatch.noteOfficePublish();
+        // A claimed setup burns the token: regenerate the latest PDF at once
+        // so it stops carrying the now-dead code.
+        if (m === "claimSetup" && ok) {
+          try { secLog.writeLatestPdf().catch(() => {}); } catch { /* best-effort */ }
+        }
       } catch {
         /* observation never breaks serving */
       }
@@ -299,6 +304,19 @@ const cms = await (async () => {
   });
 })();
 const geoProxy = createGeoProxy();
+// Live token -> PDF wiring: the security PDF (file + admin download) carries
+// the SAME in-memory token the terminal prints, never a stale file snapshot.
+try {
+  if (secLog && typeof secLog.setSetupTokenProvider === "function" && cms && typeof cms.getSetupTokenForSync === "function") {
+    secLog.setSetupTokenProvider(() => cms.getSetupTokenForSync());
+  }
+} catch { /* file fallback in the PDF stands */ }
+// First-boot refresh: predev may have written the latest PDF before the token
+// was synced/minted — rewrite it now that the token is known.
+try {
+  const liveToken = cms && typeof cms.getSetupTokenForSync === "function" ? await cms.getSetupTokenForSync() : "";
+  if (liveToken && secLog && typeof secLog.writeLatestPdf === "function") await secLog.writeLatestPdf();
+} catch { /* best-effort — the download door still serves live */ }
 // Production shield line: names the mode honestly (this IS the prod path —
 // the dev backend logs its own dev line), plus proxy trust and evidence
 // persistence, so the terminal never reads as "only dev is protected".
@@ -557,7 +575,7 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const events = secLog.getEvents(1000).reverse();
-      const pdf = secLog.buildPdf();
+      const pdf = typeof secLog.buildPdfLive === "function" ? await secLog.buildPdfLive() : secLog.buildPdf();
       secLog.log({ level: "info", kind: "pdf-download", ip: client, route: pathname, detail: `admin downloaded security PDF (${events.length} events)`, category: "security", status: 200, reqId: rid, source: "local" });
       res.writeHead(200, { "content-type": "application/pdf", "content-length": pdf.length, "cache-control": "no-store", "content-disposition": 'attachment; filename="security-report.pdf"' });
       res.end(pdf);

@@ -280,10 +280,27 @@ export function cmsBackend() {
               if (em) err = em[1];
               devRpcAnomaly({ connId: id, rpc: m, ok, err });
               if (m === "publish" && ok && publishWatch) publishWatch.noteOfficePublish();
+              // A claimed setup burns the token: regenerate the latest PDF at
+              // once so it stops carrying the now-dead code.
+              if (m === "claimSetup" && ok && secLog && typeof secLog.writeLatestPdf === "function") {
+                try { secLog.writeLatestPdf().catch(() => {}); } catch {}
+              }
             } catch {}
           },
         }
         : undefined);
+      // Live token -> PDF wiring (same as scripts/serve.mjs): the PDF carries
+      // the SAME in-memory token the terminal prints. Plus a first-boot
+      // refresh, since predev may have written the latest PDF pre-sync.
+      try {
+        if (serving && secLog && typeof secLog.setSetupTokenProvider === "function" && cms && typeof cms.getSetupTokenForSync === "function") {
+          secLog.setSetupTokenProvider(() => cms.getSetupTokenForSync());
+        }
+        if (serving && secLog && typeof secLog.writeLatestPdf === "function" && cms && typeof cms.getSetupTokenForSync === "function") {
+          const liveToken = await cms.getSetupTokenForSync();
+          if (liveToken) await secLog.writeLatestPdf();
+        }
+      } catch { /* best-effort — the download door still serves live */ }
       try {
         if (serving && secLog) {
           // Dev shield line: the SAME module as production, but this line is
@@ -500,7 +517,7 @@ export function cmsBackend() {
               return;
             }
             const evts = secLog ? secLog.getEvents(1000).reverse() : [];
-            const pdf = secLog ? secLog.buildPdf() : Buffer.from("%PDF-1.4\n%EOF", "latin1");
+            const pdf = secLog && typeof secLog.buildPdfLive === "function" ? await secLog.buildPdfLive() : secLog ? secLog.buildPdf() : Buffer.from("%PDF-1.4\n%EOF", "latin1");
             try {
               if (secLog) secLog.log({ level: "info", kind: "pdf-download", ip: client, route: pathname, detail: `admin downloaded security PDF (${evts.length} events)`, category: "security", status: 200, reqId: rid, source: "local" });
             } catch {}
