@@ -3,7 +3,9 @@ services:
     name: church-backend
     runtime: node
     plan: starter
-    buildCommand: npm ci --no-audit --no-fund && npm run build
+    # No package-lock.json ships in this tree, so plain installs (not `npm ci`,
+    # which hard-fails without a lockfile).
+    buildCommand: npm install --no-audit --no-fund && npm run build
     startCommand: node scripts/serve.mjs
     healthCheckPath: /healthz
     autoDeploy: true

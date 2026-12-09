@@ -41,7 +41,8 @@ REDEPLOY IN THIS EXACT ORDER
    signed-in admin copy. Every copy lifts within seconds (online).
 4. `npm run bake-seed`, then commit + push the full step-0 set.
 5. Rebuild BOTH hosts from that same commit:
-   - Render: build `npm ci --no-audit --no-fund && npm run build`,
+   - Render: build `npm install --no-audit --no-fund && npm run build` (no
+     lockfile ships, so plain installs — not `npm ci`),
      start `node scripts/serve.mjs`, health check path `/healthz`.
    - Static host: build `npm run build`, publish the CONTENTS of `dist/`.
    - IMPORTANT for Netlify: drag-and-drop of dist/ does NOT deploy the

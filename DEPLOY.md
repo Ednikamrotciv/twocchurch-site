@@ -2,13 +2,13 @@
 
 ## FAST PATH (2 min, do this)
 Frontend (Netlify/Cloudflare/GitHub Pages): upload the *contents* of `dist/` after `npm run build`. No settings needed. Or connect the repo with:
-- Install: `npm ci --no-audit --no-fund` (cached, fast — not plain `npm install`)
+- Install: `npm install --no-audit --no-fund` (no package-lock.json ships in this tree, so plain installs — not `npm ci`, which hard-fails without a lockfile)
 - Build: `npm run build` (vite + bake; skips YouTube reads on the farm so it never hangs)
 - Publish dir: `dist`
 - Node: 24 (`.nvmrc` — Render reads it automatically)
 
 Backend (Render, only if you edit away from your computer): use `render.yaml` in this repo as-is —
-- Build: `npm ci --no-audit --no-fund && npm run build`
+- Build: `npm install --no-audit --no-fund && npm run build`
 - Start: `node scripts/serve.mjs`
 - Health check: `/healthz` (answers instantly; the YouTube/mirror warm-up runs AFTER listen so deploys never look stuck)
 - Then put the Render URL alone in `cms-server.txt`, commit, rebuild the frontend once.
@@ -146,12 +146,11 @@ Never expose the server over plain http.
 
 A Render Web Service works as the always-on backend:
 
-- Build command: `npm ci --no-audit --no-fund && npm run build` (fast: clean
-  install off the lockfile, no audit/fund passes, and the build skips the
-  duplicate seed bake + the datacenter YouTube read). First run `npm install`
-  once on your own computer and commit the generated `package-lock.json` —
-  without it `npm ci` fails and you must use `npm install` in the build
-  command instead (slower, resolves every version fresh on each deploy).
+- Build command: `npm install --no-audit --no-fund && npm run build` (no
+  lockfile ships in this tree, so plain installs — the build skips the
+  duplicate seed bake + the datacenter YouTube read). If you ever commit a
+  generated `package-lock.json`, you may switch this back to `npm ci`
+  (faster, reproducible).
 - Start command: `node scripts/serve.mjs`
 - Health Check Path: `/healthz` (answers instantly, so the deploy reports
   healthy the moment the port opens instead of waiting out the old YouTube /

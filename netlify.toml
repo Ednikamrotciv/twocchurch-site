@@ -1,5 +1,7 @@
 [build]
-  command = "npm ci --no-audit --no-fund && npm run build"
+  # No package-lock.json ships in this tree, so plain installs (not `npm ci`,
+  # which hard-fails without a lockfile).
+  command = "npm install --no-audit --no-fund && npm run build"
   publish = "dist"
 [[headers]]
   for = "/index.html"
