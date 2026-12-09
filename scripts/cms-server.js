@@ -154,10 +154,12 @@ try {
 }
 /* Effective main-password hash: setup/dashboard hash wins, then the host env.
    Empty when no password is configured anywhere — no shipped fallback. */
-/* First-run setup token: minted once by the host, stable across restarts AND
-   shared by every copy (data/.setup-token until claimed — one token for the
-   terminal and Render alike, see cms-local.mjs), ridden in ahead of this
-   source — it never touches source or any answer. The ONLY
+/* First-run setup token: minted once by the OFFICE host (non-Render), stable
+   across restarts AND shared by every copy (data/.setup-token until claimed
+   — one token for the terminal and Render alike, see cms-local.mjs), ridden
+   in ahead of this source — it never touches source or any answer. Render
+   NEVER mints: it only reads the committed file, so ONLY the Render token is
+   ever used. The ONLY
    way to create the first office password (see
    claimSetup): whoever reads the host's own terminal/log (the office) types it
    into the dashboard once, and it burns on first use. */

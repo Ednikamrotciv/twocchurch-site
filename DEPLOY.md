@@ -172,8 +172,11 @@ A Render Web Service works as the always-on backend:
   Either way a code deploy never resets accounts: clean deploys clear words
   only, never the roster.
 - **The office password needs no disk and no settings — and no default ships:**
-  on a fresh deploy with no password configured anywhere, the backend prints
-  a one-time setup token to the Render logs — the same token as the office terminal —
+  only the Render token is ever used (single `data/.setup-token` file, minted
+  once by the office copy — Render never mints). Run `npm run dev` locally
+  once: it mints the token and prints it as `RENDER SETUP TOKEN` in the local
+  terminal. Push + rebuild, and the backend prints that same Render token to
+  the Render logs — the same token as the office terminal —
   and `/admin` offers first-run
   setup instead of a login: paste the token once, set a password of 8+
   characters, and it works everywhere from the next deploy. Do it **once from

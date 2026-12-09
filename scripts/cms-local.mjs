@@ -300,23 +300,30 @@ export async function createCmsHost(rootDir, opts) {
   // the dashboard change persists itself via data/auth.json + auto-push now.
   // The plaintext never appears anywhere; only the hash rides the env.
   // Normal runs (and laptops) ignore this entirely.
-  // First-run setup token (no shipped credential anymore): minted once, then
-  // STABLE across restarts AND shared by every copy until claimed — kept in
-  // data/.setup-token, which rides git like auth.json (never in source, never
-  // served): the first push carries it out, so the terminal token and the
-  // Render token are one and the same. A sleep or reboot never invalidates
-  // the token sitting in older logs. The server burns it on first successful
-  // claim (file deleted below, deletion pushed out); the office types it into
-  // the dashboard setup screen once (see the boot banner). Claim ONCE on one
-  // copy — a second copy's claim with another password would fight the first
-  // until the next deploy carries one hash.
+  // First-run setup token (no shipped credential anymore): minted once
+  // OFF-RENDER ONLY, then STABLE across restarts AND shared by every copy
+  // until claimed — kept in data/.setup-token, which rides git like auth.json
+  // (never in source, never served): the first push carries the office-minted
+  // token out, so the terminal token and the Render token are one and the
+  // same — ONLY the Render token (this file) is ever used. Render NEVER mints:
+  // it boots from the baked/committed file, so two different tokens can never
+  // exist. A sleep or reboot never invalidates the token sitting in older
+  // logs. The server burns it on first successful claim (file deleted below,
+  // deletion pushed out); the office types it into the dashboard setup screen
+  // once (see the boot banner). Claim ONCE on one copy — a second copy's claim
+  // with another password would fight the first until the next deploy carries
+  // one hash.
   const setupTokenPath = path.join(dataDir, ".setup-token");
+  const isRender = !!process.env.RENDER;
   let setupToken = "";
   try {
     const saved = String(await readFile(setupTokenPath, "utf8")).trim().toLowerCase();
     if (/^[0-9a-f]{32}$/.test(saved)) setupToken = saved;
-  } catch { /* first run — mint below */ }
-  if (!setupToken) {
+  } catch { /* first run — mint below (office only) */ }
+  if (!setupToken && !isRender) {
+    // ONLY non-Render processes mint (local `npm run dev` / `npm start` /
+    // bakes / tests). This minted value IS the Render token once pushed +
+    // rebuilt — Render itself never mints, it only reads this file.
     setupToken = randomBytes(16).toString("hex");
     try { await writeFile(setupTokenPath, setupToken + "\n", "utf8"); } catch { /* memory-only fallback */ }
   }
@@ -347,23 +354,35 @@ export async function createCmsHost(rootDir, opts) {
   console.log(`cms backend: running the site's own server code (${Object.keys(rpc).length} rpc methods)`);
   /* First-run setup banner (no password configured anywhere yet): the office
      types this token into the dashboard setup screen once, with a new
-     password — then it burns and never prints again. Printed only here
-     (laptop terminal / Render logs — both private to the office); the file
-     data/.setup-token rides git like auth.json until claimed, so the terminal
-     token IS the Render token — one token for every copy. Never served,
+     password — then it burns and never prints again. This printed value IS
+     the Render token (the single data/.setup-token file Render boots from) —
+     local `npm run dev` prints the Render token. Never served,
      never in source. */
   try {
     const st = selfObj.rpc && selfObj.rpc.setupStatus
       ? JSON.parse(selfObj.rpc.setupStatus({ conn: { id: "boot-setup-check", net: ["local", 0, 0] } }, ""))
       : null;
     if (st && st.ok && st.needsSetup) {
-      console.log("cms backend: NO OFFICE PASSWORD YET — first-run setup needed (no default password ships).");
-      console.log(`cms backend: open /admin on this copy, choose first-run setup, and enter this one-time token: ${setupToken}`);
-      console.log("cms backend: then set a password of 8+ characters. It carries to every deploy by itself — set it ONCE here, never on two copies.");
-      /* One token for every copy: serving processes push this boot's token
-         file out on the normal lane, so Render boots with this same token
-         instead of minting its own. One-shot builds/bakes (no follow flag)
-         schedule nothing — a stray timer here once held a build open. */
+      if (setupToken) {
+        console.log("cms backend: NO OFFICE PASSWORD YET — first-run setup needed (no default password ships).");
+        console.log(`cms backend: RENDER SETUP TOKEN (only token — same on local + Render): ${setupToken}`);
+        console.log("cms backend: open /admin on this copy, choose first-run setup, and enter the Render setup token above");
+        console.log("cms backend: then set a password of 8+ characters. It carries to every deploy by itself — set it ONCE here, never on two copies.");
+      } else if (isRender) {
+        // Render boots from the committed file only and never mints, so a
+        // missing file means the office has not pushed its token yet — setup
+        // stays closed (claimSetup answers "no-token") until the rebuild that
+        // carries data/.setup-token lands.
+        console.log("cms backend: NO OFFICE PASSWORD YET — and no setup token baked in (Render never mints).");
+        console.log("cms backend: run `npm run dev` locally once (it mints + prints the Render setup token), push, and rebuild — then claim setup once on the office copy.");
+      } else {
+        console.log("cms backend: NO OFFICE PASSWORD YET — setup token unavailable (data/.setup-token unreadable and minting failed).");
+      }
+      /* One token for every copy: the office-minted file rides the normal
+         auto-push lane, so Render boots with this same token instead of
+         minting its own (Render never mints). One-shot builds/bakes (no
+         follow flag) schedule nothing — a stray timer here once held a build
+         open. */
       if (opts && opts.follow) {
         try { notePublished(rootDir); } catch { /* serving never waits on git */ }
       }
