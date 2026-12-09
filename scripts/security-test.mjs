@@ -19,9 +19,7 @@
 //     login rate limits; publish/undoPublish/setMainPassword/adoptLive
 //     denied without session+token; checkAdmin false for strangers;
 //     ADMIN_HASH_OVERRIDE login works (env-loaded secret, hash only).
-//  5. PDF builder emits a valid PDF; persistence reporter answers; the
-//     fresh-per-deploy reset clears old reports (latest + stamped PDFs,
-//     jsonl, status) and keeps everything else.
+//  5. PDF builder emits a valid PDF; persistence reporter answers.
 //
 // Live-HTTP checks (full `node scripts/serve.mjs` boot, CORS, /__security/
 // doors over the wire, multi-device sync) are NOT part of this file — they
@@ -29,9 +27,9 @@
 // start the server, curl the doors without ?conn= (expect 403 "denied"),
 // publish from admin, and confirm the second device lifts.
 import { createWaf, normalizeIp, isLoopbackIp, ipClass, getClientIp, isSafePath, endpointCategory, RATE_LIMITS } from "./waf.mjs";
-import { createSecurityLog, classifyEvent, buildPdfBuffer, resetSecurityEvidence } from "./security-log.mjs";
+import { createSecurityLog, classifyEvent, buildPdfBuffer } from "./security-log.mjs";
 import { createSessionAnomaly } from "./session-anomaly.mjs";
-import { mkdtemp, rm, readFile, writeFile, readdir, mkdir } from "node:fs/promises";
+import { mkdtemp, rm, readFile, mkdir, copyFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -222,25 +220,6 @@ const req = (pathname, method = "GET", ip = "127.0.0.1", search = "") =>
   await rm(dir, { recursive: true, force: true });
 }
 
-// --- fresh evidence per deploy: old-deployed reports are never kept ---
-{
-  const dir = await mkdtemp(join(tmpdir(), "wom-secev-"));
-  await mkdir(join(dir, "data"), { recursive: true });
-  await writeFile(join(dir, "data", "security-report-latest.pdf"), "old");
-  await writeFile(join(dir, "data", "security-report-2026-01-01T00-00-00.pdf"), "old");
-  await writeFile(join(dir, "data", "security-events.jsonl"), "{}\n");
-  await writeFile(join(dir, "data", "security-events.jsonl.prev"), "{}\n");
-  await writeFile(join(dir, "data", "security-status.json"), "{}");
-  await writeFile(join(dir, "data", "cms-state.bin"), "keep-me");
-  const removed = await resetSecurityEvidence(dir);
-  const left = await readdir(join(dir, "data"));
-  ok(removed.length === 5, `reset clears the 5 evidence files (got ${removed.length})`);
-  ok(left.length === 1 && left[0] === "cms-state.bin", "reset keeps everything else (store, auth, uploads)");
-  const removedAgain = await resetSecurityEvidence(dir);
-  ok(removedAgain.length === 0, "reset on a fresh deploy is a no-op");
-  await rm(dir, { recursive: true, force: true });
-}
-
 // --- 8. real content server: no shipped credential, setup claim, authz, env hash ---
 {
   // No credential may ship: the source is public, so any 64-hex ADMIN_HASH
@@ -282,6 +261,21 @@ const req = (pathname, method = "GET", ip = "127.0.0.1", search = "") =>
   ok(J(r).ok === false && J(r).err === "already-set", "second setup claim refused (one office password)");
   st = await host.call("setupStatus", "stranger", "");
   ok(J(st).ok === true && J(st).needsSetup === false, "setup no longer needed once the password exists");
+  // Board regression (the stuck-NOTICE bug): the claimed password must persist
+  // to disk AND flip area 4 of the 7-area board to SECURE green. The old code
+  // flushed the store on a 150ms debounce while the auto-regenerated PDF read
+  // the files immediately — so the report kept baking stale NOTICE, and an
+  // exit before the timer lost the password outright.
+  {
+    const authRaw = JSON.parse(await readFile(join(dir, "data", "auth.json"), "utf8"));
+    ok(/^[0-9a-f]{64}$/.test(String((authRaw && authRaw.mainHash) || "")), "setup persisted the office hash to data/auth.json (board prerequisite)");
+    await mkdir(join(dir, "scripts"), { recursive: true });
+    await copyFile(join(process.cwd(), "scripts", "cms-server.js"), join(dir, "scripts", "cms-server.js"));
+    const { runSecurityChecks } = await import("./security-checks.mjs");
+    const rows = await runSecurityChecks(dir);
+    const admin = (rows || []).find((r) => r.area === "Admin login and password protection");
+    ok(admin && admin.status === "SECURE", `board area 4 is SECURE green after setup (got ${admin && admin.status})`);
+  }
   // single main session: the founder is still live, so sign them out first.
   r = await host.call("logout", "founder", "");
   ok(J(r).ok === true, "founder signs out (single main slot freed)");

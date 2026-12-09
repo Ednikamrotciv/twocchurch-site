@@ -280,21 +280,12 @@ export function cmsBackend() {
               if (em) err = em[1];
               devRpcAnomaly({ connId: id, rpc: m, ok, err });
               if (m === "publish" && ok && publishWatch) publishWatch.noteOfficePublish();
-              // A claimed setup burns the token: regenerate the latest PDF at
-              // once so it stops carrying the now-dead code — then re-print
-              // the flipped posture row itself, because the boot-time board
-              // above still reads NOTICE until the next restart /
-              // `npm run security:status`.
+              // A claimed setup burns the token — and a dashboard password change
+              // moves the hash: regenerate the latest PDF at once so it carries
+              // the live board (post-flush, so it shows SECURE) instead of the
+              // now-dead code / stale NOTICE.
               if ((m === "claimSetup" || m === "setMainPassword") && ok && secLog && typeof secLog.writeLatestPdf === "function") {
-                (async () => {
-                  try { await secLog.writeLatestPdf(); } catch {}
-                  try {
-                    const { runSecurityChecks } = await import("./security-checks.mjs");
-                    const rows = await runSecurityChecks(ROOT);
-                    const login = rows.find((r) => String(r.area || "").indexOf("Admin login") === 0);
-                    if (login) console.log(` SECURITY POSTURE update — Admin login and password protection | ${login.status} — ${String(login.detail).slice(0, 160)}`);
-                  } catch { /* board refresh never breaks serving */ }
-                })();
+                try { secLog.writeLatestPdf().catch(() => {}); } catch {}
               }
             } catch {}
           },
@@ -303,23 +294,13 @@ export function cmsBackend() {
       // Live token -> PDF wiring (same as scripts/serve.mjs): the PDF carries
       // the SAME in-memory token the terminal prints. Plus a first-boot
       // refresh, since predev may have written the latest PDF pre-sync.
-      // Every dev-server boot opens like a new deploy (same ritual as the
-      // maintenance hold above): the security evidence resets first, so the
-      // PDF starts afresh and old-deployed reports are never kept. Skipped
-      // for `vite build` (serving false) — builds must never wipe evidence.
-      try {
-        if (serving && secLog) {
-          const { resetSecurityEvidence } = await import("./security-log.mjs");
-          const removed = await resetSecurityEvidence(ROOT);
-          console.log(`security evidence reset for new local deploy (${removed.length} old file(s) cleared) — the PDF starts afresh; old-deployed reports are not kept.`);
-        }
-      } catch { /* a reset never breaks dev boot */ }
       try {
         if (serving && secLog && typeof secLog.setSetupTokenProvider === "function" && cms && typeof cms.getSetupTokenForSync === "function") {
           secLog.setSetupTokenProvider(() => cms.getSetupTokenForSync());
         }
-        if (serving && secLog && typeof secLog.writeLatestPdf === "function") {
-          await secLog.writeLatestPdf();
+        if (serving && secLog && typeof secLog.writeLatestPdf === "function" && cms && typeof cms.getSetupTokenForSync === "function") {
+          const liveToken = await cms.getSetupTokenForSync();
+          if (liveToken) await secLog.writeLatestPdf();
         }
       } catch { /* best-effort — the download door still serves live */ }
       try {

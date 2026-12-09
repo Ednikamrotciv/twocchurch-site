@@ -1,5 +1,5 @@
 import vm from "node:vm";
-import { readFile, writeFile, mkdir, stat, unlink } from "node:fs/promises";
+import { readFile, writeFile, mkdir, stat, unlink, rename } from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { recordSeen } from "./backup-data.mjs";
@@ -210,28 +210,36 @@ export async function createCmsHost(rootDir, opts) {
     }, 150);
   }
 
-  /* Immediate flush (setup-claim fix): claimSetup/setMainPassword success
-     must hit the disk BEFORE the posture board / PDF re-reads it. The
-     debounced saveSoon above (150ms) otherwise loses the race — the fresh
-     PDF regenerates from pre-claim bytes and still prints NOTICE. Same body,
-     no debounce; the pending timer (if any) simply rewrites identical bytes. */
-  async function flushStateNow() {
+  /* Auth changes must outlive the process (and the board/PDF refresh below
+     reads them from disk): flush the store + auth file NOW, not on the 150ms
+     debounce. A restart/exit before the timer would otherwise lose the new
+     password entirely — and the auto-regenerated PDF raced the debounce and
+     kept baking the stale NOTICE into the report. Best-effort; the debounced
+     saveSoon above still runs as usual (harmless duplicate). */
+  async function flushAuthNow() {
     try {
       await writeFile(statePath, state);
-    } catch (err) {
-      console.error("cms backend: could not save state:", err?.message || err);
-      return;
-    }
+      try {
+        await persistAuthFile();
+      } catch { /* the next save retries */ }
+    } catch { /* the debounced save retries */ }
+  }
+
+  /* Re-run the 7-area board after an auth change so THIS terminal narrates
+     the NOTICE -> SECURE transition at once. Previously the boot-time NOTICE
+     stayed on screen until the next restart (nothing ever re-printed it), so
+     a successful setup looked stuck. Fire-and-forget: never delays the RPC
+     answer. Runs only on serving hosts (follow), never in tests/bakes. */
+  function refreshAdminBoard() {
     try {
-      await persistAuthFile();
-    } catch { /* the next save retries */ }
-    try {
-      const sum = createHash("sha256").update(state).digest("hex").slice(0, 16);
-      await recordSeen(rootDir, sum);
-    } catch { /* fingerprinting never breaks a save */ }
-    try {
-      notePublished(rootDir);
-    } catch { /* auto-deploy never breaks a save */ }
+      if (!opts || !opts.follow) return;
+      import("./security-checks.mjs").then(({ runSecurityChecks }) => runSecurityChecks(rootDir)).then((rows) => {
+        try {
+          const admin = (rows || []).find((r) => r.area === "Admin login and password protection");
+          if (admin) console.log(`cms backend: admin login posture now: ${admin.status} — ${admin.detail}`);
+        } catch {}
+      }).catch(() => {});
+    } catch {}
   }
 
   const senders = new Map();
@@ -345,7 +353,14 @@ export async function createCmsHost(rootDir, opts) {
         prev = (await readFile(path.join(dataDir, "auth.json"), "utf8")).trim();
       } catch { /* first password change creates it */ }
       if (prev !== next) {
-        await writeFile(path.join(dataDir, "auth.json"), next + "\n");
+        /* Atomic write (tmp + rename): a crash mid-write must never leave a
+           torn data/auth.json behind — a truncated file fails JSON.parse and
+           the board would report NOTICE ("no office password") forever even
+           though the password works in memory. Readers only ever see the old
+           file or the new file, never half of one. */
+        const tmp = path.join(dataDir, "auth.json.tmp");
+        await writeFile(tmp, next + "\n");
+        await rename(tmp, path.join(dataDir, "auth.json"));
         return true;
       }
       return false;
@@ -614,13 +629,13 @@ export async function createCmsHost(rootDir, opts) {
       try {
         const done = JSON.parse(typeof out === "string" ? out : JSON.stringify(out === undefined ? { ok: true } : out));
         if (done && done.ok === true) {
-          /* Flush BEFORE emitRpc: the serve/vite onRpc hook regenerates the
-             security PDF (and re-prints the posture board) synchronously on
-             this hook — the disk must already hold the new hash or the fresh
-             board still reads NOTICE. */
-          try { await flushStateNow(); } catch { /* debounced save retries */ }
+          /* Flush BEFORE the token unlink + PDF regen below: the report
+             reader (and a fast restart/exit) must see the new password on
+             disk, not the pre-claim files. */
+          await flushAuthNow();
           console.log("cms backend: first-run setup claimed — office password set.");
           try { await unlink(setupTokenPath); } catch { /* already gone */ }
+          refreshAdminBoard();
         } else {
           const err = (done && done.err) || "error";
           if (err === "bad-token") console.log("cms backend: setup claim denied (bad-token) — the pasted code does not match the RENDER SETUP TOKEN printed above. Use THIS backend's /admin with the token from THIS terminal; a restart prints the same one.");
@@ -631,15 +646,21 @@ export async function createCmsHost(rootDir, opts) {
         }
       } catch { /* unparsable answer — keep the token, the office retries */ }
     }
-    const res = { status: 200, body: typeof out === "string" ? out : JSON.stringify(out === undefined ? { ok: true } : out) };
-    /* Dashboard password change: same race as first-run setup — flush before
-       the hooks re-read the disk. */
+    /* A dashboard password change is the same kind of auth event as a setup
+       claim: persist it to disk before anything reads the board (the PDF
+       regen in the http layers fires right after this returns), then narrate
+       the posture on this terminal too. */
     if (method === "setMainPassword") {
       try {
-        const done = JSON.parse(res.body);
-        if (done && done.ok === true) { try { await flushStateNow(); } catch { /* debounced save retries */ } }
-      } catch { /* unparsable answer — the debounced save still lands it */ }
+        const done = JSON.parse(typeof out === "string" ? out : JSON.stringify(out === undefined ? { ok: true } : out));
+        if (done && done.ok === true) {
+          await flushAuthNow();
+          console.log("cms backend: office password changed — new hash persisted (rides the next deploy by itself).");
+          refreshAdminBoard();
+        }
+      } catch { /* persistence retries on the next save */ }
     }
+    const res = { status: 200, body: typeof out === "string" ? out : JSON.stringify(out === undefined ? { ok: true } : out) };
     emitRpc(res.status, res.body);
     return res;
   }
@@ -671,7 +692,7 @@ export async function createCmsHost(rootDir, opts) {
      with it) — never in source (it also rests in data/.setup-token, which
      rides git like auth.json until claimed). Served ONLY through the
      needsSetup-gated /__setup-token sync door above — never in pages. */
-  return { openConn, closeConn, setConnNet, attachSender, detachSender, call, setupToken, getSetupTokenForSync, flushStateNow };
+  return { openConn, closeConn, setConnNet, attachSender, detachSender, call, setupToken, getSetupTokenForSync };
 }
 
 /* This folder's own update number (BUILD_NOTES in src/lib/hooks.ts) — the

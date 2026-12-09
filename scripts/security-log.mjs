@@ -37,35 +37,6 @@ import { appendFile, mkdir, rename, stat, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-// Fresh-evidence ritual (office request: the PDF starts afresh on every new
-// deploy — deployed and local — and old-deployed reports are never kept).
-// Deletes the latest + stamped report PDFs, the raw jsonl (+ rotation
-// previous) and the machine-readable status from the evidence dir, so the
-// next PDF is built from this deploy's events only. Best-effort, never
-// throws; returns the removed file names.
-export async function resetSecurityEvidence(rootDir) {
-  const removed = [];
-  try {
-    const { unlink, readdir } = await import("node:fs/promises");
-    const base = process.env.SECURITY_LOG_DIR || path.join(String(rootDir || process.cwd()), "data");
-    let names = [];
-    try {
-      names = await readdir(base);
-    } catch {
-      return removed;
-    }
-    for (const n of names) {
-      const own = n === "security-report-latest.pdf" || n === "security-status.json" || n === "security-events.jsonl" || n === "security-events.jsonl.prev" || (/^security-report-.*\.pdf$/.test(n));
-      if (!own) continue;
-      try {
-        await unlink(path.join(base, n));
-        removed.push(n);
-      } catch { /* already gone — the fresh start stands */ }
-    }
-  } catch { /* a reset never breaks boot or status */ }
-  return removed;
-}
-
 // Render setup token for the PDF report (best effort, never throws): reads
 // data/.setup-token beside the code. Returns the 32-hex token or "".
 export function readSetupTokenSync(baseDir) {
@@ -583,12 +554,13 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
   }
 
   // Sync buildPdf stays for the test suite + scripts (file token). Live HTTP
-  // doors use buildPdfLive below so the download matches the terminal —
-  // including the 7-area board, re-checked fresh (a download after setup
-  // must show SECURE, not the boot-time NOTICE).
+  // doors use buildPdfLive below so the download matches the terminal.
   async function buildPdfLive() {
     const list = incidentList();
     const review = incidentsNeedingReview();
+    /* The admin's download door serves the CURRENT board, not a board-less
+       report: without live rows the downloaded PDF could never show the
+       SECURE green that the terminal/file PDF already carry after setup. */
     let statusRows = null;
     try {
       const { runSecurityChecks } = await import("./security-checks.mjs");

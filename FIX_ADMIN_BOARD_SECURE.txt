@@ -1,0 +1,80 @@
+FIX: Admin board stuck on NOTICE after first-run setup (now turns SECURE green)
+===============================================================================
+
+SYMPTOM
+  Area 4 "Admin login and password protection" stayed
+  [NOTICE] ... no office password configured yet; the dashboard offers
+  first-run setup ...
+  even AFTER claiming setup in /admin with the one-time token + 8+ char
+  password. It should flip to [SECURE] green once the password exists.
+
+ROOT CAUSES (all three fixed below)
+  1. RACE — the auto-regenerated PDF read stale files. claimSetup only
+     scheduled the store/auth write on a 150ms debounce (saveSoon), while
+     the onRpc hook (vite-cms-backend.mjs / serve.mjs) regenerated
+     data/security-report-latest.pdf IMMEDIATELY via runSecurityChecks,
+     which reads data/cms-state.bin + data/auth.json from disk. The PDF
+     therefore baked the PRE-claim NOTICE into the report every time.
+     Worse: exiting the backend within ~150ms of claiming lost the new
+     password entirely (memory had it, disk did not).
+  2. STATIC TERMINAL — the 7-area board prints once at boot (predev +
+     backend boot line). Nothing ever re-printed it after a successful
+     claim/change, so the old NOTICE stayed on screen and looked stuck
+     even though the live server already reported needsSetup=false.
+  3. BOARD-LESS LIVE PDF — the signed-in admin download
+     GET /__security/report.pdf used buildPdfLive(), which passed
+     statusRows=null, so the downloaded report NEVER contained the board
+     at all (no SECURE green visible from the dashboard side).
+
+CHANGES
+  scripts/cms-local.mjs
+    - new flushAuthNow(): synchronously writes data/cms-state.bin +
+      data/auth.json on successful claimSetup AND setMainPassword,
+      BEFORE the token unlink / PDF regen / RPC return.
+    - new refreshAdminBoard(): fire-and-forget re-run of
+      runSecurityChecks(rootDir) after a successful auth change (serving
+      hosts only) that prints:
+        cms backend: admin login posture now: SECURE - ...
+      so the terminal narrates NOTICE -> SECURE at once.
+    - persistAuthFile(): atomic write (auth.json.tmp + rename) so a crash
+      can never leave a torn data/auth.json that fails JSON.parse and
+      pins the board on NOTICE forever.
+  scripts/security-log.mjs
+    - buildPdfLive() now includes live runSecurityChecks rows, so the
+      admin's downloaded PDF shows the CURRENT board (SECURE green).
+  scripts/vite-cms-backend.mjs + scripts/serve.mjs
+    - onRpc PDF regen now fires on successful setMainPassword too
+      (previously claimSetup only), so dashboard password changes also
+      refresh the report — post-flush, hence SECURE.
+  scripts/security-test.mjs
+    - new regression block: after a real claimSetup in a temp dir, asserts
+      data/auth.json holds the 64-hex hash AND runSecurityChecks(tempdir)
+      reports area 4 as SECURE. Fails on the old code (debounce race),
+      passes with the flush.
+
+VERIFY
+  npm run security:test
+    - must PASS, including the new "board area 4 is SECURE green" line.
+  Manual:
+    1. rm -rf data/auth.json data/cms-state.bin   (fresh copy; or new clone)
+    2. npm run dev
+       -> board shows NOTICE grey + terminal prints RENDER SETUP TOKEN.
+    3. Open /admin, choose first-run setup, paste token + 8+ char password.
+       -> terminal now prints:
+            cms backend: first-run setup claimed - office password set.
+            cms backend: admin login posture now: SECURE - ...
+       -> data/auth.json exists with {"mainHash":"<64hex>","pwgen":1}.
+    4. npm run security:status   (or restart dev)
+       -> area 4 is SECURE green. PDF carries the same board.
+    5. Admin download GET /__security/report.pdf?conn=<admin-conn>
+       -> PDF now contains the 7-area board with SECURE.
+
+NOTES (by design, unchanged)
+  - NOTICE grey BEFORE any password is intentional: "no password yet" is an
+    operational gap (low), never an attack (never red). Only the stuck
+    transition was a bug.
+  - Claim ONCE on the office copy; auto-push commits data/auth.json and the
+    next deploy carries the hash everywhere. A live-box-only claim lives on
+    ephemeral disk — repeat it on the office copy and push.
+  - No credential ever ships in source: ADMIN_HASH stays "" (RED ALERT if
+    ever filled); only the hash rides data/auth.json.

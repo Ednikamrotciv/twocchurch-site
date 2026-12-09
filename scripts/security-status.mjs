@@ -2,10 +2,7 @@
 // Prints the 7-area security posture table to the terminal on every
 // `npm run dev` (via the `predev` script — `dev` itself stays `vite`),
 // saves data/security-status.json, and refreshes data/security-report-latest.pdf
-// so the PDF carries the same board. As the predev hook it first clears the
-// old evidence (fresh PDF per deploy — old-deployed reports are never kept);
-// run directly as `npm run security:status` it only reports, never wipes.
-// Zero dependencies. Never fails the boot:
+// so the PDF carries the same board. Zero dependencies. Never fails the boot:
 // exits 0 even when checks find RED ALERTs (alerts are reported, not thrown).
 import { writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
@@ -59,18 +56,6 @@ export function printStatusTable(rows) {
 
 try {
   const ROOT = process.cwd();
-  // Fresh-deploy ritual for `npm run dev` (office request: the PDF starts
-  // afresh on every new deploy, local and deployed — old-deployed reports are
-  // never kept). This script is the `predev` hook, so a reset here fires
-  // exactly on dev boots, before the board prints and the PDF refreshes.
-  // A manual `npm run security:status` only reports — it never wipes.
-  try {
-    if (process.env.npm_lifecycle_event === "predev") {
-      const { resetSecurityEvidence } = await import("./security-log.mjs");
-      const removed = await resetSecurityEvidence(ROOT);
-      if (removed.length) console.log(`fresh deploy: cleared ${removed.length} old security file(s) — the PDF starts afresh.`);
-    }
-  } catch { /* a reset never breaks the status board */ }
   const rows = await runSecurityChecks(ROOT);
   printStatusTable(rows);
   // Machine-readable copy for the admin UI / PDF pipeline (best effort).
