@@ -7,7 +7,7 @@
 // Zero dependencies. Reads data/security-events.jsonl (best effort).
 import { readFile, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { buildPdfBuffer, classifyEvent, aggregateKey } from "./security-log.mjs";
+import { buildPdfBuffer, classifyEvent, aggregateKey, readSetupTokenSync } from "./security-log.mjs";
 
 const ROOT = process.cwd();
 const base = process.env.SECURITY_LOG_DIR || path.join(ROOT, "data");
@@ -116,7 +116,7 @@ for (const inc of list.slice(0, 50)) {
 }
 try {
   await mkdir(base, { recursive: true });
-  const buf = buildPdfBuffer(events.slice(-300), review.length, list.slice(-120), statusRows);
+  const buf = buildPdfBuffer(events.slice(-300), review.length, list.slice(-120), statusRows, readSetupTokenSync(ROOT));
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
   const p1 = path.join(base, `security-report-${stamp}.pdf`);
   const p2 = path.join(base, "security-report-latest.pdf");

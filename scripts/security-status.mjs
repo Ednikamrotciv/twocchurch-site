@@ -66,7 +66,7 @@ try {
   } catch {}
   // Refresh the PDF so it carries the same board (best effort — never blocks dev).
   try {
-    const { buildPdfBuffer } = await import("./security-log.mjs");
+    const { buildPdfBuffer, readSetupTokenSync } = await import("./security-log.mjs");
     const base = process.env.SECURITY_LOG_DIR || path.join(ROOT, "data");
     let events = [];
     try {
@@ -74,7 +74,7 @@ try {
       const raw = await readFile(path.join(base, "security-events.jsonl"), "utf8");
       events = String(raw).split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean).slice(-300);
     } catch {}
-    const buf = buildPdfBuffer(events, rows.filter((r) => r.status === "RED ALERT").length, null, rows);
+    const buf = buildPdfBuffer(events, rows.filter((r) => r.status === "RED ALERT").length, null, rows, readSetupTokenSync(ROOT));
     await mkdir(base, { recursive: true });
     await writeFile(path.join(base, "security-report-latest.pdf"), buf);
     console.log("PDF refreshed: data/security-report-latest.pdf (7-area board inside)");

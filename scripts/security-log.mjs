@@ -34,7 +34,20 @@
 //   Render the local disk is EPHEMERAL unless a persistent disk is mounted:
 //   getPersistence() reports this honestly and the boot line says what to do.
 import { appendFile, mkdir, rename, stat, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import path from "node:path";
+
+// Render setup token for the PDF report (best effort, never throws): reads
+// data/.setup-token beside the code. Returns the 32-hex token or "".
+export function readSetupTokenSync(baseDir) {
+  try {
+    const base = String(baseDir || process.cwd());
+    const raw = readFileSync(path.join(base, "data", ".setup-token"), "utf8");
+    const token = String(raw || "").trim().toLowerCase();
+    if (/^[0-9a-f]{32}$/.test(token)) return token;
+  } catch { /* no token on this copy (claimed, or Render waiting for the push) */ }
+  return "";
+}
 
 const LEVELS = { info: 0, low: 1, medium: 2, high: 3, critical: 4 };
 const COLORS = {
@@ -106,7 +119,7 @@ export function aggregateKey(e) {
 // statusRows (optional, 4th arg) prepends the 7-area posture board:
 // RED ALERT lines render in red, WARNING in dark orange, the rest in black.
 // Old 3-arg callers keep working — the board is simply skipped when absent.
-export function buildPdfBuffer(allEvents, breachCount, incidents, statusRows = null) {
+export function buildPdfBuffer(allEvents, breachCount, incidents, statusRows = null, setupToken = "") {
   const events = Array.isArray(allEvents) ? allEvents.slice(-300) : [];
   const list = Array.isArray(incidents) ? incidents.slice(-120) : null;
   const generated = new Date().toISOString();
@@ -128,6 +141,13 @@ export function buildPdfBuffer(allEvents, breachCount, incidents, statusRows = n
   }
   push(title);
   push(sub);
+  // Render setup token on the PDF (admin-only doors + local file, never baked):
+  // the live 32-hex code if first-run setup is still open, else its state.
+  try {
+    const token = String(setupToken || "").trim().toLowerCase();
+    if (/^[0-9a-f]{32}$/.test(token)) push(`RENDER SETUP TOKEN: ${token}`);
+    else push("RENDER SETUP TOKEN: none on this copy (already claimed, or Render waiting for the office push)");
+  } catch { /* token line never breaks the report */ }
   push("Counts are UNIQUE incidents (repeats from one source+endpoint inside 10 min count once).");
   push("A blocked request or a throttle is not a breach — only reviewed security-incidents may escalate.");
   push("");
@@ -404,7 +424,7 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
       const { runSecurityChecks } = await import("./security-checks.mjs");
       statusRows = await runSecurityChecks(base);
     } catch { statusRows = null; }
-    const buf = buildPdfBuffer(events.slice(-300), review.length, list.slice(-120), statusRows);
+    const buf = buildPdfBuffer(events.slice(-300), review.length, list.slice(-120), statusRows, readSetupTokenSync(base));
     try {
       await mkdir(dir, { recursive: true });
       const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
@@ -512,5 +532,5 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
     return () => clearInterval(h);
   }
 
-  return { log, getEvents, getIncidents, getPersistence, incidentsNeedingReview, writeLatestPdf, startLiveWatch, buildPdf: () => buildPdfBuffer(events.slice(-300), incidentsNeedingReview().length, incidentList().slice(-120)), _events: events };
+  return { log, getEvents, getIncidents, getPersistence, incidentsNeedingReview, writeLatestPdf, startLiveWatch, buildPdf: () => buildPdfBuffer(events.slice(-300), incidentsNeedingReview().length, incidentList().slice(-120), null, readSetupTokenSync(base)), _events: events };
 }

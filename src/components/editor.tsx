@@ -270,7 +270,7 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
       return;
     }
     if (setupPw.length < 8) {
-      setError("Choose a password of at least 8 characters — its hash rides the repo, so prefer a long one.");
+      setError("Choose a password of at least 8 characters.");
       return;
     }
     if (setupPw !== setupConfirm) {
@@ -454,10 +454,6 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
           <Icon name="lock" size={22} />
         </span>
         <h2>Sign in</h2>
-        <p className="muted">
-          Signing in lets you change the words, the photos and the details on the site itself — nothing you do is public until you
-          publish it.
-        </p>
         {needCode ? (
           useAnswer ? (
             <form onSubmit={submitSecondCode}>
@@ -587,14 +583,10 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
           />
         ) : setupMode === true ? (
           <>
-            <p className="muted">
-              One setup token for every copy — the terminal and the Render logs show the same code. Claim once; it carries everywhere by itself.
-            </p>
             <form onSubmit={submitSetup}>
               <Field
                 label="One-time setup token"
                 error={error}
-                hint="Printed by the backend on boot. It stays the same across restarts and burns the moment it is used."
               >
                 <Input
                   value={setupToken}
@@ -607,7 +599,6 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
               <Field
                 label="Create the office password"
                 error={undefined}
-                hint="At least 8 characters — its hash rides the repo, so prefer a long one."
               >
                 <Input
                   type="password"
@@ -4075,7 +4066,7 @@ function ChangePassword() {
       return;
     }
     if (newPw.length < 8) {
-      setError("Choose a password of at least 8 characters — its hash rides the repo, so prefer a long one.");
+      setError("Choose a password of at least 8 characters.");
       return;
     }
     if (newPw !== confirmPw) {
@@ -4105,7 +4096,7 @@ function ChangePassword() {
         : res.error === "offline"
         ? "The content server is not reachable — please try again when it is back."
         : res.error === "bad-password"
-        ? "Choose a password of at least 8 characters — its hash rides the repo."
+        ? "Choose a password of at least 8 characters."
         : "Could not change it — please try again."
     );
   };
@@ -4144,7 +4135,7 @@ function ChangePassword() {
               maxLength={140}
             />
           </Field>
-          <Field label="New password" error={undefined} hint="At least 8 characters — its hash rides the repo, so prefer a long one. It works on every device from the moment you save it.">
+          <Field label="New password" error={undefined} hint="It works on every device from the moment you save it.">
             <Input
               type="password"
               autoComplete="new-password"
