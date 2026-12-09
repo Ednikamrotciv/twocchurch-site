@@ -173,7 +173,8 @@ A Render Web Service works as the always-on backend:
   only, never the roster.
 - **The office password needs no disk and no settings — and no default ships:**
   on a fresh deploy with no password configured anywhere, the backend prints
-  a one-time setup token to the Render logs and `/admin` offers first-run
+  a one-time setup token to the Render logs — the same token as the office terminal —
+  and `/admin` offers first-run
   setup instead of a login: paste the token once, set a password of 8+
   characters, and it works everywhere from the next deploy. Do it **once from
   the office copy** (the dashboard change hashes server-side, persists to

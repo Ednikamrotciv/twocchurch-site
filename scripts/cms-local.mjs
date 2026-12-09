@@ -301,12 +301,15 @@ export async function createCmsHost(rootDir, opts) {
   // The plaintext never appears anywhere; only the hash rides the env.
   // Normal runs (and laptops) ignore this entirely.
   // First-run setup token (no shipped credential anymore): minted once, then
-  // STABLE across restarts until claimed — kept in git-ignored
-  // data/.setup-token (never committed, never served), so a Render sleep or
-  // an office reboot never invalidates the token sitting in older logs. The
-  // server burns it on first successful claim (file deleted below); the
-  // office types it into the dashboard setup screen once (see the boot
-  // banner). Anyone reading the repo learns nothing — the file never rides git.
+  // STABLE across restarts AND shared by every copy until claimed — kept in
+  // data/.setup-token, which rides git like auth.json (never in source, never
+  // served): the first push carries it out, so the terminal token and the
+  // Render token are one and the same. A sleep or reboot never invalidates
+  // the token sitting in older logs. The server burns it on first successful
+  // claim (file deleted below, deletion pushed out); the office types it into
+  // the dashboard setup screen once (see the boot banner). Claim ONCE on one
+  // copy — a second copy's claim with another password would fight the first
+  // until the next deploy carries one hash.
   const setupTokenPath = path.join(dataDir, ".setup-token");
   let setupToken = "";
   try {
@@ -345,9 +348,10 @@ export async function createCmsHost(rootDir, opts) {
   /* First-run setup banner (no password configured anywhere yet): the office
      types this token into the dashboard setup screen once, with a new
      password — then it burns and never prints again. Printed only here
-     (laptop terminal / Render logs — both private to the office), kept only
-     in git-ignored data/.setup-token until claimed, never served, never
-     committed. The token survives restarts, so any boot's log line works. */
+     (laptop terminal / Render logs — both private to the office); the file
+     data/.setup-token rides git like auth.json until claimed, so the terminal
+     token IS the Render token — one token for every copy. Never served,
+     never in source. */
   try {
     const st = selfObj.rpc && selfObj.rpc.setupStatus
       ? JSON.parse(selfObj.rpc.setupStatus({ conn: { id: "boot-setup-check", net: ["local", 0, 0] } }, ""))
@@ -356,6 +360,13 @@ export async function createCmsHost(rootDir, opts) {
       console.log("cms backend: NO OFFICE PASSWORD YET — first-run setup needed (no default password ships).");
       console.log(`cms backend: open /admin on this copy, choose first-run setup, and enter this one-time token: ${setupToken}`);
       console.log("cms backend: then set a password of 8+ characters. It carries to every deploy by itself — set it ONCE here, never on two copies.");
+      /* One token for every copy: serving processes push this boot's token
+         file out on the normal lane, so Render boots with this same token
+         instead of minting its own. One-shot builds/bakes (no follow flag)
+         schedule nothing — a stray timer here once held a build open. */
+      if (opts && opts.follow) {
+        try { notePublished(rootDir); } catch { /* serving never waits on git */ }
+      }
     } else if (st && st.ok && !st.needsSetup) {
       /* A password exists (setup claimed, or a dashboard change landed):
          the stable token is dead weight — drop it so no old log line can
@@ -507,8 +518,8 @@ export async function createCmsHost(rootDir, opts) {
   }
 
   /* setupToken rides the return for tests (security-test.mjs claims setup
-     with it) — never served over HTTP, never committed (it also rests in
-     git-ignored data/.setup-token until claimed). */
+     with it) — never served over HTTP, never in source (it also rests in
+     data/.setup-token, which rides git like auth.json until claimed). */
   return { openConn, closeConn, setConnNet, attachSender, detachSender, call, setupToken };
 }
 

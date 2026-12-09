@@ -15,8 +15,8 @@
    setup token the backend printed to its own terminal/log plus a new password
    (8+ characters — its hash rides the repo inside data/auth.json, so prefer
    a long one: short passwords fall easier to offline brute force). The token
-   is minted once and stable across restarts until claimed (git-ignored file,
-   never committed), and burns on first use; whoever holds the host console (or the
+   is minted once and shared by every copy until claimed (rides git with the
+   deploy like auth.json), and burns on first use; whoever holds the host console (or the
    Render logs) is the office. Claim it once on the office computer — the next
    auto-push + rebuild carries the password to every other copy by itself.
 
@@ -154,9 +154,10 @@ try {
 }
 /* Effective main-password hash: setup/dashboard hash wins, then the host env.
    Empty when no password is configured anywhere — no shipped fallback. */
-/* First-run setup token: minted once by the host and stable across restarts
-   (git-ignored data/.setup-token until claimed — see cms-local.mjs), ridden
-   in ahead of this source — it never touches git or any answer. The ONLY
+/* First-run setup token: minted once by the host, stable across restarts AND
+   shared by every copy (data/.setup-token until claimed — one token for the
+   terminal and Render alike, see cms-local.mjs), ridden in ahead of this
+   source — it never touches source or any answer. The ONLY
    way to create the first office password (see
    claimSetup): whoever reads the host's own terminal/log (the office) types it
    into the dashboard once, and it burns on first use. */

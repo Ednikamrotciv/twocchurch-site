@@ -370,8 +370,8 @@ export async function runSecurityChecks(rootDir) {
           "claim setup once from the office copy (or set ADMIN_HASH_OVERRIDE privately); the password then rides every deploy by itself."));
       } else {
         out.push(row(AREAS[3], "NOTICE", "low", false,
-          `server-side hash sign-in ${hasTotp ? "+ 2FA" : "(no 2FA found)"} ${hasConnLimit ? "+ per-connection/network throttles" : ""} — no office password configured yet; the dashboard offers first-run setup (one-time token printed above), no public credential exists`,
-          "type the printed token plus an 8+ character password into /admin once; nothing to rotate, nothing public to brute-force."));
+          `server-side hash sign-in ${hasTotp ? "+ 2FA" : "(no 2FA found)"} ${hasConnLimit ? "+ per-connection/network throttles" : ""} — no office password configured yet; the dashboard offers first-run setup (one-time token printed above — the same token rides the repo until claimed, so claim it promptly; whoever claims first owns the admin)`,
+          "type the printed token plus an 8+ character password into /admin once, on the office copy; nothing to rotate."));
       }
     } else {
       out.push(row(AREAS[3], "SECURE", "low", false,

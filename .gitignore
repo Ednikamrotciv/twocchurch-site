@@ -30,7 +30,6 @@ data/security-report-*.pdf
 # defensively (gitignore alone cannot untrack files committed in the past).
 data/cms-state.bin
 data/cms-version.txt
-data/.setup-token
 
 # data/auth.json DOES ride git on purpose: the setup/dashboard-chosen office
 # password hash + its generation, written automatically on every setup and

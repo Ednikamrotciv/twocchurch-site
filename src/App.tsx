@@ -10,6 +10,8 @@ import {
 } from "./components/layout";
 import { Toaster } from "./components/ui";
 import { SafeFrame } from "./components/SafeFrame";
+const SafeFrameCompat =
+  SafeFrame as unknown as React.ComponentType<React.PropsWithChildren>;
 import {
   startCms,
   useCmsVersion,
@@ -52,7 +54,6 @@ const Admin = React.lazy(
     import("./pages/Admin").then((m) => ({ default: m.Admin })),
   ),
 );
-const SafeFrameCompat = SafeFrame as unknown as React.ComponentType<any>;
 
 /* Explicit local preview only (?maintenance=1): the office's way to see the
    notice on demand. Visitors on a fresh deploy see it until Publish clears it. */

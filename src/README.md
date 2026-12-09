@@ -1132,7 +1132,8 @@ inside Node (`npm run dev` via `scripts/vite-cms-backend.mjs`, production via `n
 - **First run is setup, not login:** with no password configured anywhere
   (fresh copy, empty store, no auth file, no env override), the sign-in card
   offers first-run setup instead. The backend prints a one-time token to its
-  own terminal on boot (or the Render logs on a deploy); the office pastes it
+  own terminal on boot (or the Render logs on a deploy) — the same token on
+  every copy; the office pastes it
   into `/admin` once, chooses a password of **at least 8 characters**, and
   the token burns. Set it **once on the office computer** — the auto-push +
   rebuild carries it to every other copy by itself. (Headless alternative:

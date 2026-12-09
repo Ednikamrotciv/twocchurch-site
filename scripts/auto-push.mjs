@@ -129,10 +129,12 @@ async function pushOnce(rootDir) {
        next deploy boots from, so setups and password changes need no manual
        step. No credential ships in source — ADMIN_HASH stays empty; the auth
        file's hash is readable by repo readers — prefer a long one (8+ floor).
-       data/.setup-token (stable setup token until claimed) is unstaged below
-       with the state bin — it never rides git either. */
+       data/.setup-token (the shared setup token until claimed) rides on
+       purpose like auth.json: the first push carries it to every copy, so the
+       terminal token and the Render token are one and the same. It burns on
+       first claim and its deletion rides out the same way. */
     try {
-      await run("git", ["rm", "--cached", "--quiet", "--", "data/cms-state.bin", "data/cms-version.txt", "data/.setup-token"], rootDir);
+      await run("git", ["rm", "--cached", "--quiet", "--", "data/cms-state.bin", "data/cms-version.txt"], rootDir);
     } catch { /* never committed, or already clean — the push rides as usual */ }
     /* No file may sink the words (a video over GitHub's 100 MB refusal fails
        the whole push): unstage oversize staged files — they stay on the

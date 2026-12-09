@@ -587,6 +587,9 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
           />
         ) : setupMode === true ? (
           <>
+            <p className="muted">
+              One setup token for every copy — the terminal and the Render logs show the same code. Claim once; it carries everywhere by itself.
+            </p>
             <form onSubmit={submitSetup}>
               <Field
                 label="One-time setup token"

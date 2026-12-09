@@ -98,7 +98,7 @@ address the proxy actually saw — the first entry is attacker-controlled).
   two-factor live in `data/cms-state.bin` and survive every deploy; clean
   deploys clear words only, never the roster.
 - No credential ships in the source: `ADMIN_HASH` stays empty, so a fresh copy
-  refuses main-password sign-in until first-run setup (one-time console token
+  refuses main-password sign-in until first-run setup (one shared setup token
   + 8+ character password, claimed once on the office copy). The office
   password is set/rotated with no manual step: the backend hashes the new
   password, saves the hash to the store, and persists `data/auth.json`
