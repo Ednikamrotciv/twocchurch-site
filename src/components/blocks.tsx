@@ -67,14 +67,15 @@ import { SCRIPTURES, TESTIMONY_CATEGORIES, type ChurchEvent } from "../data/cont
 import { Badge, Btn, Card, Icon, IconBtn, Modal, Notice, Reveal, Stat, TagList, Eyebrow, Field, Input, Monogram, ShareRow } from "./ui";
 import type { Testimony } from "../lib/store";
 
-/* Sound-on rule (always audible, unmute once and for all): the live opens
-   audible and stays audible. ONE real user gesture (tap/click/key) unlocks a
-   browser-blocked audible autoplay; after that no window listeners remain, so
-   an intentional pause stays paused. Pause -> Play always resumes WITH sound
-   via the YT PLAYING handler (iframe-internal taps never reach window) and
-   the <video> onPlay path — never via repeated gestures. Hover/mousemove/
-   scroll/wheel are NOT gestures and never unmute or resume. */
-const UNLOCK_GESTURES = ["pointerdown", "touchstart", "click", "keydown"] as const;
+/* Sound rule (gestures unmute, never pause/play): the live opens immediately —
+   audible when the browser allows it, muted-motion when it does not — and any
+   gesture anywhere on the page (click, tap, touch, hover, key) unmutes it.
+   Gestures NEVER call play or pause: an intentional pause stays paused, and
+   playback is started only by the initial autoplay or an explicit press. After
+   the first unlock the listeners detach for good and the unlock is remembered.
+   Pause -> Play always resumes WITH sound via the YT PLAYING handler below
+   (iframe-internal taps never reach window) and the <video> onPlay path. */
+const UNLOCK_GESTURES = ["pointerdown", "touchstart", "click", "keydown", "mouseover"] as const;
 const GESTURE_NOW = UNLOCK_GESTURES;
 const GESTURE_SOON: readonly string[] = [];
 const SOUND_UNLOCK_KEY = "wom.soundUnlocked";
@@ -331,7 +332,9 @@ export function VideoPlayer({
   /* Dead-video net (note 333, hardened note 413): a removed or private video must never sit on
      the black "unavailable" frame — the player says so and offers the
      platform link instead. Channel follows and files cannot be asked, so
-     only bare YouTube ids are verified. Autoplay never opens an unverified id. */
+     only bare YouTube ids are verified. Autoplay never opens an unverified id
+     blind: live mounts cover-guarded at once (opaque still until PLAYING) and
+     verifies behind the frame, swapping a proven-dead id to the fallback. */
   const ytId = source?.platform === "facebook" || source?.platform === "upload" ? "" : parseYoutubeId(source?.youtubeId || "");
   const followId = live && source?.platform !== "facebook" && source?.platform !== "upload" ? String(source?.youtubeChannelId || "") : "";
   /* FIX: sourceKey hoisted above first use (was TDZ crash: deps referenced it before declaration). */
@@ -345,12 +348,16 @@ export function VideoPlayer({
   const [forceKey, setForceKey] = useState(0);
   const [playing, setPlaying] = useState(() => {
     if (!autoPlay) return false;
-    /* Live never opens blind: the frame mounts only after the id verifies —
-      so YouTube's own "unavailable" text can never flash on screen. The
-      thumbnail stays up until the check below confirms, then the player
-      opens with sound. A truly dead id falls to the fallback instead. */
+    /* Live opens at once (immediate-play fix): the frame used to wait behind
+       a verify round-trip (oEmbed/noembed, up to 6s) plus the API load before
+       mounting — the screen sat on the waiting clock through a live that was
+       already on air. Now the player mounts immediately unless the id is
+       already known dead; the opaque cover above stays until PLAYING proves
+       the frame, and the verify-behind effect below still swaps a dead id to
+       the fallback — so a dead video can never flash its black frame. */
     if (live) {
-      return false;
+      if (ytId && peekVerified(ytId) === false) return false;
+      return true;
     }
     /* Livestream screen: play the broadcast by itself WITH SOUND — a verified
        id, an unverified-but-not-dead id, or the live channel follow all open
@@ -475,12 +482,13 @@ export function VideoPlayer({
   const retry = () => {
     repair();
   };
-  /* Sound-on, unmute-once: one real gesture unlocks a blocked audible autoplay
-     (unMute + volume 100 + play). After it fires the listeners detach for good
-     and the unlock is remembered — later gestures never force-play, so pause
-     stays paused. Every pause -> play resumes WITH sound via the YT PLAYING
-     handler below (iframe taps never reach window) and the file-video onPlay
-     path. Hover / mousemove / scroll never trigger anything. */
+  /* Gesture unlock (unmute only, never pause/play): any gesture anywhere on
+     the page unmutes (unMute + volume 100). It NEVER calls play or pause —
+     an intentional pause stays paused; the muted-motion fallback below keeps
+     the picture moving until the gesture lands. After it fires the listeners
+     detach for good and the unlock is remembered. Every pause -> play resumes
+     WITH sound via the YT PLAYING handler below (iframe taps never reach
+     window) and the file-video onPlay path. */
   const plainFrameRef = useRef<HTMLIFrameElement | null>(null);
   const fileVideoRef = useRef<HTMLVideoElement | null>(null);
   const unlockedRef = useRef(false);
@@ -523,24 +531,9 @@ export function VideoPlayer({
     unlockedRef.current = true;
     try { markSoundUnlocked(); } catch {}
     try { forceAudible(); } catch {}
-    /* This first gesture alone may press play (to release blocked autoplay).
-       Nothing after it ever calls play — pause stays paused. */
-    try {
-      const p = playerRef.current;
-      if (p && typeof p.getPlayerState === "function") {
-        const st = Number(p.getPlayerState());
-        if (st !== 1 && st !== 3) {
-          try { if (typeof p.playVideo === "function") p.playVideo(); } catch {}
-        }
-      } else if (p && typeof p.playVideo === "function" && (live || autoPlay)) {
-        try { p.playVideo(); } catch {}
-      } else {
-        try {
-          const v = fileVideoRef.current;
-          if (v && v.paused && (live || autoPlay)) { try { const r = v.play() as any; if (r && typeof r.catch === "function") r.catch(() => {}); } catch {} }
-        } catch {}
-      }
-    } catch {}
+    /* Unmute only — never play, never pause. Playback is started by the
+       initial autoplay (audible, else muted-motion) or an explicit press;
+       gestures only restore the sound, so they can never disturb pause. */
     try { onPlay?.(); } catch {}
     detachUnlock();
   }
@@ -600,6 +593,31 @@ export function VideoPlayer({
     if (!dead) setFileIdx(0);
   }, [dead]);
   const playableFile = fileAddrs[Math.min(fileIdx, fileAddrs.length - 1)] || "";
+  /* File-video immediate start: audible when allowed, muted-motion when the
+     browser blocks it — the picture moves at once either way, and the first
+     gesture anywhere unmutes (gestures never pause or play). Never throws. */
+  useEffect(() => {
+    if (!live || !autoPlay || !file || dead) return;
+    const v = fileVideoRef.current;
+    if (!v) return;
+    try {
+      if (soundWasUnlocked() || unlockedRef.current) {
+        try { v.muted = false; } catch {}
+        try { (v as any).volume = 1; } catch {}
+      }
+      const r = (v.play ? v.play() : null) as any;
+      if (r && typeof r.catch === "function") {
+        r.catch(() => {
+          try { v.muted = true; } catch {}
+          try {
+            const r2 = (v.play ? v.play() : null) as any;
+            if (r2 && typeof r2.catch === "function") r2.catch(() => {});
+          } catch {}
+        });
+      }
+    } catch {}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live, autoPlay, file, dead, playableFile]);
   /* File-video path shares the one-time unlock above (no second gesture net).
      Pause -> play resumes with sound via the <video> onPlay below. This effect
      only carries the remembered unlock across remounts. Deps avoid file/addrs
@@ -821,8 +839,10 @@ export function VideoPlayer({
 
   /* The stream can start while the visitor is already sitting on the page, so
      the player has to be able to open by itself after the first render.
-     Note 413: autoplay verifies first — an unverified id waits (poster +
-     "Checking…") and a dead id falls to the fallback instead of the black frame. */
+     Note 413 (immediate-play fix): live autoplay opens the frame at once
+     (unless the id is already known dead) and verifies behind it — an
+     unverified id no longer waits on the poster, a dead id still falls to
+     the fallback instead of the black frame. */
   useEffect(() => {
     if (!autoPlay) return;
     if (!ytId) {
@@ -1012,6 +1032,10 @@ export function VideoPlayer({
        hung (blocked API, stalled load) — show the fallback with its arrow
        instead of a silent black box. Normal loads settle far sooner. */
     let settled = false;
+    /* Set when the blocked net below fired: the API may load after it (slow
+       script), and then onReady must start muted-motion itself instead of an
+       audible attempt that blocks again with no timer left to catch it. */
+    let mutedFallback = false;
     const fail = (why: string, code?: number) => {
       if (settled || cancelled) return;
       settled = true;
@@ -1019,12 +1043,13 @@ export function VideoPlayer({
       try { setDead(true); } catch {}
     };
     const watchdog = window.setTimeout(() => fail("watchdog"), 12_000);
-    /* Autoplay-blocked net: a fresh visit has no gesture,
-       so the browser may refuse the audible autoplay — the player then sits
-       cued/unstarted instead of playing. After 2.5s still unsettled, peek: a
-       non-playing, non-error player means blocked. PLAYING/settled/error all
-       clear it. The first gesture anywhere auto-resumes with sound (effect
-       above) — no pill, never muted. */
+    /* Autoplay-blocked net: a fresh visit has no gesture, so the browser may
+       refuse the audible autoplay — the player then sits cued/unstarted
+       instead of playing. After 2.5s still unsettled, peek: a non-playing,
+       non-error player means blocked, so the picture starts muted-motion at
+       once (muted autoplay is always allowed) and the first gesture anywhere
+       unmutes it — gestures never pause or play, only restore sound.
+       PLAYING/settled/error all clear this. */
     const blockedTimer = window.setTimeout(() => {
       if (settled || cancelled) return;
       try {
@@ -1032,7 +1057,12 @@ export function VideoPlayer({
         const st = p && typeof p.getPlayerState === "function" ? Number(p.getPlayerState()) : -99;
         /* 1 = playing (would have settled), 0 = ended. Anything else with no
            error is the browser holding the frame for a gesture. */
-        if (st !== 0) { try { setBlocked(true); } catch {} }
+        if (st !== 0) {
+          mutedFallback = true;
+          try { if (p && typeof p.mute === "function") p.mute(); } catch {}
+          try { if (p && typeof p.playVideo === "function") p.playVideo(); } catch {}
+          try { setBlocked(true); } catch {}
+        }
       } catch {}
     }, 2500);
     loadYtPlayerApi()
@@ -1049,40 +1079,66 @@ export function VideoPlayer({
               onReady: (e: any) => {
                 /* Ready is not healthy — an unavailable video also becomes
                    ready before it errors — so the cover stays until PLAYING.
-                   Always sound on: unmute at full volume the moment the API
-                   hands us the player. */
-                try { try { e?.target?.unMute?.(); } catch {} try { e?.target?.setVolume?.(100); } catch {} } catch {}
+                   Audible attempt first (unmute at full volume the moment the
+                   API hands us the player); the blocked net below falls back
+                   to muted-motion when the browser refuses — and when the net
+                   already fired before this late player loaded, muted-motion
+                   starts here instead of a doomed second audible attempt. */
+                if (mutedFallback) {
+                  try { e?.target?.mute?.(); } catch {}
+                  try { e?.target?.playVideo?.(); } catch {}
+                } else {
+                  try { try { e?.target?.unMute?.(); } catch {} try { e?.target?.setVolume?.(100); } catch {} } catch {}
+                }
                 try {
                   const st = Number(e && e.target && typeof e.target.getPlayerState === "function" ? e.target.getPlayerState() : -99);
                   if (st === 1) {
                     settled = true;
                     try { window.clearTimeout(watchdog); } catch {}
                     try { window.clearTimeout(blockedTimer); } catch {}
+                    let wasMuted = false;
+                    try { wasMuted = typeof e?.target?.isMuted === "function" ? !!e.target.isMuted() : false; } catch {}
                     try { setFrameConfirmed(true); } catch {}
-                    try { setBlocked(false); } catch {}
-                    try { e?.target?.unMute?.(); } catch {}
-                    try { e?.target?.setVolume?.(100); } catch {}
-                    try { markSoundUnlocked(); } catch {}
+                    if (!wasMuted) {
+                      try { setBlocked(false); } catch {}
+                      try { e?.target?.unMute?.(); } catch {}
+                      try { e?.target?.setVolume?.(100); } catch {}
+                      try { markSoundUnlocked(); } catch {}
+                      try { unlockedRef.current = true; } catch {}
+                      try { detachUnlock(); } catch {}
+                    }
                   }
                 } catch {}
               },
               onStateChange: (e: any) => {
                 /* PLAYING (1) is the only proof the video is really there:
-                   the cover lifts on this and nothing else. Pause -> Play
-                   always resumes WITH sound here — including taps on the play
-                   button INSIDE the iframe, which never reach window listeners —
-                   so no gesture is ever needed after the first unlock. Never
-                   calls play (only unmutes). */
+                   the cover lifts on this and nothing else — muted-motion
+                   counts as motion, so the picture shows at once. Sound is
+                   restored only when audible: a PLAYING that arrived muted
+                   keeps the tap target and the gesture listeners (no fake
+                   unlock, no detach), and the next gesture unmutes it.
+                   Pause -> Play resumes WITH sound here — including taps on
+                   the play button INSIDE the iframe, which never reach window
+                   listeners. Never calls play (only unmutes). */
                 try {
                   if (Number(e && (e as any).data) === 1) {
                     settled = true;
                     try { window.clearTimeout(watchdog); } catch {}
                     try { window.clearTimeout(blockedTimer); } catch {}
-                    try { setFrameConfirmed(true); } catch {}
-                    try { setBlocked(false); } catch {}
+                    let wasMuted = false;
+                    try {
+                      const t = (e?.target as any);
+                      wasMuted = typeof t?.isMuted === "function" ? !!t.isMuted() : false;
+                    } catch {}
                     try { (e?.target as any)?.unMute?.(); } catch {}
                     try { (e?.target as any)?.setVolume?.(100); } catch {}
-                    try { markSoundUnlocked(); } catch {}
+                    try { setFrameConfirmed(true); } catch {}
+                    if (!wasMuted) {
+                      try { setBlocked(false); } catch {}
+                      try { markSoundUnlocked(); } catch {}
+                      try { unlockedRef.current = true; } catch {}
+                      try { detachUnlock(); } catch {}
+                    }
                   }
                 } catch {}
               },
@@ -1304,7 +1360,7 @@ export function VideoPlayer({
           preload="metadata"
           muted={false}
           autoPlay={!!autoPlay}
-          onPlay={(e) => { try { const v = e.currentTarget as HTMLVideoElement; v.muted = false; try { v.volume = 1; } catch {} } catch {} try { markSoundUnlocked(); } catch {} try { onPlay?.(); } catch {} }}
+          onPlay={(e) => { try { const v = e.currentTarget as HTMLVideoElement; if (soundWasUnlocked() || unlockedRef.current) { try { v.muted = false; } catch {} try { v.volume = 1; } catch {} try { markSoundUnlocked(); } catch {} } } catch {} try { onPlay?.(); } catch {} }}
           onError={() => {
             if (fileIdx + 1 >= fileAddrs.length) {
               try {
@@ -1441,9 +1497,21 @@ export function VideoPlayer({
               <span className="player__cover-spin" />
             </span>
           ) : null}
-          {/* No pill: while the browser holds the audible open for want of a
-              gesture, the first gesture anywhere — hover, click, tap, touch,
-              key, scroll — auto-resumes WITH sound (effect above). Nothing renders here. */}
+          {/* Blocked-autoplay pill (immediate-play fix): the browser may hold
+              the audible open for want of a gesture — one tap hands it the
+              gesture so the live opens WITH sound. The `.player__unmute`
+              style waited for this; nothing rendered it, so the screen spun
+              forever with no tap target. Hidden once playback is proven or
+              the fallback takes over. */}
+          {blocked && playing && !dead && !frameConfirmed ? (
+            <button
+              type="button"
+              className="player__unmute"
+              onClick={() => { try { unlockSoundOnce(); } catch {} }}
+            >
+              <Icon name="play" size={16} /> Tap for sound
+            </button>
+          ) : null}
           {/* The frame itself never reports a failure (note 344): a video
               YouTube refuses to embed, blocks in this country, or takes down
               mid-play swaps to the grey-arrow fallback above via the

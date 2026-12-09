@@ -52,11 +52,13 @@ export function WatchLive() {
   const air = useLiveStream(true, false, true);
   const justNow = !!info && (onAir(info) || info.msUntil < 45 * 60 * 1000);
   /* Instant-open warm-up: the page is open because someone came to watch, so
-     pre-connect to the stream doors at once (player assets included) — the
-     autoplay iframe opens with no DNS/TLS wait. */
+     pre-connect to the stream doors on mount (player assets included) — the
+     autoplay iframe opens with no DNS/TLS wait. Mount-once (was re-run on
+     every answer + clock change, pointlessly re-querying the head each time
+     the on-air state moved — exactly when speed matters most). */
   useEffect(() => {
     try {
-      for (const href of ["https://www.youtube.com", "https://s.ytimg.com", "https://i.ytimg.com", "https://noembed.com"]) {
+      for (const href of ["https://www.youtube.com", "https://www.youtube-nocookie.com", "https://s.ytimg.com", "https://i.ytimg.com", "https://noembed.com"]) {
         if (document.querySelector('link[rel="preconnect"][href="' + href + '"]')) continue;
         const l = document.createElement("link");
         l.rel = "preconnect";
@@ -64,8 +66,17 @@ export function WatchLive() {
         l.crossOrigin = "anonymous";
         document.head.appendChild(l);
       }
+      /* The pinned player boots the IFrame API on mount — fetch it here too,
+         so the script is already on its way before the player asks for it. */
+      if (!document.querySelector('script[src="https://www.youtube.com/iframe_api"]')) {
+        const s = document.createElement("script");
+        s.src = "https://www.youtube.com/iframe_api";
+        s.async = true;
+        document.head.appendChild(s);
+      }
     } catch {}
-  }, [justNow, air.state]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   /* Instant-live repair (no reload ever): the tab waking, or the network
      returning, re-asks at once — a YouTube start shows in seconds and the
      waiting clock vanishes with it. Stays on site. */
@@ -532,6 +543,25 @@ export function WatchLive() {
      waits on the ticking clock (never the ended screen: something IS live),
      naming the gathering. The shut latch still closes first. */
   const waitingForClick = !shutNow && !stopHold && !LIVE.isLive && !guestLive && !fbLive && airForTarget.state === "live";
+  /* First answer still in flight (paint-instant rule): while the check has
+     never settled this visit (no live/off answer yet) and the read says
+     unknown/unset, the screen paints the waiting clock — never the ended
+     "nobody broadcasting" card. Otherwise a fresh visitor joining mid-service
+     flashes the ended screen until the urgent check lands, and an offline
+     visitor is told nobody is live when nothing could confirm it. Once ANY
+     definitive answer lands (live or off), this never fires again — a truly
+     quiet channel still settles on the ended screen with its recents. The
+     shut latch and a published Stop still close first (note 388/414). */
+  const settledRef = useRef(false);
+  useEffect(() => {
+    if (airForTarget.state === "live" || airForTarget.state === "off") settledRef.current = true;
+  }, [airForTarget.state]);
+  const firstCheckPending =
+    !settledRef.current &&
+    air.checking &&
+    (airForTarget.state === "unknown" || airForTarget.state === "unset") &&
+    !shutNow &&
+    !stopHold;
   /* What the badges show (note 386): the detected stream itself lights
      LIVE even before the office switch paints — never the bare service
      clock, never another channel while shut, and a Stop still holds it off. */
@@ -748,6 +778,11 @@ export function WatchLive() {
                   autoPlay
                   reloadSignal={reloadSignal}
                 />
+              ) : firstCheckPending ? (
+                /* First answer still in flight: the waiting clock over the last
+                   still — never the ended card. The urgent check lands in
+                   seconds and either opens the player or settles here. */
+                <LiveWaiting cover={cover} />
               ) : !onAirNow && !waitingForClick ? (
                 /* Nobody is broadcasting: the screen says so, and promises what
                    happens next — over the last stream's own still, dimmed. The

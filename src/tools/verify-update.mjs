@@ -50,6 +50,7 @@ const FILES = [
   ["src/lib/pageMap.ts", "ts"],
   ["src/components/layout.tsx", "tsx"],
   ["src/components/blocks.tsx", "tsx"],
+  ["src/components/PinnedPlayer.tsx", "tsx"],
   ["src/components/SafeFrame.tsx", "tsx"],
   ["src/lib/store.ts", "ts"],
   ["src/pages/Home.tsx", "tsx"],
@@ -2135,7 +2136,9 @@ export async function runAll(fs) {
   ok("delete always clears", has(adminGGG, "forceClearSection(edit.sectionId)"), "Delete must clear even a generic change");
   ok("one recent services only", !has(watchGGG, "const endedThumbs") && !has(watchGGG, "live-ended__thumbs"), "the ended screen must not duplicate #recent-services");
   ok("livestream verified only", has(watchGGG, "idVerdict === true") && has(watchGGG, "verifiedFallbackId") && has(watchGGG, "checkingLiveId"), "unknown ids wait, dead never autoplays into unavailable");
-  ok("player verifies autoplay", has(blocksGGG, "Autoplay never opens an unverified id"), "the frame must never open unverified");
+  ok("player verifies autoplay", has(blocksGGG, "Autoplay never opens an unverified id") && has(blocksGGG, "player__unmute") && has(blocksGGG, "verifies behind the frame"), "the frame must never open unverified blind; a blocked autoplay must name its tap");
+  const pinGGG = text["src/components/PinnedPlayer.tsx"];
+  ok("pinned player opens at once", !!pinGGG && has(pinGGG, "Tap for sound") && has(pinGGG, "Try again") && has(pinGGG, "watchdog") && has(pinGGG, "muted-motion"), "no black box, no swallowed errors: still + spinner at once, tap target when blocked, retry on failure, muted-motion when audible is refused");
   ok("uploads cached", has(upGGG, "wom-uploads") && has(edGGG, "cacheUploadBlob(kept"), "every upload must stay in this browser");
   ok("uploads heal", has(cmsGGG, "healMissingUploads") && has(slidesGGG, "useCachedUploadUrl"), "sleep must restore and paint cached, blank-free");
   ok("override is 414", has(srvGGG, "OVERRIDE_NO_414 = 414"), "first boot must re-run the clear");
@@ -2158,6 +2161,7 @@ export async function runAll(fs) {
   ok("main stop clears the guest", has(liveHHH, 'externalYoutubeChannel: "", guestIsLive: false') && has(edHHH, "write(clearGuestOnStop({ ...cms.getDraft().live, isLive: false, liveSince: 0"), "one Stop must end the live and empty the guest slot stamped");
   ok("section publish drops its unsaved row", has(cmsHHH, "(draft as any)[sectionId] = clone(publishedSection(sectionId))"), "publishing live must clear the unsaved change too");
   ok("stopped screen skips the clock", has(watchHHH, "const officeStopped = officeStopActive(LIVE)") && has(watchHHH, "&& !shutNow && !stopHold ? (") && has(watchHHH, "const waitingForClick = !shutNow && !stopHold"), "a stopped live must show the previous thumbnail, never the ticking clock; only its own session holds it");
+  ok("first check waits, never ends", has(watchHHH, "firstCheckPending") && has(watchHHH, "First answer still in flight"), "a fresh visitor joining mid-service must see the waiting clock, never the ended card, until the first answer lands");
   /* III. the notice holds on feed-backed copies (note 416): a standalone
      copy with a baked feed has visitors to protect like a server-backed one,
      so an unpublished deploy waits there too — pure static (no server, no
