@@ -195,6 +195,30 @@ try {
   console.warn("clean-deploy.txt present — this deploy ships no words: Recover + Publish, then REMOVE the file and rebuild to lock words in.");
 } catch { /* words ride as usual */ }
 
+/* Security evidence starts afresh on every new deploy (office request: the
+   PDF never carries old-deployed reports). The deploy identity is the built
+   code itself — a restart of the SAME deploy keeps its evidence (marker
+   matches), a new build/deploy resets it. The marker rides the evidence dir
+   so a mounted disk never confuses two locations. */
+let freshDeployEvidence = false;
+try {
+  const evDir = process.env.SECURITY_LOG_DIR || path.join(ROOT, "data");
+  const deployId = `prod|${SITE_VERSION}|${SRC_NOTES}|${SRC_CODE}`;
+  let prev = "";
+  try {
+    prev = (await readFile(path.join(evDir, ".security-deploy"), "utf8")).trim();
+  } catch { /* first boot here — a reset below is the fresh start */ }
+  if (prev !== deployId) {
+    const { resetSecurityEvidence } = await import("./security-log.mjs");
+    const removed = await resetSecurityEvidence(ROOT);
+    try {
+      await mkdir(evDir, { recursive: true });
+      await writeFile(path.join(evDir, ".security-deploy"), deployId + "\n");
+    } catch { /* the next boot retries the marker */ }
+    console.log(`security evidence reset for new deploy (${removed.length} old file(s) cleared) — the PDF starts afresh; old-deployed reports are not kept.`);
+    freshDeployEvidence = true;
+  }
+} catch { /* an evidence reset never breaks boot */ }
 /* Security shield (WAF + session anomaly + real-time terminal log + PDF).
    Sits in FRONT of the entire code: every request passes checkRequest before
    any file or RPC runs. Zero deps, sync regex only — no deploy slowdown.
@@ -293,9 +317,24 @@ const cms = await (async () => {
         rpcAnomaly({ connId: id, rpc: m, ok, err });
         if (m === "publish" && ok) publishWatch.noteOfficePublish();
         // A claimed setup burns the token: regenerate the latest PDF at once
-        // so it stops carrying the now-dead code.
-        if (m === "claimSetup" && ok) {
-          try { secLog.writeLatestPdf().catch(() => {}); } catch { /* best-effort */ }
+        // so it stops carrying the now-dead code — then re-print the flipped
+        // posture row itself, because the boot-time board above still reads
+        // NOTICE until the next restart / `npm run security:status`.
+        if ((m === "claimSetup" || m === "setMainPassword") && ok) {
+          (async () => {
+            try { await secLog.writeLatestPdf(); } catch { /* best-effort */ }
+            try {
+              const { runSecurityChecks } = await import("./security-checks.mjs");
+              const rows = await runSecurityChecks(ROOT);
+              const login = rows.find((r) => String(r.area || "").indexOf("Admin login") === 0);
+              if (login) console.log(` SECURITY POSTURE update — Admin login and password protection | ${login.status} — ${String(login.detail).slice(0, 160)}`);
+              try {
+                const dir = process.env.SECURITY_LOG_DIR || path.join(ROOT, "data");
+                await mkdir(dir, { recursive: true }).catch(() => {});
+                await writeFile(path.join(dir, "security-status.json"), JSON.stringify({ at: new Date().toISOString(), rows }, null, 2));
+              } catch { /* status file best-effort */ }
+            } catch { /* board refresh never breaks serving */ }
+          })();
         }
       } catch {
         /* observation never breaks serving */
@@ -312,10 +351,12 @@ try {
   }
 } catch { /* file fallback in the PDF stands */ }
 // First-boot refresh: predev may have written the latest PDF before the token
-// was synced/minted — rewrite it now that the token is known.
+// was synced/minted — rewrite it now that the token is known. Skipped when
+// this boot already reset the evidence: the fresh write after the board below
+// covers it (and also carries the shield-on line).
 try {
   const liveToken = cms && typeof cms.getSetupTokenForSync === "function" ? await cms.getSetupTokenForSync() : "";
-  if (liveToken && secLog && typeof secLog.writeLatestPdf === "function") await secLog.writeLatestPdf();
+  if (liveToken && !freshDeployEvidence && secLog && typeof secLog.writeLatestPdf === "function") await secLog.writeLatestPdf();
 } catch { /* best-effort — the download door still serves live */ }
 // Production shield line: names the mode honestly (this IS the prod path —
 // the dev backend logs its own dev line), plus proxy trust and evidence
@@ -346,6 +387,12 @@ try {
     console.log(`  ${(useColor ? c : "")}${String(r.area).slice(0, 42).padEnd(42)} | ${r.status}${(useColor ? C.reset : "")}${r.status === "RED ALERT" ? "  <-- RED ALERT" : ""} — ${String(r.detail).slice(0, 160)}`);
   }
 } catch {}
+/* After an evidence reset the latest PDF must exist fresh (not missing until
+   the first incident): the file doors build live, but the file copy is what
+   the office opens from disk. */
+try {
+  if (freshDeployEvidence && secLog && typeof secLog.writeLatestPdf === "function") await secLog.writeLatestPdf();
+} catch { /* best-effort — the download door still serves live */ }
 
 /* HIGH fix — file-door guard: /__upload, /__restore-file and /__delete-file
    take effect only for a signed-in admin connection (the same conn id the

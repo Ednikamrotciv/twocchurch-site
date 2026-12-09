@@ -210,6 +210,30 @@ export async function createCmsHost(rootDir, opts) {
     }, 150);
   }
 
+  /* Immediate flush (setup-claim fix): claimSetup/setMainPassword success
+     must hit the disk BEFORE the posture board / PDF re-reads it. The
+     debounced saveSoon above (150ms) otherwise loses the race — the fresh
+     PDF regenerates from pre-claim bytes and still prints NOTICE. Same body,
+     no debounce; the pending timer (if any) simply rewrites identical bytes. */
+  async function flushStateNow() {
+    try {
+      await writeFile(statePath, state);
+    } catch (err) {
+      console.error("cms backend: could not save state:", err?.message || err);
+      return;
+    }
+    try {
+      await persistAuthFile();
+    } catch { /* the next save retries */ }
+    try {
+      const sum = createHash("sha256").update(state).digest("hex").slice(0, 16);
+      await recordSeen(rootDir, sum);
+    } catch { /* fingerprinting never breaks a save */ }
+    try {
+      notePublished(rootDir);
+    } catch { /* auto-deploy never breaks a save */ }
+  }
+
   const senders = new Map();
   const conns = new Map();
 
@@ -590,6 +614,11 @@ export async function createCmsHost(rootDir, opts) {
       try {
         const done = JSON.parse(typeof out === "string" ? out : JSON.stringify(out === undefined ? { ok: true } : out));
         if (done && done.ok === true) {
+          /* Flush BEFORE emitRpc: the serve/vite onRpc hook regenerates the
+             security PDF (and re-prints the posture board) synchronously on
+             this hook — the disk must already hold the new hash or the fresh
+             board still reads NOTICE. */
+          try { await flushStateNow(); } catch { /* debounced save retries */ }
           console.log("cms backend: first-run setup claimed — office password set.");
           try { await unlink(setupTokenPath); } catch { /* already gone */ }
         } else {
@@ -603,6 +632,14 @@ export async function createCmsHost(rootDir, opts) {
       } catch { /* unparsable answer — keep the token, the office retries */ }
     }
     const res = { status: 200, body: typeof out === "string" ? out : JSON.stringify(out === undefined ? { ok: true } : out) };
+    /* Dashboard password change: same race as first-run setup — flush before
+       the hooks re-read the disk. */
+    if (method === "setMainPassword") {
+      try {
+        const done = JSON.parse(res.body);
+        if (done && done.ok === true) { try { await flushStateNow(); } catch { /* debounced save retries */ } }
+      } catch { /* unparsable answer — the debounced save still lands it */ }
+    }
     emitRpc(res.status, res.body);
     return res;
   }
@@ -634,7 +671,7 @@ export async function createCmsHost(rootDir, opts) {
      with it) — never in source (it also rests in data/.setup-token, which
      rides git like auth.json until claimed). Served ONLY through the
      needsSetup-gated /__setup-token sync door above — never in pages. */
-  return { openConn, closeConn, setConnNet, attachSender, detachSender, call, setupToken, getSetupTokenForSync };
+  return { openConn, closeConn, setConnNet, attachSender, detachSender, call, setupToken, getSetupTokenForSync, flushStateNow };
 }
 
 /* This folder's own update number (BUILD_NOTES in src/lib/hooks.ts) — the

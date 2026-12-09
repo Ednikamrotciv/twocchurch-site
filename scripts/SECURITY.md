@@ -157,6 +157,10 @@ address the proxy actually saw — the first entry is attacker-controlled).
 npm run dev
 # watch the terminal: [SEC] lines live, with severity + IP + hint.
 # Unique incidents auto-write data/security-report-latest.pdf.
+# The PDF starts afresh on every new deploy (local and deployed) — old-deployed
+# reports are never kept: each dev boot resets the evidence, and each
+# production build/deploy resets it on first boot (a plain restart of the same
+# deploy keeps its evidence).
 
 npm run security:report
 # reprints unique incidents + raw counts, persistence status, rewrites the PDF.

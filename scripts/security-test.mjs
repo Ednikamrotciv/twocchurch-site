@@ -19,7 +19,9 @@
 //     login rate limits; publish/undoPublish/setMainPassword/adoptLive
 //     denied without session+token; checkAdmin false for strangers;
 //     ADMIN_HASH_OVERRIDE login works (env-loaded secret, hash only).
-//  5. PDF builder emits a valid PDF; persistence reporter answers.
+//  5. PDF builder emits a valid PDF; persistence reporter answers; the
+//     fresh-per-deploy reset clears old reports (latest + stamped PDFs,
+//     jsonl, status) and keeps everything else.
 //
 // Live-HTTP checks (full `node scripts/serve.mjs` boot, CORS, /__security/
 // doors over the wire, multi-device sync) are NOT part of this file — they
@@ -27,9 +29,9 @@
 // start the server, curl the doors without ?conn= (expect 403 "denied"),
 // publish from admin, and confirm the second device lifts.
 import { createWaf, normalizeIp, isLoopbackIp, ipClass, getClientIp, isSafePath, endpointCategory, RATE_LIMITS } from "./waf.mjs";
-import { createSecurityLog, classifyEvent, buildPdfBuffer } from "./security-log.mjs";
+import { createSecurityLog, classifyEvent, buildPdfBuffer, resetSecurityEvidence } from "./security-log.mjs";
 import { createSessionAnomaly } from "./session-anomaly.mjs";
-import { mkdtemp, rm, readFile } from "node:fs/promises";
+import { mkdtemp, rm, readFile, writeFile, readdir, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -217,6 +219,25 @@ const req = (pathname, method = "GET", ip = "127.0.0.1", search = "") =>
   ok(Buffer.isBuffer(pdf) && pdf.slice(0, 5).toString() === "%PDF-", "PDF builder emits a valid PDF");
   const persist = slog.getPersistence();
   ok(persist && typeof persist.persistent === "boolean" && persist.file.includes("security-events.jsonl"), "persistence reporter answers honestly");
+  await rm(dir, { recursive: true, force: true });
+}
+
+// --- fresh evidence per deploy: old-deployed reports are never kept ---
+{
+  const dir = await mkdtemp(join(tmpdir(), "wom-secev-"));
+  await mkdir(join(dir, "data"), { recursive: true });
+  await writeFile(join(dir, "data", "security-report-latest.pdf"), "old");
+  await writeFile(join(dir, "data", "security-report-2026-01-01T00-00-00.pdf"), "old");
+  await writeFile(join(dir, "data", "security-events.jsonl"), "{}\n");
+  await writeFile(join(dir, "data", "security-events.jsonl.prev"), "{}\n");
+  await writeFile(join(dir, "data", "security-status.json"), "{}");
+  await writeFile(join(dir, "data", "cms-state.bin"), "keep-me");
+  const removed = await resetSecurityEvidence(dir);
+  const left = await readdir(join(dir, "data"));
+  ok(removed.length === 5, `reset clears the 5 evidence files (got ${removed.length})`);
+  ok(left.length === 1 && left[0] === "cms-state.bin", "reset keeps everything else (store, auth, uploads)");
+  const removedAgain = await resetSecurityEvidence(dir);
+  ok(removedAgain.length === 0, "reset on a fresh deploy is a no-op");
   await rm(dir, { recursive: true, force: true });
 }
 

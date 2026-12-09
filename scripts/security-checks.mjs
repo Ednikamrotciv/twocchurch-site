@@ -336,28 +336,45 @@ export async function runSecurityChecks(rootDir) {
          - a persisted office hash exists (store and/or auth file): quiet;
          - nothing is configured anywhere: the copy refuses main-password
            sign-in outright and offers first-run setup (console token) — no
-           public value can sign in, so this is a NOTICE, never a WARNING. */
+           public value can sign in, so this is a NOTICE, never a WARNING.
+         The evidence dir (SECURITY_LOG_DIR) and DATA_DIR variants are
+         checked alongside data/, so a mounted-disk copy is never misread
+         as unconfigured. NOTE: this board prints once at boot — after
+         claiming setup, re-run `npm run security:status` (or restart) to
+         see the flipped board; the backend also re-prints the flipped row
+         itself on a successful claim. */
       let stateHasMain = false;
-      try {
-        const st = await readFile(path.join(ROOT, "data", "cms-state.bin")).catch(() => null);
-        if (st && st.length > 64) {
-          const dv = new DataView(st.buffer, st.byteOffset, st.byteLength);
-          if (st[0] === 0xc7) {
-            const metaChars = dv.getUint32(14, false);
-            const secChars = dv.getUint32(26, false);
-            const base = (34 + 64 * 48) / 2;
-            if ((base + secChars + metaChars) * 2 <= st.length && metaChars > 0 && metaChars < 4 * 1024 * 1024) {
-              const meta = Buffer.from(st.buffer, st.byteOffset + (base + secChars) * 2, metaChars * 2).toString("utf16le");
-              const parsed = JSON.parse(meta);
-              if (parsed && typeof parsed.mainHash === "string" && /^[0-9a-fA-F]{64}$/.test(parsed.mainHash)) stateHasMain = true;
-            }
-          }
-        }
-      } catch {}
       let fileHasMain = false;
       try {
-        const rawAuth = JSON.parse(await readFile(path.join(ROOT, "data", "auth.json"), "utf8"));
-        if (rawAuth && typeof rawAuth.mainHash === "string" && /^[0-9a-fA-F]{64}$/.test(rawAuth.mainHash)) fileHasMain = true;
+        const seenDirs = new Set();
+        const candDirs = [path.join(ROOT, "data")];
+        if (process.env.SECURITY_LOG_DIR) candDirs.push(process.env.SECURITY_LOG_DIR);
+        if (process.env.DATA_DIR) candDirs.push(process.env.DATA_DIR);
+        for (const cand of candDirs) {
+          let norm = "";
+          try { norm = path.resolve(String(cand)); } catch { continue; }
+          if (seenDirs.has(norm)) continue;
+          seenDirs.add(norm);
+          try {
+            const st = await readFile(path.join(norm, "cms-state.bin")).catch(() => null);
+            if (st && st.length > 64 && st[0] === 0xc7 && st[1] === 2) {
+              const dv = new DataView(st.buffer, st.byteOffset, st.byteLength);
+              const metaChars = dv.getUint32(14, false);
+              const secChars = dv.getUint32(26, false);
+              const base = (34 + 64 * 48) / 2;
+              if ((base + secChars + metaChars) * 2 <= st.length && metaChars > 0 && metaChars < 4 * 1024 * 1024) {
+                const meta = Buffer.from(st.buffer, st.byteOffset + (base + secChars) * 2, metaChars * 2).toString("utf16le");
+                const parsed = JSON.parse(meta);
+                if (parsed && typeof parsed.mainHash === "string" && /^[0-9a-fA-F]{64}$/.test(parsed.mainHash)) stateHasMain = true;
+              }
+            }
+          } catch {}
+          try {
+            const rawAuth = JSON.parse(await readFile(path.join(norm, "auth.json"), "utf8"));
+            if (rawAuth && typeof rawAuth.mainHash === "string" && /^[0-9a-fA-F]{64}$/.test(rawAuth.mainHash)) fileHasMain = true;
+          } catch {}
+          if (stateHasMain && fileHasMain) break;
+        }
       } catch {}
       const onRender = !!process.env.RENDER;
       if (stateHasMain || fileHasMain) {
