@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node scripts/serve.mjs",
     "dev": "vite",
-    "predev": "node scripts/security-status.mjs --fast",
+    "predev": "node scripts/security-status.mjs",
     "security:status": "node scripts/security-status.mjs",
     "dev:fresh": "vite --force",
     "clean": "node scripts/clean.mjs",
@@ -17,7 +17,6 @@
     "bake-seed": "node scripts/bake-seed.mjs",
     "bake-recent": "node scripts/bake-recent.mjs",
     "backup": "node scripts/backup-data.mjs backup",
-    "set-admin-hash": "node scripts/set-admin-override.mjs",
     "expose": "node scripts/expose.mjs",
     "share-on": "node scripts/share.mjs on",
     "share-off": "node scripts/share.mjs off",

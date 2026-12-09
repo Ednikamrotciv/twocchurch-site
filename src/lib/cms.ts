@@ -54,6 +54,50 @@ const LAST_ADMIN_AT_KEY = "wom.cms.lastAdminAt";
 const SESSION_IDLE_MS = 15 * 60 * 1000;
 const REQUEST_TIMEOUT = 3500;
 
+/* Upload-network bounds (perf fix): every existence probe, mirror/counterpart
+   download and server write in the heal/backfill/restore/export loops below
+   used to wait forever — one sleeping host held the whole file queue, and the
+   pre-publish heal with it. Bounded waits only turn hangs into the next
+   source the loops already try; bytes and checks are unchanged. */
+const UPLOAD_EXIST_MS = 5000;
+const UPLOAD_GET_MS = 30000;
+const UPLOAD_PUT_MS = 60000;
+const UPLOAD_VERIFY_MS = 15000;
+
+/* Same fetch with a deadline: a stalled host aborts instead of holding the
+   caller hostage. Never throws for the abort itself — the caller's catch
+   sees the AbortError exactly like a dropped connection. */
+async function timedFetch(url: string, ms: number, init?: RequestInit): Promise<Response> {
+  const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = ctrl ? window.setTimeout(() => { try { ctrl.abort(); } catch {} }, ms) : 0;
+  try {
+    return await fetch(url, { ...(init || {}), cache: "no-store", signal: ctrl ? ctrl.signal : (init as any)?.signal });
+  } finally {
+    if (timer) window.clearTimeout(timer as ReturnType<typeof setTimeout>);
+  }
+}
+
+/* Run fn over items with at most `limit` in flight; results keep input
+   order. Heal/restore/export loops below handle one file per result entry —
+   same files, same checks, same fallthroughs, a fraction of the wall time. */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  const workers: Promise<void>[] = [];
+  const n = Math.max(1, Math.min(limit, items.length));
+  for (let w = 0; w < n; w++) {
+    workers.push((async () => {
+      while (true) {
+        const i = next++;
+        if (i >= items.length) return;
+        out[i] = await fn(items[i], i);
+      }
+    })());
+  }
+  await Promise.all(workers);
+  return out;
+}
+
 /* Bound a stamp wait (swift cadence): a sleeping server must fail a poll in
    seconds — never hold the watch's next tick hostage for a minute. The
    underlying request still wakes the server; the next tick re-asks. */
@@ -2628,24 +2672,6 @@ function syncRecordImagesIntoPhotoSlots(d: Snapshot, sectionId: string, prevVal:
 
 /* ------------------------------------------------------------------ socket */
 
-/* Which server an admin write (password change, publish) reaches first from
-   THIS tab (note 455): the same priority as socketFactory — the injected
-   office socket when this page is served by a backend, else the configured
-   live address, else nowhere. Shown on the password card so the office knows
-   where the click lands (note 457: the password rides to the other copy by
-   itself afterwards, no setup). */
-export function adminTargetLabel(): string {
-  try {
-    const w = window as any;
-    if (w && typeof w.createServerSocket === "function") return "this server — the copy behind this page";
-    const r = serverUrl();
-    if (r) return "the LIVE site at " + String(r).replace(/\/+$/, "");
-    return "nowhere — not connected";
-  } catch {
-    return "this copy";
-  }
-}
-
 function socketFactory(): (() => any) | null {
   /* Local runs: the dev/production server injects its own same-origin socket
      (scripts/local-shim.js) — sign-in, publishing, uploads, live updates. */
@@ -2997,12 +3023,12 @@ async function joinedBackendRoot(): Promise<string> {
     return "";
   }
 }
-async function liveBaseUrl(): Promise<string> {
+async function liveBaseUrlUncached(): Promise<string> {
   try {
     const joined = await joinedBackendRoot();
     if (joined) {
       const liveCtrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-      const liveTimer = liveCtrl ? window.setTimeout(() => liveCtrl.abort(), 8000) : 0;
+      const liveTimer = liveCtrl ? window.setTimeout(() => liveCtrl.abort(), 2500) : 0;
       try {
         const res = await fetch(joined + "/__live-url", {
           cache: "no-store",
@@ -3027,7 +3053,7 @@ async function liveBaseUrl(): Promise<string> {
   }
   let backend = "";
   const liveCtrl2 = typeof AbortController !== "undefined" ? new AbortController() : null;
-  const liveTimer2 = liveCtrl2 ? window.setTimeout(() => liveCtrl2.abort(), 8000) : 0;
+  const liveTimer2 = liveCtrl2 ? window.setTimeout(() => liveCtrl2.abort(), 5000) : 0;
   try {
     const res = await fetch("/__live-url", {
       cache: "no-store",
@@ -3050,6 +3076,19 @@ async function liveBaseUrl(): Promise<string> {
     /* compare failed — trust the address (the live box answers empty) */
   }
   return u;
+}
+
+let liveBaseMemo: { at: number; url: string } | null = null;
+const LIVE_BASE_MEMO_MS = 15_000;
+async function liveBaseUrl(): Promise<string> {
+  try {
+    if (liveBaseMemo && Date.now() - liveBaseMemo.at < LIVE_BASE_MEMO_MS) return liveBaseMemo.url;
+  } catch {}
+  const url = await liveBaseUrlUncached().catch(() => "");
+  try {
+    liveBaseMemo = { at: Date.now(), url: String(url || "") };
+  } catch {}
+  return String(url || "");
 }
 
 export function livePullStatus(): { at: number; msg: string } {
@@ -3162,7 +3201,7 @@ type LivePullResult = { ok: boolean; error?: string; pulled?: string[]; filesRes
 async function fetchLiveContent(base: string): Promise<any | null> {
   try {
     const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-    const timer = ctrl ? setTimeout(() => ctrl.abort(), 8000) : 0;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 5000) : 0;
     try {
       const res = await fetch(base + "/__cms/getContent?conn=livepull-" + Math.random().toString(36).slice(2), {
         method: "POST",
@@ -3201,99 +3240,93 @@ function diffAgainstLive(liveSections: Snapshot): { ids: string[]; patch: Record
    `content` is what is being adopted — the office overrides for the automatic
    save, the about-to-publish draft for the publish-time fold. */
 async function backfillUploadsFrom(fromBase: string, content: Snapshot = overrides): Promise<{ restored: number; failed: string[] }> {
-  let restored = 0;
-  const failed: string[] = [];
-  /* The words themselves may name hosts that still serve the file (an
-     absolute office address the admin frame paints but this disk lacks) —
-     tried for every missing file below, after the counterpart. */
   let wordOrigins: string[] = [];
   try { wordOrigins = storedUploadOrigins(content); } catch { wordOrigins = []; }
-  for (const name of localUploadNames(content)) {
+  const names = localUploadNames(content);
+  /* Same per-file sources and gates as the one-by-one version — up to four
+     files in flight, each wait bounded so a sleeping host fails fast into the
+     next source. failed[] keeps input order; the restored count is a sum. */
+  const perFile = async (name: string): Promise<{ restored: boolean; failed: boolean }> => {
     let here = false;
     try {
-      const res = await fetch("/data/uploads/" + name, { cache: "no-store" });
+      const res = await timedFetch("/data/uploads/" + name, UPLOAD_EXIST_MS);
       if (!res.ok) throw 0;
       if (String(res.headers.get("content-type") || "").toLowerCase().includes("text/html")) throw 0;
       here = true;
     } catch {
       here = false;
     }
-    if (here) continue;
+    if (here) return { restored: false, failed: false };
     let fetched = false;
-    /* A "feed" base names the mirror, not a backend — the mirror loop below
-       owns it; no direct fetch. */
     if (fromBase && fromBase !== "feed") {
-    try {
-      const res = await fetch(fromBase + "/data/uploads/" + name, { cache: "no-store" });
-      if (!res.ok) throw 0;
-      if (String(res.headers.get("content-type") || "").toLowerCase().includes("text/html")) throw 0;
-      const blob = await res.blob();
-      if (!blob.size || blob.size > BACKUP_FILE_MAX_BYTES) throw 0;
-      if (String((blob as any).type || "").toLowerCase().includes("text/html")) throw 0;
-      const put = await fetch("/__restore-file?conn=" + encodeURIComponent(officeFileConn()) + "&name=" + encodeURIComponent(name), {
-        method: "POST",
-        headers: { "content-type": blob.type || guessUploadType(name) },
-        body: blob,
-      });
-      if (!put.ok) throw 0;
-      restored++;
-      fetched = true;
-    } catch {
-      fetched = false;
+      try {
+        const res = await timedFetch(fromBase + "/data/uploads/" + name, UPLOAD_GET_MS);
+        if (!res.ok) throw 0;
+        if (String(res.headers.get("content-type") || "").toLowerCase().includes("text/html")) throw 0;
+        const blob = await res.blob();
+        if (!blob.size || blob.size > BACKUP_FILE_MAX_BYTES) throw 0;
+        if (String((blob as any).type || "").toLowerCase().includes("text/html")) throw 0;
+        const put = await timedFetch("/__restore-file?conn=" + encodeURIComponent(officeFileConn()) + "&name=" + encodeURIComponent(name), UPLOAD_PUT_MS, {
+          method: "POST",
+          headers: { "content-type": blob.type || guessUploadType(name) },
+          body: blob,
+        });
+        if (!put.ok) throw 0;
+        fetched = true;
+      } catch {
+        fetched = false;
+      }
     }
-    } /* end direct counterpart fetch (feed bases use the mirror loop) */
-    if (fetched) continue;
-    /* Stored absolute addresses name a host proven to hold these bytes —
-       pull from there before the mirrors (which lag a fresh push). */
     if (!fetched && wordOrigins.length) {
       try {
         const got = await fetchUploadFromOrigins(wordOrigins, name);
         if (got) {
-          const put = await fetch("/__restore-file?conn=" + encodeURIComponent(officeFileConn()) + "&name=" + encodeURIComponent(name), {
+          const put = await timedFetch("/__restore-file?conn=" + encodeURIComponent(officeFileConn()) + "&name=" + encodeURIComponent(name), UPLOAD_PUT_MS, {
             method: "POST",
             headers: { "content-type": (got as any).type || guessUploadType(name) },
             body: got,
           });
-          if (put.ok) {
-            restored++;
-            fetched = true;
-          }
+          if (put.ok) fetched = true;
         }
       } catch {
         fetched = false;
       }
     }
-    if (fetched) continue;
-    /* Counterpart silent (asleep, or this adoption came off the feed mirror):
-       try the public repo mirrors before giving up — the same bytes the heal
-       loop uses. Counted the same way. */
-    try {
-      for (const u of await feedUrlsForUpload(name)) {
-        try {
-          const res = await fetch(u, { cache: "no-store" });
-          if (!res.ok) continue;
-          if (String(res.headers.get("content-type") || "").toLowerCase().includes("text/html")) continue;
-          const blob = await res.blob();
-          if (!blob || !blob.size || blob.size > BACKUP_FILE_MAX_BYTES) continue;
-          if (String((blob as any).type || "").toLowerCase().includes("text/html")) continue;
-          try { await cacheUploadBlob(name, blob); } catch {}
-          const put = await fetch("/__restore-file?conn=" + encodeURIComponent(officeFileConn()) + "&name=" + encodeURIComponent(name), {
-            method: "POST",
-            headers: { "content-type": blob.type || guessUploadType(name) },
-            body: blob,
-          });
-          if (!put.ok) continue;
-          restored++;
-          fetched = true;
-          break;
-        } catch {}
-      }
-    } catch {}
-    if (!fetched) failed.push(name);
+    if (!fetched) {
+      try {
+        for (const u of await feedUrlsForUpload(name)) {
+          try {
+            const res = await timedFetch(u, UPLOAD_GET_MS);
+            if (!res.ok) continue;
+            if (String(res.headers.get("content-type") || "").toLowerCase().includes("text/html")) continue;
+            const blob = await res.blob();
+            if (!blob || !blob.size || blob.size > BACKUP_FILE_MAX_BYTES) continue;
+            if (String((blob as any).type || "").toLowerCase().includes("text/html")) continue;
+            try { await cacheUploadBlob(name, blob); } catch {}
+            const put = await timedFetch("/__restore-file?conn=" + encodeURIComponent(officeFileConn()) + "&name=" + encodeURIComponent(name), UPLOAD_PUT_MS, {
+              method: "POST",
+              headers: { "content-type": blob.type || guessUploadType(name) },
+              body: blob,
+            });
+            if (!put.ok) continue;
+            fetched = true;
+            break;
+          } catch {}
+        }
+      } catch {}
+    }
+    if (fetched) return { restored: true, failed: false };
+    return { restored: false, failed: true };
+  };
+  const results = await mapLimit(names, 4, perFile);
+  let restored = 0;
+  const failed: string[] = [];
+  for (let i = 0; i < names.length; i++) {
+    if (results[i].restored) restored++;
+    else if (results[i].failed) failed.push(names[i]);
   }
   return { restored, failed };
 }
-
 /* Sleep-free uploads (note 413): a free-host sleep wipes data/uploads/, which used
    to blank every box slide until the office re-uploaded. Missing files the office
    already cached in this browser are restored to the server at once, and the
@@ -3307,7 +3340,7 @@ async function uploadNameMissing(name: string): Promise<boolean> {
      missing" and let the cached copy paint; the next online heal restores. */
   try {
     if (typeof navigator !== "undefined" && (navigator as any).onLine === false) return false;
-    const res = await fetch("/data/uploads/" + name, { cache: "no-store" });
+    const res = await timedFetch("/data/uploads/" + name, UPLOAD_EXIST_MS);
     if (!res.ok) return true;
     const type = String(res.headers.get("content-type") || "").toLowerCase();
     if (type.includes("text/html")) return true;
@@ -3333,105 +3366,101 @@ export async function healMissingUploads(): Promise<{ restored: number; checked:
     try {
       if (draft) for (const n of localUploadNames(draft)) seen.add(n);
     } catch {}
-    /* Stored absolute addresses name hosts proven to hold these bytes. */
     let healOrigins: string[] = [];
     try {
       healOrigins = storedUploadOrigins(draft || merge(overrides));
     } catch { healOrigins = []; }
-    let restored = 0;
-    let checked = 0;
-    for (const name of [...seen]) {
-      checked++;
-      let missing = false;
+    const names = [...seen];
+    /* Same per-file checks and fallthroughs as the one-by-one version —
+       up to four files in flight, each wait bounded. */
+    const perFile = async (name: string): Promise<boolean> => {
       try {
-        missing = await uploadNameMissing(name);
-      } catch {
-        continue;
-      }
-      if (!missing) continue;
-      try {
-        const dataUrl = await getCachedDataUrl(name);
-        let blob = dataUrlToBlob(dataUrl || "");
-        /* A poisoned browser cache must not block healing: invalid cached
-           bytes fall through to the live box, origins and mirrors below. */
+        let missing = false;
         try {
-          if (blob && !(await blobUploadBytesOk(blob as Blob, name))) blob = null;
+          missing = await uploadNameMissing(name);
         } catch {
-          blob = null;
+          return false;
         }
-        /* Wipe durability (feed): when this browser never cached the file,
-           anything the office pushed is fetchable off the public repo — so
-           ANY open copy heals the server, not just the uploader's browser.
-           The counterpart box is tried FIRST (a publish relay often landed
-           the bytes on live even when git/the mirror hasn't caught up yet —
-           e.g. laptop office with no push remote, or the 60s push delay).
-           The fetched bytes are kept in this browser's cache too. */
-        if (!blob || !(blob as any).size) {
+        if (!missing) return false;
+        try {
+          const dataUrl = await getCachedDataUrl(name);
+          let blob = dataUrlToBlob(dataUrl || "");
           try {
-            const liveBase = await liveBaseUrl().catch(() => "");
-            if (liveBase) {
-              const r = await fetch(liveBase + "/data/uploads/" + encodeURIComponent(name), { cache: "no-store" });
-              if (r.ok) {
-                const ct = String(r.headers.get("content-type") || "").toLowerCase();
-                if (!ct.includes("text/html")) {
-                  const b = await r.blob();
-                  if (b && (b as any).size && !String((b as any).type || "").toLowerCase().includes("text/html")) {
-                    if ((b as any).size <= BACKUP_FILE_MAX_BYTES) {
-                      let ok = false;
-                      try { ok = await blobUploadBytesOk(b as any, name); } catch { ok = false; }
-                      if (ok) {
-                        blob = b;
-                        try { await cacheUploadBlob(name, b); } catch {}
+            if (blob && !(await blobUploadBytesOk(blob as Blob, name))) blob = null;
+          } catch {
+            blob = null;
+          }
+          if (!blob || !(blob as any).size) {
+            try {
+              const liveBase = await liveBaseUrl().catch(() => "");
+              if (liveBase) {
+                const r = await timedFetch(liveBase + "/data/uploads/" + encodeURIComponent(name), UPLOAD_GET_MS);
+                if (r.ok) {
+                  const ct = String(r.headers.get("content-type") || "").toLowerCase();
+                  if (!ct.includes("text/html")) {
+                    const b = await r.blob();
+                    if (b && (b as any).size && !String((b as any).type || "").toLowerCase().includes("text/html")) {
+                      if ((b as any).size <= BACKUP_FILE_MAX_BYTES) {
+                        let ok = false;
+                        try { ok = await blobUploadBytesOk(b as any, name); } catch { ok = false; }
+                        if (ok) {
+                          blob = b;
+                          try { await cacheUploadBlob(name, b); } catch {}
+                        }
                       }
                     }
                   }
                 }
               }
-            }
-          } catch {}
-        }
-        /* Stored absolute addresses name a host proven to hold these bytes —
-           pull from there before the mirrors (which lag a fresh push). */
-        if ((!blob || !(blob as any).size) && healOrigins.length) {
-          try {
-            const got = await fetchUploadFromOrigins(healOrigins, name);
-            if (got) blob = got;
-          } catch {}
-        }
-        if (!blob || !(blob as any).size) {
-          for (const u of await feedUrlsForUpload(name)) {
-            try {
-              const r = await fetch(u, { cache: "no-store" });
-              if (!r.ok) continue;
-              const b = await r.blob();
-              if (!b || !(b as any).size) continue;
-              if (String((b as any).type || "").toLowerCase().includes("text/html")) continue;
-              if ((b as any).size > BACKUP_FILE_MAX_BYTES) continue;
-              let ok = false;
-              try { ok = await blobUploadBytesOk(b as any, name); } catch { ok = false; }
-              if (!ok) continue;
-              blob = b;
-              try { await cacheUploadBlob(name, b); } catch {}
-              break;
             } catch {}
           }
-        }
-        if (!blob || !(blob as any).size) continue;
-        /* Final gate: only proven bytes ride to the server. */
-        try {
-          if (!(await blobUploadBytesOk(blob as any, name))) continue;
+          if ((!blob || !(blob as any).size) && healOrigins.length) {
+            try {
+              const got = await fetchUploadFromOrigins(healOrigins, name);
+              if (got) blob = got;
+            } catch {}
+          }
+          if (!blob || !(blob as any).size) {
+            for (const u of await feedUrlsForUpload(name)) {
+              try {
+                const r = await timedFetch(u, UPLOAD_GET_MS);
+                if (!r.ok) continue;
+                const b = await r.blob();
+                if (!b || !(b as any).size) continue;
+                if (String((b as any).type || "").toLowerCase().includes("text/html")) continue;
+                if ((b as any).size > BACKUP_FILE_MAX_BYTES) continue;
+                let ok = false;
+                try { ok = await blobUploadBytesOk(b as any, name); } catch { ok = false; }
+                if (!ok) continue;
+                blob = b;
+                try { await cacheUploadBlob(name, b); } catch {}
+                break;
+              } catch {}
+            }
+          }
+          if (!blob || !(blob as any).size) return false;
+          try {
+            if (!(await blobUploadBytesOk(blob as any, name))) return false;
+          } catch {
+            return false;
+          }
+          const put = await timedFetch("/__restore-file?conn=" + encodeURIComponent(officeFileConn()) + "&name=" + encodeURIComponent(name), UPLOAD_PUT_MS, {
+            method: "POST",
+            headers: { "content-type": (blob as any).type || guessUploadType(name) },
+            body: blob,
+          });
+          return put.ok;
         } catch {
-          continue;
+          return false;
         }
-        const put = await fetch("/__restore-file?conn=" + encodeURIComponent(officeFileConn()) + "&name=" + encodeURIComponent(name), {
-          method: "POST",
-          headers: { "content-type": (blob as any).type || guessUploadType(name) },
-          body: blob,
-        });
-        if (put.ok) restored++;
-      } catch {}
-    }
-    return { restored, checked };
+      } catch {
+        return false;
+      }
+    };
+    const results = await mapLimit(names, 4, perFile);
+    let restored = 0;
+    for (const r of results) if (r) restored++;
+    return { restored, checked: names.length };
   } finally {
     uploadHealRunning = false;
   }
@@ -3453,28 +3482,30 @@ function scheduleUploadHeal(delayMs = 2500): void {
    `restored` were fetched and verified; `failed` are still faulty (the
    publish click rides the same fetch and retries them). Never throws. */
 async function redownloadUploads(names: string[], origins: string[] = []): Promise<{ restored: string[]; failed: string[]; present: string[] }> {
-  const restored: string[] = [];
-  const failed: string[] = [];
-  const present: string[] = [];
   try {
-    if (typeof navigator !== "undefined" && (navigator as any).onLine === false) return { restored, failed, present };
+    if (typeof navigator !== "undefined" && (navigator as any).onLine === false) return { restored: [], failed: [], present: [] };
   } catch {}
   const seen = new Set<string>();
+  const queue: string[] = [];
   for (const raw of names || []) {
     const name = String(raw || "");
     if (!name || seen.has(name)) continue;
     seen.add(name);
+    queue.push(name);
+  }
+  /* Same per-file checks, sources and read-back as the one-by-one version —
+     up to four files in flight, each wait bounded. Result arrays keep input
+     order. */
+  type R = { kind: "restored" | "failed" | "present" };
+  const perFile = async (name: string): Promise<R> => {
     try {
       let missing = false;
       try {
         missing = await uploadNameMissing(name);
       } catch {
-        continue;
+        return { kind: "failed" };
       }
-      if (!missing) {
-        present.push(name);
-        continue;
-      }
+      if (!missing) return { kind: "present" };
       let blob: any = null;
       try {
         const dataUrl = await getCachedDataUrl(name);
@@ -3482,8 +3513,6 @@ async function redownloadUploads(names: string[], origins: string[] = []): Promi
       } catch {
         blob = null;
       }
-      /* A poisoned browser cache must not block repair: invalid cached bytes
-         fall through to the live box, origins and mirrors below. */
       try {
         if (blob && !(await blobUploadBytesOk(blob as Blob, name))) blob = null;
       } catch {
@@ -3493,7 +3522,7 @@ async function redownloadUploads(names: string[], origins: string[] = []): Promi
         try {
           const liveBase = await liveBaseUrl().catch(() => "");
           if (liveBase) {
-            const r = await fetch(liveBase + "/data/uploads/" + encodeURIComponent(name), { cache: "no-store" });
+            const r = await timedFetch(liveBase + "/data/uploads/" + encodeURIComponent(name), UPLOAD_GET_MS);
             if (r.ok && !String(r.headers.get("content-type") || "").toLowerCase().includes("text/html")) {
               const b = await r.blob();
               if (b && (b as any).size && !String((b as any).type || "").toLowerCase().includes("text/html") && (b as any).size <= BACKUP_FILE_MAX_BYTES) {
@@ -3508,9 +3537,6 @@ async function redownloadUploads(names: string[], origins: string[] = []): Promi
           }
         } catch {}
       }
-      /* Stored absolute addresses name a host proven to hold these bytes
-         (the admin frame painting them proves it still serves) — pull from
-         there before the mirrors (which lag a fresh push). */
       if ((!blob || !(blob as any).size) && origins.length) {
         try {
           const got = await fetchUploadFromOrigins(origins, name);
@@ -3521,7 +3547,7 @@ async function redownloadUploads(names: string[], origins: string[] = []): Promi
         try {
           for (const u of await feedUrlsForUpload(name)) {
             try {
-              const r = await fetch(u, { cache: "no-store" });
+              const r = await timedFetch(u, UPLOAD_GET_MS);
               if (!r.ok) continue;
               const b = await r.blob();
               if (!b || !(b as any).size) continue;
@@ -3537,50 +3563,41 @@ async function redownloadUploads(names: string[], origins: string[] = []): Promi
           }
         } catch {}
       }
-      if (!blob || !(blob as any).size) {
-        failed.push(name);
-        continue;
-      }
-      /* Final gate: only proven bytes ride to the server — a poisoned mirror
-         must count as failed, never as restored. */
+      if (!blob || !(blob as any).size) return { kind: "failed" };
       try {
-        if (!(await blobUploadBytesOk(blob as any, name))) {
-          failed.push(name);
-          continue;
-        }
+        if (!(await blobUploadBytesOk(blob as any, name))) return { kind: "failed" };
       } catch {
-        failed.push(name);
-        continue;
+        return { kind: "failed" };
       }
-      const put = await fetch("/__restore-file?conn=" + encodeURIComponent(officeFileConn()) + "&name=" + encodeURIComponent(name), {
+      const put = await timedFetch("/__restore-file?conn=" + encodeURIComponent(officeFileConn()) + "&name=" + encodeURIComponent(name), UPLOAD_PUT_MS, {
         method: "POST",
         headers: { "content-type": (blob as any).type || guessUploadType(name) },
         body: blob,
       }).catch(() => null);
-      if (!put || !(put as any).ok) {
-        failed.push(name);
-        continue;
-      }
-      /* Read it back (note 346): only a file the server actually serves counts. */
+      if (!put || !(put as any).ok) return { kind: "failed" };
       let verified = false;
       try {
-        const check = await fetch("/data/uploads/" + name, { cache: "no-store" });
+        const check = await timedFetch("/data/uploads/" + name, UPLOAD_VERIFY_MS);
         verified = !!check.ok && !String(check.headers.get("content-type") || "").toLowerCase().includes("text/html");
       } catch {
         verified = false;
       }
-      if (!verified) {
-        failed.push(name);
-        continue;
-      }
-      restored.push(name);
+      return { kind: verified ? "restored" : "failed" };
     } catch {
-      failed.push(name);
+      return { kind: "failed" };
     }
+  };
+  const results = await mapLimit(queue, 4, perFile);
+  const restored: string[] = [];
+  const failed: string[] = [];
+  const present: string[] = [];
+  for (let i = 0; i < queue.length; i++) {
+    if (results[i].kind === "restored") restored.push(queue[i]);
+    else if (results[i].kind === "present") present.push(queue[i]);
+    else failed.push(queue[i]);
   }
   return { restored, failed, present };
 }
-
 /* Publish-time upload fetch (office request: no manual retry button — the
    fetch rides the Publish click itself): restore missing server files from
    this browser's cache, the live box, or the mirror BEFORE the words go
@@ -4916,7 +4933,6 @@ function connect() {
         try {
           const res = await login(saved, true);
           if (!res.ok && res.error === "denied") clearSession();
-          else if (!res.ok && res.error === "main-active") retrySilentLogin(saved, 0);
           else if (res.ok) await flushPending();
         } catch {}
       }
@@ -5913,40 +5929,12 @@ export async function login(
 }
 
 export function logout() {
-  /* Note 458 (single main seat): ending the session here must free the server
-     seat at once — otherwise the next sign-in anywhere else is refused until
-     the 15 idle minutes pass. Fire-and-forget: the local sign-out never waits
-     on the network (a closing tab is freed by the socket close instead). */
   try {
     if (socket && status === "online") {
-      const p = (socket as any).rpc.signOut("{}");
-      if (p && typeof p.catch === "function") p.catch(() => {});
+      (socket.rpc as any).logout?.("").catch(() => {});
     }
   } catch {}
   clearSession();
-}
-
-/* A reload's silent re-login can land before the server processes the old
-   tab-close (note 458 — single main seat): the seat looks taken for a moment,
-   then frees itself. Retry a few times with backoff; a genuinely busy seat
-   (another admin signed in) simply never clears and the tab stays signed out
-   with its saved session intact for the next attempt. */
-function retrySilentLogin(password: string, attempt: number): void {
-  try {
-    if (attempt >= 4 || authed) return;
-    if (!socket || status !== "online") return;
-    if (!silentSessionUsable()) return;
-    window.setTimeout(async () => {
-      try {
-        if (authed) return;
-        if (!socket || status !== "online") return;
-        const res = await login(password, true);
-        if (!res.ok && res.error === "main-active") retrySilentLogin(password, attempt + 1);
-        else if (!res.ok && res.error === "denied") clearSession();
-        else if (res.ok) await flushPending();
-      } catch {}
-    }, 2000 * (attempt + 1));
-  } catch {}
 }
 
 /** Second step of a two-factor sign-in. `password` is only kept for the tab's
@@ -6141,11 +6129,18 @@ export async function setMainOff(off: boolean): Promise<{ ok: boolean; off?: boo
 }
 
 /** Main admin only: change the office password (two-factor on; only the hash leaves).
-    The new password rides to the other copy by itself within about a minute —
-    change it once, anywhere (note 457). */
-export async function setMainPassword(password: string, proof: string): Promise<{ ok: boolean; error?: string }> {
+    The change applies here and then, best-effort, on the other copy (local
+    vs deployed) so one new password works in both places: the office browser
+    knows the new password at this moment, so it carries the same hash + proof
+    across. A failed carry never fails the primary change — the office just
+    repeats the change on the other copy. */
+export async function setMainPassword(password: string, proof: string): Promise<{ ok: boolean; error?: string; synced?: boolean; syncError?: string }> {
   if (password.length < 8 || password.length > 128) return { ok: false, error: "bad-password" };
   if (!proof || !proof.trim()) return { ok: false, error: "bad-proof" };
+  let oldPw = "";
+  try {
+    oldPw = sessionStorage.getItem(SESSION_KEY) || "";
+  } catch {}
   try {
     const hash = await sha256HexText(password);
     const res = await adminRpc("setMainPassword", { hash, proof });
@@ -6160,7 +6155,20 @@ export async function setMainPassword(password: string, proof: string): Promise<
       } catch {}
       signOutReason = "";
       touchAdminActivity();
-      return { ok: true };
+      /* Carry the same change to the other copy (deployed <-> local) so the
+         new password works in both places. Best-effort: uses the old password
+         to sign in there plus the same proof (still valid inside its TOTP
+         window when both copies share the authenticator). */
+      let synced = false;
+      let syncError = "";
+      try {
+        const carry = await carryMainPasswordToOther(hash, proof, oldPw);
+        synced = carry.synced;
+        syncError = carry.error || "";
+      } catch (e: any) {
+        syncError = String((e as any)?.message || e || "carry-failed").slice(0, 120);
+      }
+      return { ok: true, synced, syncError };
     }
     return { ok: false, error: res?.err || res?.error || "denied" };
   } catch (err: any) {
@@ -6168,6 +6176,91 @@ export async function setMainPassword(password: string, proof: string): Promise<
   }
 }
 
+/* Best-effort carry of a main-password change to the other backend (local vs
+   deployed). Returns { synced: true } when the other copy accepted the same
+   hash, else { synced: false, error }. Never throws. Skips when no other
+   copy is known or reachable. */
+async function carryMainPasswordToOther(hash: string, proof: string, oldPw: string): Promise<{ synced: boolean; error?: string }> {
+  try {
+    const w = window as any;
+    const hasLocalShim = typeof w.createServerSocket === "function";
+    const remote = serverUrl();
+    const origin = window.location.origin;
+    /* Case 1: this tab runs on the local backend (dev/office computer) — the
+       other copy is the deployed office server. */
+    if (hasLocalShim && remote && remote !== origin) {
+      const r = await rpcToBase(remote, "setMainPassword", { hash, proof }, oldPw);
+      if (r.ok) return { synced: true };
+      /* A fresh sign-in there with the old password may be what it takes. */
+      return { synced: false, error: r.error || "remote-refused" };
+    }
+    /* Case 2: this tab runs on the deployed copy — the other copy is the
+       office computer on this same machine (loopback probe). */
+    if (!hasLocalShim && remote) {
+      let local = "";
+      try {
+        const { probeLocalOffice } = await import("./remoteserver");
+        local = await probeLocalOffice(2500).catch(() => "");
+      } catch {
+        local = "";
+      }
+      if (!local || local === origin) return { synced: false, error: "no-local" };
+      const r = await rpcToBase(local, "setMainPassword", { hash, proof }, oldPw);
+      if (r.ok) return { synced: true };
+      return { synced: false, error: r.error || "local-refused" };
+    }
+    return { synced: false, error: "no-other" };
+  } catch {
+    return { synced: false, error: "carry-failed" };
+  }
+}
+
+/* One RPC against an arbitrary backend base (remote origin or loopback):
+   signs in with oldPw when needed, runs the method, signs out the temp conn.
+   Only used for the password carry above. Never throws. */
+async function rpcToBase(base: string, method: string, payload: any, oldPw: string): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const root = String(base || "").replace(/\/+$/, "");
+    if (!/^https?:\/\/[^/\s]+$/i.test(root)) return { ok: false, error: "bad-base" };
+    const conn = "c" + Math.random().toString(36).slice(2) + Date.now().toString(36);
+    const call = async (m: string, arg: string): Promise<any> => {
+      const res = await fetch(root + "/__cms/" + m + "?conn=" + encodeURIComponent(conn), {
+        method: "POST",
+        headers: { "content-type": "text/plain;charset=utf-8" },
+        body: arg,
+      });
+      if (!res.ok) throw new Error("http " + res.status);
+      return JSON.parse(await res.text());
+    };
+    /* Sign in there with the old password (the other copy still holds it). */
+    try {
+      const loginRes = await call("login", JSON.stringify({ password: oldPw, want: "main" }));
+      if (loginRes?.needCode) {
+        /* Two-factor there too: finish with the same proof. */
+        const second = await call("login2fa", JSON.stringify({ code: proof }));
+        if (!second?.ok) return { ok: false, error: second?.err || "need-code" };
+      } else if (!loginRes?.ok) {
+        return { ok: false, error: loginRes?.err || "login-failed" };
+      } else if (loginRes?.role !== "main") {
+        return { ok: false, error: "not-main" };
+      }
+    } catch (e: any) {
+      return { ok: false, error: "login-failed" };
+    }
+    try {
+      const out = await call(method, JSON.stringify(payload));
+      try {
+        await call("logout", "");
+      } catch {}
+      if (out?.ok) return { ok: true };
+      return { ok: false, error: out?.err || "refused" };
+    } catch (e: any) {
+      return { ok: false, error: "rpc-failed" };
+    }
+  } catch {
+    return { ok: false, error: "carry-failed" };
+  }
+}
 
 /** Spend a one-time invite code to set the sub-admin's own password. After
     this the code is dead and the password signs in like the main admin's,
@@ -6917,7 +7010,7 @@ function storedUploadAddresses(content: Snapshot): Map<string, string> {
    restore/publish repair loops for non-mirror hosts. Never throws. */
 async function fetchUploadBytes(url: string): Promise<Blob | null> {
   try {
-    const res = await fetch(url, { cache: "no-store" });
+    const res = await timedFetch(url, UPLOAD_GET_MS);
     if (!res.ok) return null;
     if (String(res.headers.get("content-type") || "").toLowerCase().includes("text/html")) return null;
     const blob = await res.blob();
@@ -7116,42 +7209,26 @@ function allBackupNames(content: Snapshot): string[] {
 export async function exportPublished(): Promise<string> {
   const content = merge(overrides);
   const base = serverUrl();
-  const files: BackupFile[] = [];
-  const missingFiles: string[] = [];
-  for (const name of allBackupNames(content)) {
-    let done = false;
+  /* Same per-file sources and byte gates as the one-by-one version — up to
+     four files in flight, each wait bounded. files[]/missingFiles[] keep the
+     allBackupNames order. */
+  const names = allBackupNames(content);
+  const perFile = async (name: string): Promise<{ file?: BackupFile; missing?: string }> => {
     try {
-      const res = await fetch((base ? base : "") + "/data/uploads/" + name, { cache: "no-store" });
+      const res = await timedFetch((base ? base : "") + "/data/uploads/" + name, UPLOAD_GET_MS);
       if (!res.ok) throw 0;
-      /* A wiped disk answers 200 html (the app fallback) — embedding that
-         page as a photo is what blanked restores. Html answers count as
-         missing, like a 404, so the office is told to re-upload instead. */
       if (String(res.headers.get("content-type") || "").toLowerCase().includes("text/html")) throw 0;
       const blob = await res.blob();
       if (!blob.size) throw 0;
       if (String((blob as any).type || "").toLowerCase().includes("text/html")) throw 0;
-      if (blob.size > BACKUP_FILE_MAX_BYTES) {
-        missingFiles.push(name + " (too large: " + Math.round(blob.size / 1048576) + " MB)");
-        continue;
-      }
+      if (blob.size > BACKUP_FILE_MAX_BYTES) return { missing: name + " (too large: " + Math.round(blob.size / 1048576) + " MB)" };
       const data = await blobToBase64(blob);
-      /* Body guard: headers sometimes lie (cache, service worker, proxy).
-         Decode and check the bytes themselves — an HTML fallback page or a
-         mismatched magic means the upload is already gone on this copy, so
-         name it instead of embedding a blank. */
       const bytes = backupBytesFromB64(data);
       if (!bytes || !bytes.length) throw 0;
       if (backupBytesLookLikeHtml(bytes)) throw 0;
       if (!backupBytesMatchExtension(name, bytes)) throw 0;
-      files.push({ name, type: blob.type || guessUploadType(name), data });
-      done = true;
-    } catch {
-      /* fall through to cache/feed below — a wiped server must not sink the backup */
-    }
-    if (done) continue;
-    /* Server miss fallback (backup fix): this browser's own cache or the
-       public feed still holds the file after a sleep-wipe, so the backup
-       carries it instead of marking it missing and restoring blank. */
+      return { file: { name, type: blob.type || guessUploadType(name), data } };
+    } catch {}
     try {
       let blob = null;
       try {
@@ -7162,7 +7239,7 @@ export async function exportPublished(): Promise<string> {
       if (!blob || !blob.size) {
         for (const u of await feedUrlsForUpload(name)) {
           try {
-            const r = await fetch(u, { cache: "no-store" });
+            const r = await timedFetch(u, UPLOAD_GET_MS);
             if (!r.ok) continue;
             const b = await r.blob();
             if (!b || !b.size) continue;
@@ -7175,19 +7252,23 @@ export async function exportPublished(): Promise<string> {
       }
       if (!blob || !blob.size) throw 0;
       if (String(blob.type || "").toLowerCase().includes("text/html")) throw 0;
-      if (blob.size > BACKUP_FILE_MAX_BYTES) {
-        missingFiles.push(name + " (too large: " + Math.round(blob.size / 1048576) + " MB)");
-        continue;
-      }
+      if (blob.size > BACKUP_FILE_MAX_BYTES) return { missing: name + " (too large: " + Math.round(blob.size / 1048576) + " MB)" };
       const data = await blobToBase64(blob);
       const bytes = backupBytesFromB64(data);
       if (!bytes || !bytes.length) throw 0;
       if (backupBytesLookLikeHtml(bytes)) throw 0;
       if (!backupBytesMatchExtension(name, bytes)) throw 0;
-      files.push({ name, type: blob.type || guessUploadType(name), data });
+      return { file: { name, type: blob.type || guessUploadType(name), data } };
     } catch {
-      missingFiles.push(name);
+      return { missing: name };
     }
+  };
+  const results = await mapLimit(names, 4, perFile);
+  const files: BackupFile[] = [];
+  const missingFiles: string[] = [];
+  for (const r of results) {
+    if (r.file) files.push(r.file);
+    else if (r.missing) missingFiles.push(r.missing);
   }
   return JSON.stringify(
     { site: "world-overcomers", kind: "content-backup", exportedAt: Date.now(), rev, content, files, missingFiles },
@@ -7195,7 +7276,6 @@ export async function exportPublished(): Promise<string> {
     2
   );
 }
-
 export type ImportResult = {
   ok: boolean;
   error?: string;
@@ -7416,45 +7496,36 @@ export async function importBackup(text: string): Promise<ImportResult> {
         filesFailed.push(f.name);
       }
     } else {
-      for (const f of incoming) {
+      /* Same per-file checks, PUT and read-back as the one-by-one version —
+         up to four files in flight, each wait bounded. filesFailed keeps
+         input order; poisoned names are still reported alongside. */
+      const outcomes = await mapLimit(incoming, 4, async (f): Promise<{ failed: string; poisoned: string }> => {
+        const failName = f && typeof f.name === "string" ? f.name : "";
         try {
           const name = String(f?.name || "");
           if (!name || typeof f?.data !== "string" || !f.data) throw 0;
           const type = typeof f?.type === "string" && f.type ? f.type : guessUploadType(name);
-          /* A corrupt backup entry (an error page saved as a photo) must never
-             be written over a real photo: html rides as poisoned, not restored.
-             Legacy poisoned backups (like 2026-10-30, where 14 files were the
-             fallback page) are detected by body, not just headers, so they can
-             be named for re-upload instead of blanking good files. */
           const __bytes = backupBytesFromB64(String(f.data || ""));
           if (!__bytes || !__bytes.length) throw 0;
           if (/text\/html/i.test(String(type || "")) || backupBytesLookLikeHtml(__bytes)) {
             try {
-              if (f && typeof f.name === "string") filesPoisoned.push(f.name);
+              if (f && typeof f.name === "string") return { failed: failName, poisoned: f.name };
             } catch {}
             throw 0;
           }
           if (!backupBytesMatchExtension(name, __bytes)) throw 0;
           const blob = base64ToBlob(f.data, type);
           if (!blob.size) throw 0;
-          /* Cache first: even if the server write below fails, this browser
-             paints the restored photo instead of blank. */
           try { await cacheUploadBlob(name, blob); } catch {}
-          const res = await fetch(`${base}/__restore-file?conn=${encodeURIComponent(officeFileConn())}&name=${encodeURIComponent(name)}`, {
+          const res = await timedFetch(`${base}/__restore-file?conn=${encodeURIComponent(officeFileConn())}&name=${encodeURIComponent(name)}`, UPLOAD_PUT_MS, {
             method: "POST",
             headers: { "content-type": type },
             body: blob,
           });
           if (!res.ok) throw 0;
-          /* Read it back (note 346): a 200 that never became a file used to
-             count as restored and left blank photos/videos. Only a file the
-             server actually serves counts. */
           let verified = false;
           try {
-            const check = await fetch(`${base}/data/uploads/${name}`, { cache: "no-store" });
-            /* Read it back (note 346): a 200 that never became a file used to
-               count as restored and left blank photos/videos. Only a file the
-               server actually serves counts. */
+            const check = await timedFetch(`${base}/data/uploads/${name}`, UPLOAD_VERIFY_MS);
             if (check.ok && !String(check.headers.get("content-type") || "").toLowerCase().includes("text/html")) {
               const vBlob = await check.blob().catch(() => null);
               if (vBlob && vBlob.size) {
@@ -7470,19 +7541,18 @@ export async function importBackup(text: string): Promise<ImportResult> {
           }
           if (!verified) throw 0;
           filesRestored++;
-          /* This browser keeps what it restored: the tab paints instantly
-             and can heal other copies, instead of depending on one disk. */
           try {
             await cacheUploadBlob(name, blob);
-          } catch {
-            /* the server copy above is what matters */
-          }
-          /* …and it paints from this tab's own bytes at once, not after a
-             cache round-trip: restored uploads land on their frames now. */
+          } catch {}
           try { rememberUploadPreview(name, blob); } catch {}
+          return { failed: "", poisoned: "" };
         } catch {
-          if (f && typeof f.name === "string") filesFailed.push(f.name);
+          return { failed: failName, poisoned: "" };
         }
+      });
+      for (const o of outcomes) {
+        if (o.poisoned) { try { filesPoisoned.push(o.poisoned); } catch {} }
+        if (o.failed) filesFailed.push(o.failed);
       }
     }
   }

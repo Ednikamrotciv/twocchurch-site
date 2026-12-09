@@ -1,5 +1,4 @@
 import http from "node:http";
-import { createReadStream } from "node:fs";
 import { readFile, stat, mkdir, writeFile, rm, rename, readdir, copyFile } from "node:fs/promises";
 import { gzipSync } from "node:zlib";
 import path from "node:path";
@@ -7,13 +6,11 @@ import { createCmsHost, hashText } from "./cms-local.mjs";
 import { isLoopbackAddr } from "./live-follow.mjs";
 import { answerWithSeedFallback, primeMirrorSeed } from "./seed-fallback.mjs";
 import { createGeoProxy } from "./geo-proxy.mjs";
-import { createYtCache } from "./yt-cache.mjs";
 import { guardAtBoot } from "./backup-data.mjs";
 import { MIME } from "./mime.mjs";
 import { createSecurityLog } from "./security-log.mjs";
 import { createWaf, getClientIp, isSafePath, endpointCategory, ipClass, normalizeIp } from "./waf.mjs";
 import { createSessionAnomaly } from "./session-anomaly.mjs";
-import { refreshBoardNow } from "./refresh-board.mjs";
 import { createPublishWatch } from "./publish-watch.mjs";
 import { createHash } from "node:crypto";
 
@@ -204,10 +201,6 @@ try {
    Maintenance / clean-deploy / live-relay behavior is untouched: this layer
    only blocks malicious patterns, never Publish/Recover/version/seed flows. */
 const secLog = createSecurityLog({ rootDir: ROOT, service: "serve" });
-// Monitoring-PDF cadence: latest PDF refreshes every 5 minutes on its own; an
-// extreme (critical) breach refreshes at once + every 3 min while active.
-// Unref'd timers — never hold the port, never block serving.
-try { secLog.startPdfRefresh(); } catch { /* evidence still logs; doors still serve */ }
 const waf = createWaf();
 const anomaly = createSessionAnomaly({ log: (e) => secLog.log(e) });
 /* First-Publish proof (the "other browsers still wait" fix): after every
@@ -299,34 +292,6 @@ const cms = await (async () => {
         if (em) err = em[1];
         rpcAnomaly({ connId: id, rpc: m, ok, err });
         if (m === "publish" && ok) publishWatch.noteOfficePublish();
-        /* Password change reflects in monitoring at once (note 451): the
-           store + cache flush already landed inside cms-local, so log the
-           change and rebuild the latest monitoring PDF now instead of
-           waiting for the 5-minute cadence — board + PDF read SECURE
-           immediately. Best-effort: never breaks serving. */
-        if (m === "setMainPassword") {
-          if (ok) {
-            try { secLog.log({ level: "info", kind: "password-change", ip: "-", route: "-", detail: "office password changed — store + local cache flushed", hint: "area 4 reads SECURE on this copy now; on a diskless host a custom password also needs ADMIN_HASH_OVERRIDE.", category: "api-auth", status: 200, source: "local" }); } catch {}
-            /* Board + status.json + PDF refresh themselves at once (note 455):
-               the operator sees the new board in this terminal with no
-               `npm run security:status` by hand. Fire-and-forget. */
-            try { refreshBoardNow({ rootDir: ROOT, secLog }).catch(() => {}); } catch {}
-          } else {
-            /* Failed changes were invisible (note 454): the dashboard shows
-               the reason, but the terminal/monitoring never did — so "I
-               changed it but still WARNING" was undiagnosable. Log it. */
-            try { secLog.log({ level: "low", kind: "password-change", ip: "-", route: "-", detail: `office password change FAILED (${err || "denied"}) — nothing was changed`, hint: err === "need-2fa" ? "switch the authenticator app on first (Admin Security), then change the password again." : err === "bad-code" ? "the security answer/app code was wrong — retry with the current code." : err === "bad-password" ? "use at least 8 characters." : "sign in as the main admin on THIS copy first, then retry.", category: "api-auth", status: 200, source: "local" }); } catch {}
-          }
-        }
-        /* Password sync applied from the other copy (note 457 — AUTOMATIC): a newer
-           generation arrived over the password-proof door — hash only, never
-           logged. Same at-once board + PDF refresh as a local change, so the
-           operator watches SECURE appear here too with no command by hand.
-           Ties and older generations (kept:true) stay silent — nothing moved. */
-        if (m === "pushAuth" && ok && !/"kept"\s*:\s*true/.test(b)) {
-          try { secLog.log({ level: "info", kind: "password-change", ip: "-", route: "-", detail: "password sync applied from the other copy — store + local cache flushed", hint: "area 4 reads SECURE on this copy now; the same password works everywhere.", category: "api-auth", status: 200, source: "local" }); } catch {}
-          try { refreshBoardNow({ rootDir: ROOT, secLog }).catch(() => {}); } catch {}
-        }
       } catch {
         /* observation never breaks serving */
       }
@@ -334,7 +299,6 @@ const cms = await (async () => {
   });
 })();
 const geoProxy = createGeoProxy();
-const ytCache = createYtCache();
 // Production shield line: names the mode honestly (this IS the prod path —
 // the dev backend logs its own dev line), plus proxy trust and evidence
 // persistence, so the terminal never reads as "only dev is protected".
@@ -353,34 +317,17 @@ try {
   secLog.log({ level: "info", kind: "shield-on", ip: "-", route: "-", detail: "WAF + session-anomaly shield active (PROD, strict) — malicious traffic is filtered before the server", hint: "watch this terminal for [SEC] lines; breaches auto-write data/security-report-latest.pdf; admin PDF at /__security/report.pdf", source: "local" });
 }
 // 7-area posture board in the production terminal too (info only).
-// Deferred until AFTER listen (perf): the availability check fetches the
-// live box, so awaiting it here held the port closed — on hosts with health
-// checks the deploy reported unhealthy until YouTube/the live box answered.
-// printPostureBoard() is fire-and-forget from the listen callback below.
-function printPostureBoard() {
-  import("./security-checks.mjs").then(({ runSecurityChecks }) => runSecurityChecks(ROOT)).then(async (rows) => {
-    const useColor = !process.env.NO_COLOR;
-    const C = { redBg: "\x1b[41m\x1b[37m", yellow: "\x1b[33m", green: "\x1b[32m", grey: "\x1b[90m", reset: "\x1b[0m" };
-    console.log(" SECURITY POSTURE — 7 areas (RED ALERT = attack; WARNING/NOTICE = operational, not an attack)");
-    for (const r of rows) {
-      const c = r.status === "RED ALERT" ? C.redBg : r.status === "WARNING" ? C.yellow : r.status === "SECURE" ? C.green : C.grey;
-      console.log(`  ${(useColor ? c : "")}${String(r.area).slice(0, 42).padEnd(42)} | ${r.status}${(useColor ? C.reset : "")}${r.status === "RED ALERT" ? "  <-- RED ALERT" : ""} — ${String(r.detail).slice(0, 160)}`);
-    }
-    // Keep data/security-report-latest.pdf fresh on the host too (latest only —
-    // timestamped copies stay incident-driven): same board + live evidence.
-    try {
-      const { buildPdfBuffer } = await import("./security-log.mjs");
-      const dir = process.env.SECURITY_LOG_DIR || path.join(ROOT, "data");
-      const evts = secLog.getEvents(300).slice().reverse();
-      const incs = secLog.getIncidents(120);
-      const rev = secLog.incidentsNeedingReview().length;
-      let note = "";
-      try { note = secLog.getPersistence().reason || ""; } catch {}
-      await mkdir(dir, { recursive: true });
-      await writeFile(path.join(dir, "security-report-latest.pdf"), buildPdfBuffer(evts, rev, incs, rows, note));
-    } catch { /* board already printed; PDF follows on next report/incident */ }
-  }).catch(() => { /* info only — never breaks serving */ });
-}
+try {
+  const { runSecurityChecks } = await import("./security-checks.mjs");
+  const rows = await runSecurityChecks(ROOT);
+  const useColor = !process.env.NO_COLOR;
+  const C = { redBg: "\x1b[41m\x1b[37m", yellow: "\x1b[33m", green: "\x1b[32m", grey: "\x1b[90m", reset: "\x1b[0m" };
+  console.log(" SECURITY POSTURE — 7 areas (RED ALERT = attack; WARNING/NOTICE = operational, not an attack)");
+  for (const r of rows) {
+    const c = r.status === "RED ALERT" ? C.redBg : r.status === "WARNING" ? C.yellow : r.status === "SECURE" ? C.green : C.grey;
+    console.log(`  ${(useColor ? c : "")}${String(r.area).slice(0, 42).padEnd(42)} | ${r.status}${(useColor ? C.reset : "")}${r.status === "RED ALERT" ? "  <-- RED ALERT" : ""} — ${String(r.detail).slice(0, 160)}`);
+  }
+} catch {}
 
 /* HIGH fix — file-door guard: /__upload, /__restore-file and /__delete-file
    take effect only for a signed-in admin connection (the same conn id the
@@ -415,7 +362,7 @@ primeMirrorSeed(ROOT, DIST).catch(() => { /* the deploy bake stands */ });
    is re-read and the bake in seed.json refreshed, and a changed list rides the
    normal auto-deploy out to every copy (git + live feed), with no publish and
    no command. A Sunday's service lands on the deployed sites on its own.
-   Backgrounded like the prime above: the first refresh runs 10s after boot,
+   Backgrounded like the prime above: the first refresh runs 30s after boot,
    off the cold-start path, so the port opens at once. */
 import("./bake-recent.mjs").then(({ bakeRecent }) => import("./auto-push.mjs").then(({ notePublished }) => {
   const refreshRecent = async () => {
@@ -430,7 +377,7 @@ import("./bake-recent.mjs").then(({ bakeRecent }) => import("./auto-push.mjs").t
     }
   };
   setInterval(refreshRecent, 20 * 60 * 1000);
-  setTimeout(refreshRecent, 10_000);
+  setTimeout(refreshRecent, 30_000);
 })).catch(() => {
   /* a bake that cannot load never stops the server */
 });
@@ -610,11 +557,7 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const events = secLog.getEvents(1000).reverse();
-      let pdf = null;
-      try {
-        pdf = secLog.buildPdfWithBoard ? await secLog.buildPdfWithBoard() : secLog.buildPdf();
-      } catch { pdf = null; }
-      if (!pdf) pdf = secLog.buildPdf();
+      const pdf = secLog.buildPdf();
       secLog.log({ level: "info", kind: "pdf-download", ip: client, route: pathname, detail: `admin downloaded security PDF (${events.length} events)`, category: "security", status: 200, reqId: rid, source: "local" });
       res.writeHead(200, { "content-type": "application/pdf", "content-length": pdf.length, "cache-control": "no-store", "content-disposition": 'attachment; filename="security-report.pdf"' });
       res.end(pdf);
@@ -676,42 +619,6 @@ const server = http.createServer(async (req, res) => {
         res.end("bad url");
         return;
       }
-      /* Shared short-TTL cache (perf): polls from several tabs/copies ask the
-         same watch/channel pages every ~20s; one upstream fetch per 30s is
-         enough (detection slips at most the TTL, inside the 45s freshness
-         window). Failures cache 15s so an outage doesn't hammer upstream. */
-      try {
-        const hit = ytCache.get(target);
-        if (hit && hit.status === 200 && hit.body) {
-          const accept = req.headers["accept-encoding"] || "";
-          if (hit.body.length > 1024 && accept.includes("gzip")) {
-            const gz = gzipSync(hit.body);
-            res.writeHead(200, {
-              "content-type": hit.contentType || "text/html; charset=utf-8",
-              "content-length": gz.length,
-              "content-encoding": "gzip",
-              "cache-control": "no-store",
-              "access-control-allow-origin": "*",
-              vary: "accept-encoding",
-            });
-            res.end(gz);
-            return;
-          }
-          res.writeHead(200, {
-            "content-type": hit.contentType || "text/html; charset=utf-8",
-            "content-length": hit.body.length,
-            "cache-control": "no-store",
-            "access-control-allow-origin": "*",
-          });
-          res.end(hit.body);
-          return;
-        }
-        if (hit && hit.status === 502) {
-          res.writeHead(502, { "cache-control": "no-store", "access-control-allow-origin": "*" });
-          res.end(hit.note || "unreachable");
-          return;
-        }
-      } catch { /* cache is optional — fetch below */ }
       try {
         const upstream = await fetch(target, {
           /* SSRF guard: follow nothing. The host allowlist above covers the
@@ -724,11 +631,10 @@ const server = http.createServer(async (req, res) => {
             "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36",
             "accept-language": "en-US,en;q=0.9",
           },
-          /* A hung YouTube fetch must never hold the backend: 6s, then 502. */
-          signal: typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(6000) : undefined,
+          /* A hung YouTube fetch must never hold the backend: 10s, then 502. */
+          signal: typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(10000) : undefined,
         });
         if (upstream.status >= 300 && upstream.status < 400) {
-          try { ytCache.setFail(target, "unreachable"); } catch {}
           res.writeHead(502, { "cache-control": "no-store", "access-control-allow-origin": "*" });
           res.end("unreachable");
           return;
@@ -768,13 +674,11 @@ const server = http.createServer(async (req, res) => {
            carries ACAO. Same-origin local runs behave exactly as before. */
         const ytCORS = { "cache-control": "no-store", "access-control-allow-origin": "*" };
         if (!upstream.ok || !text) {
-          try { ytCache.setFail(target, ytTooBig ? "too large" : "unreachable"); } catch {}
           res.writeHead(502, ytCORS);
           res.end(ytTooBig ? "too large" : "unreachable");
           return;
         }
         const body = Buffer.from(text, "utf8");
-        try { ytCache.setOk(target, body, "text/html; charset=utf-8"); } catch {}
         const accept = req.headers["accept-encoding"] || "";
         if (body.length > 1024 && accept.includes("gzip")) {
           const gz = gzipSync(body);
@@ -797,7 +701,6 @@ const server = http.createServer(async (req, res) => {
         });
         res.end(body);
       } catch {
-        try { ytCache.setFail(target, "unreachable"); } catch {}
         res.writeHead(502, { "cache-control": "no-store", "access-control-allow-origin": "*" });
         res.end("unreachable");
       }
@@ -1187,50 +1090,6 @@ const server = http.createServer(async (req, res) => {
       res.end("not found");
       return;
     }
-    /* Uploads stream with Range support (perf): photos, audio and sermons
-       used to be readFile()'d whole into RAM per request — a 100 MB video
-       cost 100 MB of server memory per viewer with no seeking. Streams send
-       only the asked bytes (206) or pipe the file (200) with constant
-       memory; same sandbox/CORS headers as before. App assets keep the
-       revalidate+ETag+gzip path below. */
-    if (rel.startsWith("data/uploads/")) {
-      const mimeUp = MIME[path.extname(file).toLowerCase()] || "application/octet-stream";
-      const upHeaders = {
-        "content-type": mimeUp,
-        "cache-control": "no-cache",
-        "x-content-type-options": "nosniff",
-        "content-security-policy": "sandbox",
-        "access-control-allow-origin": "*",
-        "accept-ranges": "bytes",
-      };
-      const total = st.size;
-      const range = String(req.headers["range"] || "");
-      const m = /^bytes=(\d*)-(\d*)$/.exec(range);
-      if (m && (m[1] || m[2])) {
-        let start = m[1] ? parseInt(m[1], 10) : Math.max(0, total - (parseInt(m[2], 10) || 0));
-        let end = m[2] ? parseInt(m[2], 10) : total - 1;
-        if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start || start >= total) {
-          res.writeHead(416, { ...upHeaders, "content-range": `bytes */${total}` });
-          res.end();
-          return;
-        }
-        if (end >= total) end = total - 1;
-        res.writeHead(206, { ...upHeaders, "content-range": `bytes ${start}-${end}/${total}`, "content-length": end - start + 1 });
-        try {
-          createReadStream(file, { start, end }).on("error", () => { try { res.destroy(); } catch {} }).pipe(res);
-        } catch {
-          try { res.destroy(); } catch {}
-        }
-        return;
-      }
-      res.writeHead(200, { ...upHeaders, "content-length": total });
-      try {
-        createReadStream(file).on("error", () => { try { res.destroy(); } catch {} }).pipe(res);
-      } catch {
-        try { res.destroy(); } catch {}
-      }
-      return;
-    }
     let body = await readFile(file);
     if (path.basename(file) === "index.html") {
       body = Buffer.from(withShim(body.toString("utf8")));
@@ -1289,10 +1148,6 @@ server.listen(PORT, () => {
      whole from the first second. */
   console.log(`cold start at ${new Date().toISOString()} — serving baked words (update ${SRC_NOTES || DIST_NOTES || "?"})`);
   console.log(`Site + admin backend at http://localhost:${PORT}/  (admin: /admin) — production build, update ${SRC_NOTES || DIST_NOTES || "?"}`);
-  // Posture board AFTER the port opens (perf — see printPostureBoard above).
-  try {
-    printPostureBoard();
-  } catch {}
   // Live online/offline narrative in this terminal (best effort; standalone skips).
   try {
     secLog.startLiveWatch({ getLiveUrl: liveUrlFromFile, intervalMs: 60000 });

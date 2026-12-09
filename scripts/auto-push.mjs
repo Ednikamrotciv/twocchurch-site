@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { readFeedConfig, effectiveFeed } from "./feed-config.mjs";
 import { pushMirror } from "./feed-mirror.mjs";
@@ -21,10 +21,10 @@ import { pushMirror } from "./feed-mirror.mjs";
    the words always ride, whatever was uploaded. */
 export const PUSH_FILE_MAX_BYTES = 100 * 1024 * 1024;
 
-/* Publish-at-once: a dozen seconds after the last save the words push themselves out,
-   so a publish reaches every copy within seconds plus the host's own
+/* Publish-at-once: a minute after the last save the words push themselves out,
+   so a publish reaches every copy within about a minute plus the host's own
    rebuild — while a publishing session still lands as a single deploy. */
-const DELAY_MS = 12000;
+const DELAY_MS = 60000;
 
 let runner = null;
 let hookSender = null;
@@ -32,7 +32,7 @@ function run(cmd, args, cwd) {
   if (runner) return runner(cmd, args, cwd);
   return new Promise((resolve) => {
     execFile(cmd, args, { cwd, timeout: 120000 }, (err, stdout, stderr) => {
-      resolve({ code: err ? err.code || 1 : 0, out: String(stdout || ""), err: String(stderr || ""), signal: (err && err.signalCode) || null, killed: !!(err && err.killed) });
+      resolve({ code: err ? err.code || 1 : 0, out: String(stdout || ""), err: String(stderr || "") });
     });
   });
 }
@@ -101,36 +101,16 @@ async function pushOnce(rootDir) {
     /* process.execPath (note 307): the exact node running this backend — a
        bare "node" relies on PATH and can fail on machines where only npm's
        node is present. */
-    let seedBefore = "";
-    try {
-      const sb = await stat(path.join(rootDir, "seed.json"));
-      seedBefore = `${sb.mtimeMs}:${sb.size}`;
-    } catch { /* no seed yet — the bake below mints or fails loud */ }
     const bake = await run(process.execPath || "node", ["scripts/bake-seed.mjs"], rootDir);
-    let seedAfter = "";
-    try {
-      const sa = await stat(path.join(rootDir, "seed.json"));
-      seedAfter = `${sa.mtimeMs}:${sa.size}`;
-    } catch { /* bake failed and left nothing — the warn below says so */ }
-    const seedFresh = !!seedAfter && seedAfter !== seedBefore;
-    if (bake.code !== 0 && !seedFresh) {
-      /* Say WHY (note 307, extended note 452): the old line hid the real error, so a broken
+    if (bake.code !== 0) {
+      /* Say WHY (note 307): the old line hid the real error, so a broken
          bake looked identical to "nothing happened" and the live bake went
          stale — then every sleep brought maintenance back. The words are
          still safe here; the next publish retries. To fix now, run
-         `npm run bake-seed` by hand and read its error. The tail (not the
-         head) carries the failure: the head is always the backend's load
-         lines. A kill/timeout names its signal so a hung bake-seed is
-         told apart from a broken one. */
-      const tail = String((bake.err || "") + "\n" + (bake.out || "")).trim().split("\n").slice(-3).join(" | ").slice(0, 400);
-      console.warn(`auto-deploy: could not bake the new words (exit ${bake.code}${bake.signal ? ", signal " + bake.signal : ""}${bake.killed ? ", killed (timeout?)" : ""}) — will retry after the next publish` + (tail ? ` (bake said: ${tail})` : " (run `npm run bake-seed` by hand to see the error)"));
+         `npm run bake-seed` by hand and read its error. */
+      const why = String((bake.err || "") + "\n" + (bake.out || "")).trim().split("\n").slice(0, 3).join(" | ").slice(0, 300);
+      console.warn("auto-deploy: could not bake the new words — will retry after the next publish" + (why ? ` (bake said: ${why})` : " (run `npm run bake-seed` by hand to see the error)"));
       return { skipped: "bake failed" };
-    }
-    if (bake.code !== 0 && seedFresh) {
-      /* Artifact beats exit code (note 452): the bake WROTE fresh words and
-         only then exited nonzero (a stray handle, a post-bake wobble) — the
-         words still ride. Say so loudly so the odd exit gets noticed. */
-      console.warn(`auto-deploy: bake-seed exited ${bake.code}${bake.signal ? " (signal " + bake.signal + ")" : ""} AFTER writing a fresh seed.json — pushing the new words anyway; run \`npm run bake-seed\` by hand if this repeats`);
     }
     /* Clean-deploy flag consumed by the first publish (office request: clean
        until the first Publish, then normal survival — the next rebuild bakes
@@ -140,14 +120,12 @@ async function pushOnce(rootDir) {
     const flagGone = flagRm.code === 0;
     const add = await run("git", ["add", "-A", "--", "data", "seed.json"], rootDir);
     if (add.code !== 0) return { skipped: "git add failed" };
-    /* Custom auth records must never ride git (note 446): the state bin
-       carries password hashes + the plaintext TOTP secret, and the local
-       admin-hash.json cache is a custom password hash. The shipped default
-       hash stays in source per office request. gitignore alone cannot
+    /* Secret store must never ride git (see .gitignore): the state bin carries
+       password hashes + the plaintext TOTP secret. gitignore alone cannot
        untrack files committed in the past, so unstage them defensively here —
        the working-tree files stay on the office disk, out of the commit. */
     try {
-      await run("git", ["rm", "--cached", "--quiet", "--", "data/cms-state.bin", "data/cms-version.txt", "data/admin-hash.json"], rootDir);
+      await run("git", ["rm", "--cached", "--quiet", "--", "data/cms-state.bin", "data/cms-version.txt"], rootDir);
     } catch { /* never committed, or already clean — the push rides as usual */ }
     /* No file may sink the words (a video over GitHub's 100 MB refusal fails
        the whole push): unstage oversize staged files — they stay on the
@@ -194,21 +172,15 @@ async function pushOnce(rootDir) {
       console.warn("auto-deploy: push failed (offline, login expired, or a file over the host's size limit — check data/uploads/ for videos near/over 100 MB) — the words are safe here and will go out after the next publish" + (pushWhy ? ` (git said: ${pushWhy})` : ""));
       return { skipped: "git push failed" };
     }
-    console.log("auto-deploy: new words pushed — the live site updates itself shortly");
-    /* Hook + mirror run side by side (seconds, not minutes): the hook's wait
-       used to hold the mirror behind it. Both stay best-effort — the main
-       push above already went out. */
+    console.log("auto-deploy: new words pushed — the live site updates itself in a few minutes");
+    await fireDeployHook(rootDir);
+    /* Private source repo? The public mirror (if configured) carries the
+       snapshot out to every copy within minutes. Best effort, like the hook. */
     try {
-      const jobs = [fireDeployHook(rootDir)];
-      try {
-        const cfg = await readFeedConfig(rootDir);
-        if (cfg.mirror && effectiveFeed(cfg)) {
-          jobs.push(pushMirror(rootDir, cfg.mirror));
-        }
-      } catch {
-        /* the main push already went out */
+      const cfg = await readFeedConfig(rootDir);
+      if (cfg.mirror && effectiveFeed(cfg)) {
+        await pushMirror(rootDir, cfg.mirror);
       }
-      await Promise.allSettled(jobs);
     } catch {
       /* the main push already went out */
     }
@@ -237,7 +209,7 @@ async function fireDeployHook(rootDir) {
       await hookSender(url);
     } else if (typeof fetch !== "undefined") {
       const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-      const timer = ctrl ? setTimeout(() => ctrl.abort(), 8000) : 0;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 30000) : 0;
       try {
         await fetch(url, { method: "POST", signal: ctrl ? ctrl.signal : undefined });
       } finally {
@@ -268,7 +240,7 @@ export function notePublished(rootDir, delayMs) {
 export function notePublishFast(rootDir, delayMs) {
   try {
     if (fastTimers.has(rootDir)) return;
-    const wait = typeof delayMs === "number" && delayMs >= 0 ? delayMs : 5000;
+    const wait = typeof delayMs === "number" && delayMs >= 0 ? delayMs : 15000;
     fastTimers.set(
       rootDir,
       setTimeout(() => {

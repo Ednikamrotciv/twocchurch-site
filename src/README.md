@@ -1124,13 +1124,10 @@ inside Node (`npm run dev` via `scripts/vite-cms-backend.mjs`, production via `n
 
 ### The admin password
 
-- One password everywhere, automatically (note 457): change it once on either
-  copy and it rides to the other by itself — no card, no code, nothing to set
-  up. Hashes are never committed (the state bin + local cache are git-ignored
-  and unstaged defensively). If the copies ever hold different passwords, set
-  the same one on both copies once, with `npm run set-admin-hash` if needed
-  (it saves a git-ignored local cache + prints the hash for the host env),
-  and set `ADMIN_HASH_OVERRIDE` on diskless hosts.
+- Set to the **temporary password `12345678`** at the user's request (Aug 2026) so the office can
+  get in immediately; rotate it to a machine-generated 40-hex-char secret before going public.
+- Only its **SHA-256 hash** lives in the shipped source (`ADMIN_HASH` in `scripts/cms-server.js`);
+  the plaintext appears nowhere in the code.
 - The password is sent over HTTPS, hashed server-side (synchronous pure-JS SHA-256 in the
   server file) and compared. Failed attempts are rate-limited per connection and per
   network group.
@@ -1142,21 +1139,20 @@ inside Node (`npm run dev` via `scripts/vite-cms-backend.mjs`, production via `n
   themselves (this password's override, sub-admins, invites, two-factor) live in the server
   store beside the words and survive every deploy — deployments never reset them and nobody
   ever has to register again.
-- **To change the password:** open the **Tools** tab (*Office password* card,
-  main admin only, authenticator app on) and pick a new machine-generated
-  secret — the backend hashes it, makes it authoritative at once, and saves
-  the hash to the git-ignored local cache `data/admin-hash.json`, so office
-  restarts recover it with no manual step. Diskless hosts still read the
-  password from the `ADMIN_HASH_OVERRIDE` environment variable (see
-  DEPLOY.md) — update it there too after a dashboard change, or the next
-  deploy will not know the new password. (`npm run set-admin-hash` prints a
-  hash for that variable without storing anything.) Then give the password
-  to the office and tell nobody else.
+- **To change the password:** pick a new secret, compute its SHA-256 hex, and replace
+  `ADMIN_HASH` in `scripts/cms-server.js`:
 
-Because any committed hash would be public, hashes must never ride git: a
-human-chosen password can be recovered offline by anyone who reads the repo —
-use a machine-generated secret for the real thing, and never commit
-`data/admin-hash.json` (auto-push unstages it defensively).
+```sh
+node -e 'console.log(require("node:crypto").createHash("sha256").update("THE-NEW-PASSWORD","utf8").digest("hex"))'
+```
+
+then give the password to the office and tell nobody else. (Changing the server file bumps its
+version stamp, which clears the publish *history* on next boot while keeping every published
+section — so rotate it before content piles up, or re-publish once afterwards.)
+
+Because the hash is public, a human-chosen password can be recovered offline by anyone who reads
+the source — the current `12345678` is intentionally **temporary**; prefer a machine-generated
+secret (40 hex chars is fine) for the real thing.
 
 ### Sub-admins (SPEC note 164)
 
@@ -1172,7 +1168,7 @@ use a machine-generated secret for the real thing, and never commit
   invite. Records live in the server's meta blob (`subs`/`invites`, hashes only, caps 20/20);
   every privileged call re-checks the connection server-side, and the roster RPC never sends
   hashes out.
-- Sub-admin password hashes are **never** in git or the shipped source, so they
+- Sub-admin password hashes are **not** in the shipped source (unlike `ADMIN_HASH`), so they
   can only be attacked online, behind the same per-connection / per-network rate limits as login.
 
 ### Main-admin two-factor (SPEC notes 165, 170)
@@ -1189,12 +1185,21 @@ use a machine-generated secret for the real thing, and never commit
   actually switches it off — and switching off clears the previous authentication: the
   signed-in main session is the proof, so only
   the main admin can do it. Only the answer's SHA-256 hash is stored — never the answer itself.
+- Only one main admin at a time: while one main session is live (signed in
+  within the last 15 minutes), a second main sign-in is refused with
+  "another main admin is currently signed in" until the first signs out
+  (Tools → End this session, which frees the slot at once) or idles out.
+  Sub-admins stay concurrent.
 - The office password itself can be changed from the **Tools** tab (*Office password*
   card, main admin only) — but only while the authenticator app is on, and it first
   asks for the security answer (or a current app code), which travels with the change:
-  the signed-in session alone is not enough. The new password works
-  at once everywhere, and only its SHA-256 hash is ever stored — in the live
-  store and the git-ignored local cache, never in git.
+  the signed-in session alone is not enough. The new password applies here and is
+  then carried to the other copy (local ↔ deployed) by the same save, so one new
+  password works in both places; only its SHA-256 hash is ever stored or sent.
+  If the other copy is unreachable, repeat the same change there. Diskless hosts
+  (Render free) also keep `ADMIN_HASH_OVERRIDE` (64-hex hash, never the password)
+  in the dashboard so sleeps keep the office password; update it to the new hash
+  after a password change or the next sleep falls back to it.
 - The main password cannot be retired from the UI anymore (the **Main admin** card was
   removed at the office's request, SPEC note 169) — it always works. The server still
   refuses every change that would leave no way in (deleting the last sub-admin or revoking

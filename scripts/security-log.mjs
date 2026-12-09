@@ -106,7 +106,7 @@ export function aggregateKey(e) {
 // statusRows (optional, 4th arg) prepends the 7-area posture board:
 // RED ALERT lines render in red, WARNING in dark orange, the rest in black.
 // Old 3-arg callers keep working — the board is simply skipped when absent.
-export function buildPdfBuffer(allEvents, breachCount, incidents, statusRows = null, persistenceNote = "") {
+export function buildPdfBuffer(allEvents, breachCount, incidents, statusRows = null) {
   const events = Array.isArray(allEvents) ? allEvents.slice(-300) : [];
   const list = Array.isArray(incidents) ? incidents.slice(-120) : null;
   const generated = new Date().toISOString();
@@ -130,9 +130,6 @@ export function buildPdfBuffer(allEvents, breachCount, incidents, statusRows = n
   push(sub);
   push("Counts are UNIQUE incidents (repeats from one source+endpoint inside 10 min count once).");
   push("A blocked request or a throttle is not a breach — only reviewed security-incidents may escalate.");
-  push("Classes: blocked-request = one signature deny (not a breach); rate-limit = throttle (never a breach);");
-  push("suspicious-pattern = anomaly to review; security-incident = needs a human; notice = operational info.");
-  if (persistenceNote) push(`Evidence persistence: ${String(persistenceNote).slice(0, 220)}`);
   push("");
   if (Array.isArray(statusRows) && statusRows.length) {
     push("SECURITY POSTURE — 7 AREAS (most serious = RED ALERT; operational gaps = WARNING/NOTICE, never red)");
@@ -349,12 +346,6 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
     // Only a FRESH medium+ incident writes a PDF — repeats inside one throttle
     // window never mint new "breaches".
     if (!e.dup && (LEVELS[e.level] ?? 0) >= LEVELS.medium) schedulePdf();
-    // Extreme breach (fresh critical): refresh the PDF at once (full evidence
-    // copy) and keep a 3-minute cadence while one stays active.
-    if (!e.dup && e.level === "critical") {
-      ensureBreachTimer();
-      try { writeLatestPdf().catch(() => {}); } catch {}
-    }
     return e;
   }
 
@@ -403,48 +394,7 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
     });
   }
 
-  // Monitoring-PDF cadence (office request): the latest PDF refreshes every
-  // 5 minutes on its own, so data/ always carries a fresh monitoring report. An
-  // EXTREME breach (a fresh critical event) refreshes it AT ONCE and then
-  // every 3 minutes while one stays active. Timer writes are quiet latest-only
-  // refreshes (no terminal spam, no timestamped pile-up); real incidents still
-  // mint timestamped evidence through the normal path.
-  const NORMAL_PDF_MS = 5 * 60 * 1000;
-  const BREACH_PDF_MS = 3 * 60 * 1000;
-  const BREACH_RECENT_MS = 30 * 60 * 1000;
-  let pdfRefreshTimer = null;
-  let breachTimer = null;
-  function extremeBreachActive() {
-    try {
-      const now = Date.now();
-      return incidentList().some((inc) => inc.maxLevel === "critical" && (now - (Number(inc.lastMs) || 0)) < BREACH_RECENT_MS);
-    } catch { return false; }
-  }
-  function refreshLatestQuiet() {
-    try { writeLatestPdf({ latestOnly: true, quiet: true }).catch(() => {}); } catch {}
-  }
-  function ensureBreachTimer() {
-    if (breachTimer) return;
-    breachTimer = setInterval(() => {
-      try {
-        if (!extremeBreachActive()) { clearInterval(breachTimer); breachTimer = null; return; }
-        refreshLatestQuiet();
-      } catch { try { clearInterval(breachTimer); } catch {} breachTimer = null; }
-    }, BREACH_PDF_MS);
-    if (breachTimer.unref) breachTimer.unref();
-  }
-  // Started once per server boot (serve.mjs + vite-cms-backend.mjs). Unref'd:
-  // never holds the process open, never blocks serving.
-  function startPdfRefresh() {
-    if (pdfRefreshTimer) return () => {};
-    pdfRefreshTimer = setInterval(() => { refreshLatestQuiet(); }, NORMAL_PDF_MS);
-    if (pdfRefreshTimer.unref) pdfRefreshTimer.unref();
-    try { if (extremeBreachActive()) ensureBreachTimer(); } catch {}
-    return () => { try { clearInterval(pdfRefreshTimer); } catch {} pdfRefreshTimer = null; };
-  }
-  async function writeLatestPdf(opts = {}) {
-    const latestOnly = !!(opts && opts.latestOnly);
-    const quiet = !!(opts && opts.quiet);
+  async function writeLatestPdf() {
     const list = incidentList();
     const review = incidentsNeedingReview();
     // Same 7-area board inside every auto-written PDF (best effort — the
@@ -454,17 +404,12 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
       const { runSecurityChecks } = await import("./security-checks.mjs");
       statusRows = await runSecurityChecks(base);
     } catch { statusRows = null; }
-    let persistNote = "";
-    try { persistNote = getPersistence().reason || (getPersistence().persistent ? "PERSISTENT" : "EPHEMERAL"); } catch {}
-    const buf = buildPdfBuffer(events.slice(-300), review.length, list.slice(-120), statusRows, persistNote);
+    const buf = buildPdfBuffer(events.slice(-300), review.length, list.slice(-120), statusRows);
     try {
       await mkdir(dir, { recursive: true });
-      if (!latestOnly) {
-        const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-        await writeFile(path.join(dir, `security-report-${stamp}.pdf`), buf);
-      }
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+      await writeFile(path.join(dir, `security-report-${stamp}.pdf`), buf);
       await writeFile(path.join(dir, "security-report-latest.pdf"), buf);
-      if (quiet) return path.join(dir, "security-report-latest.pdf");
       const done = {
         ts: new Date().toISOString(),
         level: "info",
@@ -531,12 +476,12 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
           if (liveOnline !== false) {
             liveOnline = false;
             log({
-              level: "low",
+              level: "medium",
               kind: "live-offline",
               ip: "-",
               route: clean,
               detail: `live deploy answered ${r ? r.status : "no response"}`,
-              hint: "a deploy/restart naps it briefly. On a paid plan (Starter and up) Render never sleeps the box — a longer outage is a failed deploy, a crashed process or a full disk: check Render Events + Logs and confirm the instance type is Starter or higher. A persistent disk saves your data, not wakefulness. Office copy keeps serving baked words and syncs on return.",
+              hint: "check the host logs; on Render free tier this is usually a sleep — a keep-awake ping (e.g. UptimeRobot every 5 min to /version.json) avoids the 30-60s cold boot. Office copy keeps serving baked words and syncs on return.",
               source: "live",
               online: false,
             });
@@ -547,12 +492,12 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
         if (liveOnline !== false) {
           liveOnline = false;
           log({
-            level: "low",
+            level: "medium",
             kind: "live-offline",
             ip: "-",
             route: clean,
-            detail: "live deploy unreachable (offline, restarting, or no network)",
-            hint: "a deploy/restart naps it briefly. On a paid plan (Starter and up) Render never sleeps the box — a longer outage is a failed deploy, a crashed process or a full disk: check Render Events + Logs and confirm the instance type is Starter or higher. A persistent disk saves your data, not wakefulness. Office copy keeps serving baked words and syncs on return.",
+            detail: "live deploy unreachable (offline, sleeping, or no network)",
+            hint: "check host logs / keep-awake ping; office copy keeps serving baked words and syncs on return.",
             source: "live",
             online: false,
           });
@@ -567,20 +512,5 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
     return () => clearInterval(h);
   }
 
-  function buildPdfSync() {
-    let persistNote2 = "";
-    try { persistNote2 = getPersistence().reason || ""; } catch {}
-    return buildPdfBuffer(events.slice(-300), incidentsNeedingReview().length, incidentList().slice(-120), null, persistNote2);
-  }
-  async function buildPdfWithBoard() {
-    let statusRows2 = null;
-    try {
-      const { runSecurityChecks } = await import("./security-checks.mjs");
-      statusRows2 = await runSecurityChecks(base);
-    } catch { statusRows2 = null; }
-    let persistNote3 = "";
-    try { persistNote3 = getPersistence().reason || ""; } catch {}
-    return buildPdfBuffer(events.slice(-300), incidentsNeedingReview().length, incidentList().slice(-120), statusRows2, persistNote3);
-  }
-  return { log, getEvents, getIncidents, getPersistence, incidentsNeedingReview, writeLatestPdf, startPdfRefresh, extremeBreachActive, startLiveWatch, buildPdf: buildPdfSync, buildPdfWithBoard, _events: events };
+  return { log, getEvents, getIncidents, getPersistence, incidentsNeedingReview, writeLatestPdf, startLiveWatch, buildPdf: () => buildPdfBuffer(events.slice(-300), incidentsNeedingReview().length, incidentList().slice(-120)), _events: events };
 }

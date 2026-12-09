@@ -88,42 +88,42 @@ var MAX_INVITES = 20;
 var INVITE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /* SHA-256 of the admin password (hex). Generated at build time; the plaintext
-   never appears in this source. Restored per office request (note 446): the
-   shipped default signs the office in on a fresh copy; a dashboard password
-   change overrides it in the store (see writeMeta) and survives restarts. */
+   never appears in this source. */
 var ADMIN_HASH = "ef797c8118f02dfb649607dd5d3f8c7623048c9c063d532cc95c5ed7a898a64f";
 
-/* A changed main password lives in the store beside the words (see writeMeta)
-   and in the host's LOCAL cache file below — never in this source, never in
-   git. Only hashes are ever stored, never the password itself. Applied after
-   loadState below. */
+/* A changed main password is stored as a hash override in the meta blob (see
+   writeMeta) — the shipped hash above stays as the fallback. Only the hash is
+   ever stored, never the password itself. */
 
 /* How many times the main password has changed. Reported with every sign-in
    and content answer so a browser holding the old password signs itself out
    the moment it hears a newer number — no reload, no confusion. */
 var PWGEN = 0;
+/* Changed main password (state-only, via the office UI). Never holds the env
+   fallback below — the env is not persisted, so a later env edit still takes
+   effect after a state wipe. Only the hash is ever stored. */
 var MAIN_HASH = "";
-/* Password sync across copies (note 457 — one password everywhere, AUTOMATIC,
-   no card, no code): the two backends prove each password change with the
-   password they already hold — no shared secret to provision, nothing to
-   copy. A push carries the new hash plus proof of the OLD hash, bound to
-   that exact update; the other copy applies it only when the proof matches
-   the hash it holds (or the one it held just before, so an offline window
-   heals on return). Only hashes travel, never passwords, over direct HTTPS,
-   never through the public feed/bake/git. */
-var PW_PREV = "";
-/* Credential channels (note 446 — custom hashes are never committed):
-   - ADMIN_HASH_OVERRIDE (protected env, set by the host, never committed):
-     manual setup / recovery. A 64-hex SHA-256 only, never the password.
-   - data/admin-hash.json (LOCAL disk cache, git-ignored, never pushed — see
-     cms-local.mjs persistAdminHash): written on every dashboard password
-     change so office restarts recover it with no env edit. Useless on a
-     diskless host (wiped with the disk), where the env var is required.
-   Both are applied AFTER loadState() below, so the live store's own hash
-   (a dashboard change) always wins, then the local file, then the env
-   override — and with none of them set the shipped ADMIN_HASH above signs
-   the office in. Only hashes ever ride either channel; the plaintext appears
-   nowhere. */
+/* Protected-env override (set by the host from ADMIN_HASH_OVERRIDE, never
+   committed): when a valid 64-hex SHA-256 rides self, it becomes the
+   main-password hash when no UI-changed hash is stored — so a diskless
+   host sleep/reset keeps the office's real password. Only a hash ever rides
+   here; the plaintext appears nowhere. Normal runs ignore this entirely.
+   Kept apart from MAIN_HASH so loadState (which restores the UI-changed
+   hash) can never wipe it: effective hash is MAIN_HASH || ENV_HASH ||
+   ADMIN_HASH everywhere. */
+var ENV_HASH = "";
+try {
+  if (typeof self.__adminHashOverride === "string" && /^[0-9a-f]{64}$/.test(self.__adminHashOverride)) {
+    ENV_HASH = self.__adminHashOverride;
+  }
+} catch (e) {
+  /* an unreadable override must never break boot — shipped hash stands */
+}
+/* Effective main-password hash: UI-changed state wins, then the host env,
+   then the shipped default. */
+function mainHashEffective() {
+  return MAIN_HASH || ENV_HASH || ADMIN_HASH;
+}
 
 /* ------------------------------------------------------------------- views */
 
@@ -754,7 +754,7 @@ function undoLeftSec(now) {
 }
 
 function writeMeta() {
-  var meta = JSON.stringify({ by: BY, log: LOG, logGen: LOG_GEN, subs: SUBS, invites: INVITES, totp: TOTP, mainOff: MAIN_OFF, mainHash: MAIN_HASH, pwgen: PWGEN, prevHash: PW_PREV, notes: NOTES, prev: PREV, chReady: CH_READY, mediaClean: MEDIA_CLEAN, overrideClean: OVERRIDE_CLEAN, welcomeLock: WELCOME_LOCK, publishDeploy: PUBLISH_DEPLOY, publishCode: PUBLISH_CODE, rollbacks: ROLLBACKS });
+  var meta = JSON.stringify({ by: BY, log: LOG, logGen: LOG_GEN, subs: SUBS, invites: INVITES, totp: TOTP, mainOff: MAIN_OFF, mainHash: MAIN_HASH, pwgen: PWGEN, notes: NOTES, prev: PREV, chReady: CH_READY, mediaClean: MEDIA_CLEAN, overrideClean: OVERRIDE_CLEAN, welcomeLock: WELCOME_LOCK, publishDeploy: PUBLISH_DEPLOY, publishCode: PUBLISH_CODE, rollbacks: ROLLBACKS });
   META_CHARS = meta.length;
   writeString(meta, BASE_CHARS + SECTION_CHARS);
   /* The header carries META_CHARS: without this, an admin-only change (an
@@ -904,7 +904,6 @@ function loadState() {
     MAIN_OFF = !!(parsed && parsed.mainOff);
     MAIN_HASH = typeof parsed.mainHash === "string" && /^[0-9a-f]{64}$/.test(parsed.mainHash) ? parsed.mainHash : "";
     PWGEN = typeof parsed.pwgen === "number" && parsed.pwgen >= 0 ? Math.floor(parsed.pwgen) : 0;
-    PW_PREV = typeof parsed.prevHash === "string" && /^[0-9a-f]{64}$/.test(parsed.prevHash) ? parsed.prevHash : "";
     NOTES = typeof parsed.notes === "number" && parsed.notes >= 0 ? Math.floor(parsed.notes) : 0;
     PREV = cleanPrev(parsed.prev);
     ROLLBACKS = cleanRollbacks(parsed.rollbacks);
@@ -927,7 +926,6 @@ function loadState() {
     MAIN_OFF = false;
     MAIN_HASH = "";
     PWGEN = 0;
-    PW_PREV = "";
     PREV = null;
     CH_READY = false;
     MEDIA_CLEAN = false;
@@ -948,8 +946,11 @@ function loadState() {
 }
 
 /* Write one section blob (value === null clears it).
-   Returns an error string, or "" on success. */
-function setSection(id, value) {
+   Returns an error string, or "" on success. Pass defer=true to skip the
+   trailing writeMeta/writeHeader when a caller writes several sections and
+   flushes once at the end (publish, adopts, undo, rollback) — the bytes on
+   disk are identical, with one meta re-encode instead of one per section. */
+function setSection(id, value, defer) {
   var found = -1;
   for (var i = 0; i < INDEX.length; i++) {
     if (INDEX[i].id === id) {
@@ -987,30 +988,14 @@ function setSection(id, value) {
     if (INDEX[j].off > at) INDEX[j].off += delta;
   }
   SECTION_CHARS = totalSectionChars();
-  writeMeta();
-  writeHeader();
+  if (defer !== true) {
+    writeMeta();
+    writeHeader();
+  }
   return "";
 }
 
 loadState();
-
-/* Office-password setup (note 446 — shipped default restored): after the
-   store loads, fill a missing hash from the local file first, then the env
-   override — the live store's own hash (a dashboard password change) always
-   wins, then the local cache, then the env var, then the shipped ADMIN_HASH
-   above. Never throws. */
-try {
-  if (!MAIN_HASH) {
-    var durableHash = (typeof self.__durableAdminHash === "string" && /^[0-9a-f]{64}$/.test(self.__durableAdminHash)) ? self.__durableAdminHash : "";
-    var envHash = (typeof self.__adminHashOverride === "string" && /^[0-9a-f]{64}$/.test(self.__adminHashOverride)) ? self.__adminHashOverride : "";
-    if (durableHash || envHash) MAIN_HASH = durableHash || envHash;
-  }
-  if (!MAIN_HASH && !ADMIN_HASH) {
-    try { console.log("cms backend: NO admin password configured — sign-in is locked. Change the password in Admin Security, then restart."); } catch (e) {}
-  }
-} catch (e) {
-  /* an unreadable file/override must never break boot — shipped default stands */
-}
 
 /* A stored handle clears once, on the first boot of this update, on every copy that runs
    it — no reset tap, no retype, and restoring it must not re-put a handle in
@@ -1207,29 +1192,33 @@ function isSub(conn) {
   return !!ident && ident.role === "sub";
 }
 
-/* Single active main admin (note 458 — office request): while one main admin
-   is signed in, no other main admin may sign in until that session ends
-   (sign-out, conn close, or 15 idle minutes). Stale (idle-expired) entries
-   are swept here so a dead tab never blocks the next sign-in. Sub-admins
-   are untouched — only the main seat is single. */
-function mainActiveElsewhere(conn) {
+/* Single main-admin session: only one live main admin at a time. True when
+   another connection holds a live (unexpired) main session. Expired mains
+   are evicted here so a stale tab never blocks the office. Sub-admins are
+   untouched — they stay concurrent. */
+function otherMainLive(exceptId) {
+  var now = Date.now();
+  var found = false;
   try {
-    var now = Date.now();
-    var ids = [];
     adminIds.forEach(function (ident, id) {
-      if (id !== conn.id && ident && ident.role === "main") ids.push(id);
+      if (id === exceptId) return;
+      if (!ident || ident.role !== "main") return;
+      if (!admins.has(id)) return;
+      var last = null;
+      try { last = adminLast.get(id); } catch (e) {}
+      if (last && now - last <= SESSION_MS) {
+        found = true;
+      } else {
+        /* Expired or unstamped — free the slot. */
+        try { admins.delete(id); } catch (e) {}
+        try { adminIds.delete(id); } catch (e) {}
+        try { adminLast.delete(id); } catch (e) {}
+        try { pending2fa.delete(id); } catch (e) {}
+        try { seenAdmin.delete(id); } catch (e) {}
+      }
     });
-    for (var i = 0; i < ids.length; i++) {
-      var last = adminLast.get(ids[i]);
-      if (last && now - last <= SESSION_MS) return true;
-      try {
-        admins.delete(ids[i]);
-        adminIds.delete(ids[i]);
-        adminLast.delete(ids[i]);
-      } catch (e) {}
-    }
   } catch (e) {}
-  return false;
+  return found;
 }
 
 /* Re-stamp this conn's admin session (a successful sign-in or admin action).
@@ -1441,22 +1430,6 @@ self.rpc = {
      whether this conn may write. Reads report, never stamp. */
   checkAdmin: function (info) {
     return ok({ admin: sessionLive(info.conn) });
-  },
-  /* Explicit sign-out (note 458): ends THIS connection's admin session at
-     once, freeing the single main seat without waiting out the 15 idle
-     minutes (the dashboard calls it on sign-out; a closing tab is freed by
-     onclose instead). Only ever touches the caller's own conn — nothing to
-     authorize, nothing else affected. */
-  signOut: function (info) {
-    try {
-      admins.delete(info.conn.id);
-      adminIds.delete(info.conn.id);
-      adminLast.delete(info.conn.id);
-      seenAdmin.delete(info.conn.id);
-      pending2fa.delete(info.conn.id);
-      connFails.delete(info.conn.id);
-    } catch (e) {}
-    return ok({});
   },
 
   /* Office-reported on-air answer (note 318): reads are public (visitors ask
@@ -1694,8 +1667,8 @@ self.rpc = {
     LOG.unshift(adoptEntry);
     if (LOG.length > MAX_LOG) LOG.length = MAX_LOG;
     for (i = 0; i < ids.length; i++) {
-      var err = setSection(ids[i], payload.sections[ids[i]]);
-      if (err) return fail(err);
+      var err = setSection(ids[i], payload.sections[ids[i]], true);
+      if (err) { writeMeta(); writeHeader(); return fail(err); }
     }
     if (undoSnap) {
       undoSnap.at = AT;
@@ -1759,8 +1732,8 @@ self.rpc = {
     }
     if (free < 8192) return fail("no-space");
     for (i = 0; i < ids.length; i++) {
-      var err = setSection(ids[i], payload.sections[ids[i]]);
-      if (err) return fail(err);
+      var err = setSection(ids[i], payload.sections[ids[i]], true);
+      if (err) { writeMeta(); writeHeader(); return fail(err); }
     }
     /* Same stale-tab guard as publish: the words adopt, but only a
        same-or-newer update may move the deploy and code. */
@@ -1855,7 +1828,7 @@ self.rpc = {
       return fail("denied");
     }
     var digest = sha256Hex(password);
-    var mainMatch = digest === (MAIN_HASH || ADMIN_HASH);
+    var mainMatch = digest === mainHashEffective();
     var i, subIdx = -1;
     for (i = 0; i < SUBS.length; i++) {
       if (SUBS[i].hash === digest) {
@@ -1872,10 +1845,10 @@ self.rpc = {
         noteFail(netFails, connectKey(info.conn));
         return fail("denied");
       }
-      /* Single main seat (note 458): another live main session holds it —
-         this sign-in waits until that session ends. No rate-limit mark: the
-         password was right; this is queuing, not guessing. */
-      if (mainActiveElsewhere(info.conn)) return fail("main-active");
+      /* One main admin at a time: a live main session elsewhere refuses a
+         second sign-in until it signs out or idles out (15 min). Not a
+         guessing failure — no rate-limit burn. */
+      if (otherMainLive(info.conn.id)) return fail("main-active");
       if (TOTP) {
         pending2fa.set(info.conn.id, Date.now());
         if (pending2fa.size > 3000) pending2fa.clear();
@@ -1984,11 +1957,7 @@ self.rpc = {
     var raw = payload.code;
     if (!raw || raw.length > 140) return bad("bad-code");
     var done = function () {
-      /* Single main seat (note 458): re-checked at the moment the keys are
-         minted — someone may have taken the seat during step one. The pending
-         step is consumed either way; the office starts over after the seat
-         frees. No rate-limit mark: the code was right. */
-      if (mainActiveElsewhere(info.conn)) {
+      if (otherMainLive(info.conn.id)) {
         pending2fa.delete(info.conn.id);
         return fail("main-active");
       }
@@ -2008,6 +1977,19 @@ self.rpc = {
       return done();
     }
     return bad("bad-code");
+  },
+
+  /* Explicit sign-out: frees the single main-admin slot at once, so a
+     second main can sign in without waiting out the 15-minute idle. Client
+     logout calls this best-effort; closing the tab frees via onclose either
+     way. Always ok — signing out twice is harmless. */
+  logout: function (info) {
+    try { admins.delete(info.conn.id); } catch (e) {}
+    try { adminIds.delete(info.conn.id); } catch (e) {}
+    try { adminLast.delete(info.conn.id); } catch (e) {}
+    try { pending2fa.delete(info.conn.id); } catch (e) {}
+    try { seenAdmin.delete(info.conn.id); } catch (e) {}
+    return ok({});
   },
 
   totpStatus: function (info) {
@@ -2138,10 +2120,8 @@ self.rpc = {
 
   /* Change the main password. Takes the signed-in main admin — the session is
      the proof — and only while two-factor is on, plus the security answer (or
-     a current app code) with every change. The caller normally sends the
-     SHA-256 hex (only the hash leaves the browser); it may instead send the
-     new password itself and the backend hashes it — either way only the hash
-     is ever stored. The old password stops
+     a current app code) with every change. The new password is hashed by the
+     caller (SHA-256 hex); only the hash is ever stored. The old password stops
      working everywhere at once: the generation bumps, every other main-admin
      session is signed out on the spot, and a nudge tells their tabs to clear
      themselves — sub-admins are untouched, their passwords did not change. */
@@ -2155,30 +2135,12 @@ self.rpc = {
     } catch (e) {
       return fail("bad-payload");
     }
+    if (!payload || typeof payload.hash !== "string" || !/^[0-9a-f]{64}$/.test(payload.hash)) return fail("bad-password");
     if (!payload || typeof payload.proof !== "string" || !payload.proof) return fail("bad-payload");
-    var newMainHash = "";
-    if (payload && typeof payload.hash === "string" && /^[0-9a-f]{64}$/.test(payload.hash)) {
-      newMainHash = payload.hash;
-    } else if (payload && typeof payload.password === "string" && payload.password.length >= 8 && payload.password.length <= 128) {
-      /* Backend hashing: the new password arrived itself (authenticated
-         session, never logged); hash it here so only the hash is stored. */
-      try {
-        newMainHash = sha256Hex(payload.password);
-      } catch (e) {
-        newMainHash = "";
-      }
-      if (!/^[0-9a-f]{64}$/.test(newMainHash)) return fail("bad-password");
-    } else {
-      return fail("bad-password");
-    }
     var cleaned = cleanCode(payload.proof);
     var proved = !!(cleaned && totpCheck(TOTP.secret, cleaned));
     if (!proved && !fallbackKind(payload.proof)) return fail("bad-code");
-    /* Password-proof sync (note 457): remember the hash this change replaces
-       (the effective one — the shipped default counts when nothing custom is
-       stored), so the other copy can prove the change with it. */
-    PW_PREV = MAIN_HASH || ADMIN_HASH;
-    MAIN_HASH = newMainHash;
+    MAIN_HASH = payload.hash;
     PWGEN++;
     /* Every other main-admin session ends here (their password changed);
        sub-admin sessions are untouched — their passwords did not change. */
@@ -2201,121 +2163,6 @@ self.rpc = {
       /* a missed nudge is harmless: clients refresh on next load */
     }
     return ok({ pwgen: PWGEN });
-  },
-
-  /* Password sync across copies (note 457 — AUTOMATIC, no card, no code).
-     Two doors, both hash-only (the password itself never travels), both proved
-     with a password the sender ALREADY holds — so there is nothing to set up,
-     copy or paste, ever. A push carries proof of the OLD password bound to
-     that exact update: proof = sha256Hex(oldHash + "|pw-sync-v1|" + gen +
-     "|" + newHash). A pull carries proof of the password the puller holds
-     now: proof = sha256Hex(hash + "|pw-sync-v1|pull").
-     The receiver applies a push only when the proof matches the hash it holds
-     now (MAIN_HASH, the shipped ADMIN_HASH default counting when nothing
-     custom is stored — a box still on the public default concedes nothing an
-     intruder lacks), or the hash it held just before (PW_PREV, so a change
-     made while the other copy was offline still lands when it returns). The
-     shipped default NEVER counts as a *previous* hash (it is public — anyone
-     could forge it). Copies that converged by typing the same password on
-     both adopt the higher generation proof-free (same hash already held —
-     nothing secret moves). Strictly newer generations only (ties keep local
-     and are reported, so two apart-changes never silently win); a newer
-     arrival evicts other main sessions like a local change, sub-admins
-     untouched. Rate-limited like login; hashes and generations never logged. */
-  pushAuth: function (info, raw) {
-    if (!allowAttempt(info.conn)) return fail("rate");
-    var payload;
-    try {
-      payload = JSON.parse(raw);
-    } catch (e) {
-      noteFail(connFails, info.conn.id);
-      noteFail(netFails, connectKey(info.conn));
-      return fail("bad-payload");
-    }
-    var hash = payload && typeof payload.mainHash === "string" ? payload.mainHash.toLowerCase() : "";
-    if (!/^[0-9a-f]{64}$/.test(hash)) return fail("bad-value");
-    var gen = payload && typeof payload.pwgen === "number" && payload.pwgen >= 0 && payload.pwgen <= 999999 ? Math.floor(payload.pwgen) : -1;
-    if (gen < 0) return fail("bad-value");
-    /* Same hash, higher generation (note 457): the copies converged by typing
-       the same password on both — adopting the higher PUBLIC generation
-       conveys no secret (this copy already holds the hash), so no proof is
-       needed. No session eviction, no tab nudge: the password did not change. */
-    if (MAIN_HASH && hash === MAIN_HASH) {
-      if (gen <= PWGEN) return ok({ pwgen: PWGEN, kept: true });
-      PWGEN = gen;
-      writeMeta();
-      return ok({ pwgen: PWGEN });
-    }
-    var proof = payload && typeof payload.proof === "string" ? payload.proof.toLowerCase() : "";
-    if (!/^[0-9a-f]{64}$/.test(proof)) {
-      noteFail(connFails, info.conn.id);
-      noteFail(netFails, connectKey(info.conn));
-      return fail("denied");
-    }
-    /* The proof binds the old hash to this exact update. It matches either
-       what this copy holds now (the shipped default counting when nothing
-       custom is stored), or what it held just before — never the shipped
-       default as a previous hash, which anyone could forge. */
-    var cur = MAIN_HASH || ADMIN_HASH;
-    var expectCur = cur ? sha256Hex(cur + "|pw-sync-v1|" + gen + "|" + hash) : "";
-    var prevUsable = (PW_PREV && PW_PREV !== ADMIN_HASH) ? PW_PREV : "";
-    var expectPrev = prevUsable ? sha256Hex(prevUsable + "|pw-sync-v1|" + gen + "|" + hash) : "";
-    if (proof !== expectCur && (proof !== expectPrev || !expectPrev)) {
-      noteFail(connFails, info.conn.id);
-      noteFail(netFails, connectKey(info.conn));
-      return fail("denied");
-    }
-    if (gen <= PWGEN) return ok({ pwgen: PWGEN, kept: true });
-    PW_PREV = MAIN_HASH || ADMIN_HASH;
-    MAIN_HASH = hash;
-    PWGEN = gen;
-    var evicted = [];
-    adminIds.forEach(function (ident, id) {
-      if (ident && ident.role === "main") {
-        admins.delete(id);
-        adminIds.delete(id);
-        evicted.push(id);
-      }
-    });
-    try {
-      for (var ei = 0; ei < evicted.length; ei++) adminLast.delete(evicted[ei]);
-    } catch (e) {}
-    noteLog("admin", "Password sync from the other copy", info.conn, null, null, "");
-    writeMeta();
-    try {
-      pubsub.publish("content", JSON.stringify({ rev: REV, at: AT, by: BY }));
-    } catch (e) {}
-    return ok({ pwgen: PWGEN });
-  },
-  pullAuth: function (info, raw) {
-    if (!allowAttempt(info.conn)) return fail("rate");
-    var payload;
-    try {
-      payload = JSON.parse(raw);
-    } catch (e) {
-      noteFail(connFails, info.conn.id);
-      noteFail(netFails, connectKey(info.conn));
-      return fail("bad-payload");
-    }
-    var proof = payload && typeof payload.proof === "string" ? payload.proof.toLowerCase() : "";
-    if (!/^[0-9a-f]{64}$/.test(proof)) {
-      noteFail(connFails, info.conn.id);
-      noteFail(netFails, connectKey(info.conn));
-      return fail("denied");
-    }
-    /* The puller proves the password it holds now (or the one just before —
-       never the shipped default as a previous hash). Only then does this copy
-       reveal its hash + generation for the other copy's follow loop. */
-    var cur = MAIN_HASH || ADMIN_HASH;
-    var okCur = cur && proof === sha256Hex(cur + "|pw-sync-v1|pull");
-    var prevUsable = (PW_PREV && PW_PREV !== ADMIN_HASH) ? PW_PREV : "";
-    var okPrev = prevUsable && proof === sha256Hex(prevUsable + "|pw-sync-v1|pull");
-    if (!okCur && !okPrev) {
-      noteFail(connFails, info.conn.id);
-      noteFail(netFails, connectKey(info.conn));
-      return fail("denied");
-    }
-    return ok({ mainHash: MAIN_HASH || "", pwgen: PWGEN });
   },
 
   /* Any signed-in admin may ask whether the main password still works. */
@@ -2611,8 +2458,8 @@ self.rpc = {
     }
 
     for (i = 0; i < ids.length; i++) {
-      var err = setSection(ids[i], payload.sections[ids[i]]);
-      if (err) return fail(err);
+      var err = setSection(ids[i], payload.sections[ids[i]], true);
+      if (err) { writeMeta(); writeHeader(); return fail(err); }
     }
     /* The publish landed whole: the superseded set becomes the undo window. */
     if (undoSnap) {
@@ -2715,13 +2562,13 @@ self.rpc = {
         Object.prototype.hasOwnProperty.call(SECTIONS, cur) &&
         !Object.prototype.hasOwnProperty.call(prev.sections, cur)
       ) {
-        var clr = setSection(cur, null);
-        if (clr) return fail(clr);
+        var clr = setSection(cur, null, true);
+        if (clr) { writeMeta(); writeHeader(); return fail(clr); }
       }
     }
     for (var i = 0; i < ids.length; i++) {
-      var err = setSection(ids[i], prev.sections[ids[i]]);
-      if (err) return fail(err);
+      var err = setSection(ids[i], prev.sections[ids[i]], true);
+      if (err) { writeMeta(); writeHeader(); return fail(err); }
     }
     var by = BY;
     var undoDeploy = "";
@@ -2920,8 +2767,8 @@ self.rpc = {
       if (Object.prototype.hasOwnProperty.call(SECTIONS, kk)) keepRb[kk] = SECTIONS[kk];
     }
     for (pi = 0; pi < ids.length; pi++) {
-      var werr = setSection(ids[pi], secs[ids[pi]] === undefined ? null : secs[ids[pi]]);
-      if (werr) return fail(werr);
+      var werr = setSection(ids[pi], secs[ids[pi]] === undefined ? null : secs[ids[pi]], true);
+      if (werr) { writeMeta(); writeHeader(); return fail(werr); }
     }
     var undoSnapRb = null;
     if (Object.keys(keepRb).length) undoSnapRb = { at: 0, rev: REV, sections: keepRb };

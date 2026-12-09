@@ -146,13 +146,12 @@ Never expose the server over plain http.
 
 A Render Web Service works as the always-on backend:
 
-- Build command: `(npm ci --no-audit --no-fund || npm install --no-audit --no-fund) && npm run build` (fast: clean
-  install off the lockfile when one is committed and in sync, plain install
-  otherwise, and the build skips the duplicate seed bake + the datacenter
-  YouTube read). Committing `package-lock.json` (run `npm install` once on
-  your own computer and commit the generated file) still speeds deploys up —
-  but a missing or stale lock no longer reds the build (note 445: update zips
-  never carry the lockfile).
+- Build command: `npm ci --no-audit --no-fund && npm run build` (fast: clean
+  install off the lockfile, no audit/fund passes, and the build skips the
+  duplicate seed bake + the datacenter YouTube read). First run `npm install`
+  once on your own computer and commit the generated `package-lock.json` —
+  without it `npm ci` fails and you must use `npm install` in the build
+  command instead (slower, resolves every version fresh on each deploy).
 - Start command: `node scripts/serve.mjs`
 - Health Check Path: `/healthz` (answers instantly, so the deploy reports
   healthy the moment the port opens instead of waiting out the old YouTube /
@@ -165,27 +164,21 @@ A Render Web Service works as the always-on backend:
   one the worst a restart does is return to the last deploy, never to empty.
   Either way, keep taking Tools backups: they are the way back if words are
   ever deleted by hand.
-- Administrator *accounts* partly need the disk (note 433): sub-admins, invites
-  and two-factor live in `data/cms-state.bin` beside the words, so on a
-  diskless service every sleep/restart keeps the words but forgets sub-admins —
-  nobody is locked out (the shipped default password still works, or the env var
-  below if a custom password was set), but the office
-  signs sub-admins up again. A custom main password without a disk needs the
-  env var below (it wipes with the disk); with a disk the local cache survives.
-  Mount a persistent disk at `data` to keep every account across sleeps exactly
-  like words. Either way a code deploy never resets accounts: clean deploys
-  clear words only, never the roster.
-- **Custom office password on a diskless host (note 446):** the shipped default
-  in `scripts/cms-server.js` signs the office in everywhere. To use a custom
-  password on Render, run `npm run set-admin-hash` on the
-  office machine, copy the printed 64-hex hash, and set it as
-  `ADMIN_HASH_OVERRIDE` in the Render dashboard (Environment). After a dashboard password
-  change, update the env var too — the dashboard-saved file
-  (`data/admin-hash.json`) is a git-ignored LOCAL cache only and wipes with
-  the disk.
-  With a disk mounted at `data/`, the local cache file survives restarts, so
-  the office can skip the env var on that host — but setting it anyway is
-  harmless and covers disk wipes.
+- Administrator *accounts* need the disk (note 433): the main-password change,
+  sub-admins, invites and two-factor live in `data/cms-state.bin` beside the
+  words, so on a diskless service every sleep/restart keeps the words but
+  returns sign-in to the shipped default password and forgets sub-admins —
+  nobody is locked out (the default password still works), but the office
+  signs sub-admins up again. Mount a persistent disk at `data` to keep
+  accounts across sleeps exactly like words. Either way a code deploy never
+  resets accounts: clean deploys clear words only, never the roster.
+- **Without a disk, keep the office password anyway:** set
+  `ADMIN_HASH_OVERRIDE` in the Render dashboard (Service → Environment) to
+  the 64-hex SHA-256 of the office password (compute locally with
+  `node -e "console.log(require('crypto').createHash('sha256').update('YOUR-PASSWORD','utf8').digest('hex'))"` —
+  never commit the password or the hash to git). Diskless sleeps then keep
+  the real password instead of falling back to the shipped default.
+  With a disk mounted at `data`, this is unnecessary.
 - **Security evidence without a disk is ephemeral:** `data/security-events.jsonl`
   and the PDFs live on the local disk, which Render wipes on sleep/restart
   unless a disk is mounted. The server logs this at boot and

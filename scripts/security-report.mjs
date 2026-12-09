@@ -68,25 +68,6 @@ for (const e of events) {
     });
   }
 }
-const liveOnlineAfter = new Map();
-for (const e of events) {
-  if (e && e.kind === "live-online") {
-    const t = Date.parse(e.ts) || 0;
-    const r = String(e.route || "");
-    if (!liveOnlineAfter.has(r) || t > liveOnlineAfter.get(r)) liveOnlineAfter.set(r, t);
-  }
-}
-for (const inc of incidents.values()) {
-  if (inc.kind === "live-offline") {
-    const ord = { info: 0, low: 1, medium: 2, high: 3, critical: 4 };
-    if ((ord[inc.maxLevel] ?? 0) > 1) inc.maxLevel = "low";
-    const back = liveOnlineAfter.get(String(inc.route || ""));
-    if (back && back > inc.lastMs) {
-      inc.resolved = true;
-      inc.sample = String(inc.sample || "") + " — resolved: live back online afterwards";
-    }
-  }
-}
 const list = [...incidents.values()].sort((a, b) => (a.lastMs < b.lastMs ? 1 : -1));
 const review = list.filter((inc) => {
   if (inc.class === "security-incident") return true;
@@ -135,8 +116,7 @@ for (const inc of list.slice(0, 50)) {
 }
 try {
   await mkdir(base, { recursive: true });
-  const persistNote = persistent ? "PERSISTENT — evidence survives restarts" : "EPHEMERAL — mount a disk at data/ (or set SECURITY_LOG_DIR) to keep evidence";
-  const buf = buildPdfBuffer(events.slice(-300), review.length, list.slice(-120), statusRows, persistNote);
+  const buf = buildPdfBuffer(events.slice(-300), review.length, list.slice(-120), statusRows);
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
   const p1 = path.join(base, `security-report-${stamp}.pdf`);
   const p2 = path.join(base, "security-report-latest.pdf");

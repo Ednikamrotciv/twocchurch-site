@@ -52,10 +52,7 @@ const Admin = React.lazy(
     import("./pages/Admin").then((m) => ({ default: m.Admin })),
   ),
 );
-/* SafeFrame is an error boundary class whose catch signature is compatible at
-   runtime, but differs from the installed React ErrorInfo declaration.  Adapt
-   only the JSX-facing type; the boundary itself remains unchanged. */
-const SafeFrameView = SafeFrame as unknown as React.ComponentType<{
+const SafeFrameForApp = SafeFrame as unknown as React.ComponentType<{
   children?: React.ReactNode;
 }>;
 
@@ -234,11 +231,11 @@ export function App() {
         {/* Never a loader page: nothing flashes while the admin chunk arrives —
             the site shell stays on screen, and a crash inside it lands on the
             error card — not a white page. */}
-        <SafeFrameView>
+        <SafeFrameForApp>
           <React.Suspense fallback={null}>
             <Admin />
           </React.Suspense>
-        </SafeFrameView>
+        </SafeFrameForApp>
         <LangAsk />
       </>
     );
@@ -372,9 +369,9 @@ function SiteApp() {
       {previewing && <PreviewBanner />}
       <Header />
       <main id="main" key={to}>
-        <SafeFrameView>
+        <SafeFrameForApp>
           <React.Suspense fallback={null}>{page}</React.Suspense>
-        </SafeFrameView>
+        </SafeFrameForApp>
       </main>
       <Footer />
       <ScrollTop />

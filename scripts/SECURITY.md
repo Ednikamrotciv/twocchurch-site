@@ -84,10 +84,6 @@ address the proxy actually saw — the first entry is attacker-controlled).
   signed-in admin conn (`?conn=` checked server-side against the live
   session table). Strangers get 403 `denied` (first hit logs low; repeats
   escalate). Test: `curl https://SITE/__security/report.pdf` → `denied`.
-- Every PDF carries the same security information: the 7-area posture board,
-  unique-incident evidence (with per-incident hints), raw events, the
-  classification legend, and the evidence-persistence note — the admin
-  download (`/__security/report.pdf`) included.
 - On a laptop the disk persists. **On Render the local disk is EPHEMERAL
   unless a persistent disk is mounted**: without one, sleeps/restarts wipe
   the JSONL + PDFs. The boot line and `security:report` say which it is.
@@ -95,11 +91,6 @@ address the proxy actually saw — the first entry is attacker-controlled).
   mounted path. The live in-memory log + admin doors keep working regardless.
 - Terminal output is sanitized (no newlines/control chars from request
   data): logged paths cannot inject fake lines (log injection).
-- Monitoring cadence: the latest PDF refreshes itself every 5 minutes on both
-  servers, so `data/` always carries a fresh monitoring report. An extreme
-  breach (a fresh `critical` event) refreshes it at once (full timestamped
-  evidence) and then every 3 minutes while one stays active. Timer refreshes
-  are quiet latest-only rewrites — no terminal spam, no timestamped pile-up.
 
 ## 6. Authentication & CMS (unchanged guarantees, hardened wiring)
 
@@ -109,27 +100,12 @@ address the proxy actually saw — the first entry is attacker-controlled).
 - Publish, user management, password changes, security-report doors all
   enforce server-side session checks (`sessionDeny`/`sessionLive`); public
   reads (content, stamps, version) stay public by design.
-- One password everywhere, automatically (note 457 — no card, no code, no
-  setup): every password change proves the password it replaces, so one
-  change on either copy rides to the other by itself within about a minute —
-  hash-only over direct HTTPS, never the public feed/bake/git. pushAuth /
-  pullAuth verify the proof against the held (or just-previous) hash and apply
-  strictly newer generations only; the shipped default never authenticates
-  outward. Rate-limited like login; no provision doors exist. If the copies
-  ever hold different custom passwords, sync stays put and the board names
-  the one-time fix (set the same password on both copies once).
-- Shipped default restored per office request (note 446): the source carries the
-  office password hash (`ADMIN_HASH` in scripts/cms-server.js); a dashboard
-  change (Tools → *Office password*) overrides it in the live store
-  (`data/cms-state.bin` meta.mainHash) and is mirrored to the git-ignored LOCAL
-  cache `data/admin-hash.json`, so office restarts recover it with no env edit —
-  but diskless hosts cannot read the cache (it wipes with the disk), so they
-  take a custom password from `ADMIN_HASH_OVERRIDE` (64-hex only, never the
-  password). Custom hashes are never committed: auto-push unstages the cache
-  and the state bin defensively. With no custom password anywhere, the shipped
-  default signs the office in. Sessions themselves
-  stay in-memory by design (15-min idle expiry; a restart signs the office
-  back in — deploy-bound sessions do this automatically).
+- `ADMIN_HASH_OVERRIDE`: set it (64-hex SHA-256 of the password, never the
+  password) in Render dashboard > Environment to keep the office's real
+  password across diskless sleep/resets instead of falling back to the
+  shipped default. Sessions themselves stay in-memory by design (15-min
+  idle expiry; a restart signs the office back in — deploy-bound sessions
+  do this automatically).
 - The WAF body gate never blocks credential or publish bodies on signatures
   (hash-compared / allow-listed); per-IP buckets + server-side limits still
   apply, so guessing is throttled without locking out legit logins.
@@ -139,18 +115,11 @@ address the proxy actually saw — the first entry is attacker-controlled).
 
 ## 7. Render production checklist
 
-- Paid plan truth (note 456): Starter ($7, 0.5 CPU) and up NEVER sleep —
-  sleep is free-plan-only. A paid box that goes offline is a failed deploy, a
-  crashed process (OOM on 0.5 CPU) or a full disk — check Events + Logs and
-  confirm the instance type. render.yaml declares it: plan starter,
-  numInstances 1, a 1 GB disk mounted at data/, SECURITY_PERSISTENT=1.
 - Start command `node scripts/serve.mjs`; single instance is exact for the
   in-memory buckets (if ever scaled horizontally, add sticky sessions or a
   shared store — see `createWaf` note).
 - Optional env: `TRUST_PROXY=1` (non-Render reverse proxy),
-  `ADMIN_HASH_OVERRIDE=<64-hex>` (custom password on diskless hosts — the live box
-  cannot read the local hash cache there since it wipes with the disk; never the
-  password itself),
+  `ADMIN_HASH_OVERRIDE=<64-hex>` (stable office password without a disk),
   `SECURITY_LOG_DIR=/var/data/security` (evidence on a mounted disk),
   `SECURITY_PERSISTENT=1` (assert persistence reporting when the dir is
   mounted at `data/`).
@@ -187,8 +156,7 @@ If an incident needs review:
    Control), restart the backend (rotates the adopt token), rotate the admin
    password (Admin → Security) if the session was admin.
 2. `suspicious-pattern` volume / `live-offline` → usually a scraper, stuck
-   tab, or a deploy/restart nap (paid plans never sleep — free-plan sleep is
-   the only sleep); the throttle + Events/Logs hint covers it.
+   tab, or Render sleep — the throttle + keep-awake ping hint covers it.
 3. Keep `npm run backup` snapshots: the PDF + JSONL are evidence, not
    content; Tools → Backup/Restore + Publish is the way back for words.
 
@@ -205,13 +173,11 @@ Protection against unauthorized publishing | Persistent storage and backups |
 Protection against common web attacks.
 
 Severity rule: the most serious problems — live attacks, probing bursts,
-privilege escalation, WAF holes, missing publish guards, a COMMITTED
-credential (non-empty `ADMIN_HASH` in source, or a tracked
-`data/admin-hash.json`) — are RED ALERT
+privilege escalation, WAF holes, missing publish guards — are RED ALERT
 (red in the terminal, red in the PDF). Anything that is NOT an attack
-(ephemeral disk, no snapshot yet, live box asleep, no password configured
-yet, dev-only gaps) is WARNING or NOTICE (yellow/green/grey — low/medium,
-never red). A blocked request or a throttle is never a compromise; only a reviewed
+(ephemeral disk, no snapshot yet, live box asleep, default-password hygiene,
+dev-only gaps) is WARNING or NOTICE (yellow/green/grey — low/medium, never
+red). A blocked request or a throttle is never a compromise; only a reviewed
 security-incident may escalate.
 
 ```sh

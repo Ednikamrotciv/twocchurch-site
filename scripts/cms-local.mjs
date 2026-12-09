@@ -57,200 +57,6 @@ function clearPublishLog(state, scriptSrc) {
   }
 }
 
-export async function persistAdminHash(rootDir, raw, bodyText) {
-  /* Mirror a dashboard password change to data/admin-hash.json (hash only).
-     LOCAL disk cache — git-ignored, never pushed (note 446: custom hashes never
-     ride git; the shipped default stays in source per office request). Office
-     restarts recover the password with no env edit; useless on
-     a diskless host, where ADMIN_HASH_OVERRIDE is required. Accepts the same
-     two shapes the server does: {hash} (the dashboard default — only the
-     hash leaves the browser) or {password} (hashed here, never stored).
-     Best-effort: persistence must never break the change itself. */
-  try {
-    let hash = "";
-    try {
-      const p = JSON.parse(String(raw || ""));
-      if (p && typeof p.hash === "string" && /^[0-9a-f]{64}$/.test(p.hash)) {
-        hash = p.hash;
-      } else if (p && typeof p.mainHash === "string" && /^[0-9a-f]{64}$/.test(p.mainHash)) {
-        hash = p.mainHash.toLowerCase();
-      } else if (p && typeof p.password === "string" && p.password.length >= 8 && p.password.length <= 128) {
-        hash = createHash("sha256").update(p.password, "utf8").digest("hex");
-      }
-    } catch { return; }
-    if (!/^[0-9a-f]{64}$/.test(hash)) return;
-    let pwgen = 0;
-    try {
-      const b = JSON.parse(String(bodyText || ""));
-      if (b && typeof b.pwgen === "number" && isFinite(b.pwgen)) pwgen = Math.floor(b.pwgen);
-    } catch { /* generation unknown — the hash is what matters */ }
-    const dir = path.join(rootDir, "data");
-    await mkdir(dir, { recursive: true });
-    await writeFile(path.join(dir, "admin-hash.json"), JSON.stringify({ sha256: hash, at: new Date().toISOString(), ...(pwgen ? { pwgen } : {}) }));
-  } catch { /* best effort — the live change already landed */ }
-}
-
-/* Password sync across copies (note 457 — AUTOMATIC, no card, no code): read
-   the durable auth record (hash + generation + previous hash) straight from
-   the store file. Best-effort: a missing/unreadable store just means nothing
-   to sync. Hashes never leave this process except over HTTPS to the other
-   copy — never to git, never to the public feed/bake. */
-export async function readLocalAuthMeta(rootDir) {
-  const empty = { mainHash: "", pwgen: 0, prevHash: "" };
-  try {
-    const bin = await readFile(path.join(rootDir, "data", "cms-state.bin"));
-    if (bin.length < 34 || bin[0] !== 0xc7 || bin[1] !== 2) return empty;
-    const dv = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
-    const metaChars = dv.getUint32(14, false);
-    const sectionChars = dv.getUint32(26, false);
-    const base = (34 + 64 * 48) / 2;
-    if ((base + sectionChars + metaChars) * 2 > bin.length || !metaChars || metaChars > 500000) return empty;
-    const metaText = Buffer.from(bin.buffer, bin.byteOffset + (base + sectionChars) * 2, metaChars * 2).toString("utf16le");
-    const parsed = JSON.parse(metaText);
-    return {
-      mainHash: parsed && typeof parsed.mainHash === "string" && /^[0-9a-fA-F]{64}$/.test(parsed.mainHash) ? parsed.mainHash.toLowerCase() : "",
-      pwgen: parsed && typeof parsed.pwgen === "number" && isFinite(parsed.pwgen) && parsed.pwgen >= 0 ? Math.floor(parsed.pwgen) : 0,
-      prevHash: parsed && typeof parsed.prevHash === "string" && /^[0-9a-fA-F]{64}$/.test(parsed.prevHash) ? parsed.prevHash.toLowerCase() : "",
-    };
-  } catch { return empty; }
-}
-
-/* Password-proof builders (note 457): what the other copy verifies — the
-   push proof binds the replaced password to that exact update, the pull
-   proof names the password this copy holds now. Hash-only, never the
-   password. Node crypto here; the server recomputes the same strings with
-   its own pure-JS SHA-256. */
-function syncProofPush(oldHash, gen, newHash) {
-  return createHash("sha256").update(oldHash + "|pw-sync-v1|" + gen + "|" + newHash, "utf8").digest("hex");
-}
-function syncProofPull(heldHash) {
-  return createHash("sha256").update(heldHash + "|pw-sync-v1|pull", "utf8").digest("hex");
-}
-/* The shipped default hash both copies know from source — usable as proof
-   ONLY against a copy that still holds the default (public there, so nothing
-   is conceded). Parsed from the server source so a future rotation stays in
-   step; empty when unparseable. */
-let shippedDefaultCache = { dir: "", hash: "" };
-async function shippedDefaultHash(rootDir) {
-  try {
-    if (shippedDefaultCache.dir === rootDir && shippedDefaultCache.hash) return shippedDefaultCache.hash;
-    const src = await readFile(path.join(rootDir, "scripts", "cms-server.js"), "utf8");
-    const m = /var ADMIN_HASH = "([0-9a-f]{64})"/.exec(src);
-    if (m) shippedDefaultCache = { dir: rootDir, hash: m[1] };
-    return m ? m[1] : "";
-  } catch { return ""; }
-}
-/* Diverged-password guidance prints at most once per half hour per outcome —
-   the follow loop runs every minute and must not spam the terminal. */
-let lastSyncWarn = { outcome: "", at: 0 };
-function syncWarn(outcome, line) {
-  try {
-    const now = Date.now();
-    if (lastSyncWarn.outcome === outcome && now - lastSyncWarn.at < 30 * 60 * 1000) return;
-    lastSyncWarn = { outcome, at: now };
-    console.warn(line);
-  } catch { /* guidance never breaks the loop */ }
-}
-/* Reprint the terminal board + status.json + PDF after a synced departure or
-   arrival (note 455's at-once refresh, extended to sync): best-effort, never
-   throws, never slows the loop. */
-async function boardNow(rootDir) {
-  try {
-    const m = await import("./refresh-board.mjs");
-    if (m && typeof m.refreshBoardNow === "function") await m.refreshBoardNow({ rootDir });
-  } catch { /* monitoring refreshes on its own cadence */ }
-}
-
-async function liveOriginForSync(rootDir) {
-  try {
-    const raw = await readFile(path.join(rootDir, "cms-server.txt"), "utf8");
-    const origin = pickLiveOrigin(raw);
-    if (origin) return origin;
-  } catch { /* no setup file — the default answers */ }
-  return DEFAULT_LIVE_ORIGIN;
-}
-
-async function postJson(origin, rpc, body, ms = 8000) {
-  const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-  const timer = ctrl ? setTimeout(() => ctrl.abort(), ms) : 0;
-  try {
-    const res = await fetch(origin + "/__cms/" + rpc + "?conn=pwsync", {
-      method: "POST",
-      headers: { "content-type": "text/plain;charset=utf-8" },
-      body: JSON.stringify(body),
-      cache: "no-store",
-      signal: ctrl ? ctrl.signal : undefined,
-    });
-    if (!res.ok) return null;
-    return await res.json().catch(() => null);
-  } catch { return null; }
-  finally { if (timer) clearTimeout(timer); }
-}
-
-/* Push this copy's password to live right after a dashboard change (and on
-   every follow round while ahead): proved with the replaced password,
-   hash-only, never public. Only when a custom hash is stored here — a copy
-   that never changed has nothing newer to teach. Never throws — a sleeping
-   live box just retries next round. */
-export async function pushPasswordToLive(rootDir) {
-  try {
-    const meta = await readLocalAuthMeta(rootDir);
-    if (!meta.mainHash) return { ok: false, reason: "no-custom" };
-    const origin = await liveOriginForSync(rootDir);
-    if (!origin) return { ok: false, reason: "no-live" };
-    /* Proof of the password this change replaced (the shipped default when
-       nothing custom was stored before — that only convinces a copy still on
-       the default, which concedes nothing). Falls back to the default when
-       the previous hash predates this update. */
-    const oldHash = meta.prevHash || (await shippedDefaultHash(rootDir));
-    if (!oldHash) return { ok: false, reason: "no-proof" };
-    const out = await postJson(origin, "pushAuth", { mainHash: meta.mainHash, pwgen: meta.pwgen, proof: syncProofPush(oldHash, meta.pwgen, meta.mainHash) });
-    if (out && out.ok === true) {
-      if (!out.kept) {
-        console.log(`password sync: live now uses generation ${out.pwgen ?? meta.pwgen} (pushed from this copy)`);
-        await boardNow(rootDir);
-      }
-      return { ok: true };
-    }
-    if (out && out.err === "denied") syncWarn("diverged", "password sync: live kept its password (it holds a different one) — set the SAME password on both copies once (Admin Security on each); from then on one change works everywhere by itself.");
-    return { ok: false, reason: "live-kept" };
-  } catch { return { ok: false, reason: "error" }; }
-}
-
-/* Pull live's newer password home (live changed while this copy was offline):
-   prove this copy's password; live reveals its hash only to a copy that
-   knows a recent one. The newer generation lands through this copy's own
-   pushAuth door (same proof rules as a remote push), then the cache flushes
-   like a dashboard change. Strictly newer generations only. Never throws. */
-export async function pullPasswordFromLive(rootDir, rpcCall, livePwgen) {
-  try {
-    const meta = await readLocalAuthMeta(rootDir);
-    if (!(typeof livePwgen === "number" && isFinite(livePwgen) && Math.floor(livePwgen) > meta.pwgen)) return { ok: false, reason: "not-newer" };
-    const origin = await liveOriginForSync(rootDir);
-    if (!origin) return { ok: false, reason: "no-live" };
-    const held = meta.mainHash || (await shippedDefaultHash(rootDir));
-    if (!held) return { ok: false, reason: "no-proof" };
-    const got = await postJson(origin, "pullAuth", { proof: syncProofPull(held) });
-    if (!got || got.ok !== true || typeof got.mainHash !== "string" || !/^[0-9a-fA-F]{64}$/.test(got.mainHash)) {
-      if (got && got.err === "denied") syncWarn("diverged", "password sync: live holds a different password — set the SAME password on both copies once (Admin Security on each); from then on one change works everywhere by itself.");
-      return { ok: false, reason: "no-hash" };
-    }
-    const gen = Math.floor(Number(got.pwgen));
-    const newHash = String(got.mainHash).toLowerCase();
-    if (!(gen > meta.pwgen)) return { ok: false, reason: "not-newer" };
-    const applied = await rpcCall("pushAuth", "pwsync", JSON.stringify({ mainHash: newHash, pwgen: gen, proof: syncProofPush(held, gen, newHash) }));
-    let out = null;
-    try { out = JSON.parse(applied.body); } catch { return { ok: false, reason: "apply-failed" }; }
-    if (out && out.ok === true && !out.kept) {
-      try { await persistAdminHash(rootDir, JSON.stringify({ hash: newHash }), JSON.stringify({ pwgen: gen })); } catch {}
-      console.log(`password sync: adopted generation ${gen} published on live — this copy uses it now`);
-      await boardNow(rootDir);
-      return { ok: true };
-    }
-    return { ok: false, reason: "apply-failed" };
-  } catch { return { ok: false, reason: "error" }; }
-}
-
 export async function createCmsHost(rootDir, opts) {
   /* The site's own content server (sign-in, publishing, uploads, live
      updates): one plain code file, run here in Node for `npm run dev` and
@@ -307,13 +113,6 @@ export async function createCmsHost(rootDir, opts) {
   let saveTimer = null;
   let saving = false;
   let dirtyAgain = false;
-  /* Hash-guard for saveSoon (perf): the fingerprint of the last persisted
-     bytes. Initialized from the loaded store so the first read-poll after
-     boot is already a no-op instead of a full rewrite. */
-  let lastSavedSum = "";
-  try {
-    lastSavedSum = createHash("sha256").update(state).digest("hex");
-  } catch { /* first save fills it in */ }
   if (cleanDeploy) {
     console.log("cms backend: clean deploy (clean-deploy.txt) — opening with no words until Recover + Publish; administrator accounts are kept");
   }
@@ -347,33 +146,18 @@ export async function createCmsHost(rootDir, opts) {
       }
       saving = true;
       try {
-        /* Perf: EVERY rpc (even read polls like getContent/contentRev from open
-           tabs) schedules a save — but an unchanged store must cost one hash,
-           not an 8MB disk write plus a repo-wide auto-push reschedule. The
-           reschedule was the real publishing delay: each poll reset the
-           60s deploy timer, so deploys waited out the last poll. Hash first;
-           write + fingerprint + auto-push only when bytes actually moved. */
-        let sum = "";
+        await writeFile(statePath, state);
+        /* Fingerprint every store this folder's own server writes, so the
+           boot guard can tell our bytes from a zip's (see backup-data.mjs). */
         try {
-          sum = createHash("sha256").update(state).digest("hex");
-        } catch { /* hash failed — save below as before */ }
-        if (sum && sum === lastSavedSum) {
-          /* unchanged read — no write, no push-timer reset */
-        } else {
-          await writeFile(statePath, state);
-          if (sum) lastSavedSum = sum;
-          /* Fingerprint every store this folder's own server writes, so the
-             boot guard can tell our bytes from a zip's (see backup-data.mjs). */
-          try {
-            const short = (sum || createHash("sha256").update(state).digest("hex")).slice(0, 16);
-            await recordSeen(rootDir, short);
-          } catch { /* fingerprinting never breaks a save */ }
-          /* The new words deploy themselves a couple of minutes later
-             (see auto-push.mjs) — never blocks or breaks the save. */
-          try {
-            notePublished(rootDir);
-          } catch { /* auto-deploy never breaks a save */ }
-        }
+          const sum = createHash("sha256").update(state).digest("hex").slice(0, 16);
+          await recordSeen(rootDir, sum);
+        } catch { /* fingerprinting never breaks a save */ }
+        /* The new words deploy themselves a couple of minutes later
+           (see auto-push.mjs) — never blocks or breaks the save. */
+        try {
+          notePublished(rootDir);
+        } catch { /* auto-deploy never breaks a save */ }
       } catch (err) {
         console.error("cms backend: could not save state:", err?.message || err);
       }
@@ -383,46 +167,6 @@ export async function createCmsHost(rootDir, opts) {
         saveSoon();
       }
     }, 150);
-  }
-
-  /* Immediate flush (note 448): a dashboard password change must be visible to
-     the very next `npm run security:report` — no 150ms debounce, no restart.
-     Writes the store file now (it always carries the new MAIN_HASH/PWGEN),
-     then lets the normal debounce timer (if any) become a no-op via the
-     hash guard. Best-effort: never breaks the rpc. */
-  async function saveNow() {
-    try {
-      if (saveTimer) {
-        clearTimeout(saveTimer);
-        saveTimer = null;
-      }
-      if (saving) {
-        dirtyAgain = true;
-        return;
-      }
-      saving = true;
-      try {
-        let sum = "";
-        try {
-          sum = createHash("sha256").update(state).digest("hex");
-        } catch { /* hash failed — save below as before */ }
-        if (!sum || sum !== lastSavedSum) {
-          await writeFile(statePath, state);
-          if (sum) lastSavedSum = sum;
-          try {
-            const short = (sum || createHash("sha256").update(state).digest("hex")).slice(0, 16);
-            await recordSeen(rootDir, short);
-          } catch { /* fingerprinting never breaks a save */ }
-        }
-      } catch (err) {
-        console.error("cms backend: could not save state:", err?.message || err);
-      }
-      saving = false;
-      if (dirtyAgain) {
-        dirtyAgain = false;
-        saveSoon();
-      }
-    } catch { /* an immediate flush must never break the change itself */ }
   }
 
   const senders = new Map();
@@ -505,31 +249,17 @@ export async function createCmsHost(rootDir, opts) {
   } catch { /* first stage creates it */ }
   vm.createContext(sandbox);
   // Admin-hash override from a protected environment variable (Render dashboard
-  // > Environment, never committed): setup / recovery channel — the automated
-  // path below (data/admin-hash.json, a LOCAL disk cache written on every
-  // dashboard password change, git-ignored and never pushed) wins over it on
-  // machines with a disk. On diskless hosts the env var is REQUIRED (the
-  // cache wipes with the disk). The plaintext never appears anywhere; only
-  // hashes ride either channel. Normal runs (and laptops) ignore this
-  // entirely.
+  // > Environment, never committed): when set to a 64-hex SHA-256, it becomes
+  // the main-password hash instead of the shipped default — so a diskless
+  // Render sleep/reset keeps the office's real password instead of falling
+  // back to the shipped one. The plaintext never appears anywhere; only the
+  // hash rides the env. Normal runs (and laptops) ignore this entirely.
   let adminHashOverride = "";
   try {
     const raw = String(process.env.ADMIN_HASH_OVERRIDE || "").trim().toLowerCase();
     if (/^[0-9a-f]{64}$/.test(raw)) adminHashOverride = raw;
     else if (raw) console.warn("cms backend: ADMIN_HASH_OVERRIDE ignored (not 64-hex sha256)");
   } catch { /* env unreadable — shipped hash stands */ }
-  /* Local office-password cache (note 446 — never committed): data/admin-hash.json
-     holds the SHA-256 of the dashboard's password — written by persistAdminHash
-     below on every setMainPassword and kept on this disk only, so office
-     restarts recover it with no manual env var. Hash only, never the password.
-     Best-effort read: a missing file just means no dashboard change has been
-     saved yet (the shipped default or the live store still signs the office in). */
-  let durableAdminHash = "";
-  try {
-    const rawDur = await readFile(path.join(dataDir, "admin-hash.json"), "utf8");
-    const parsedDur = JSON.parse(rawDur);
-    if (parsedDur && typeof parsedDur.sha256 === "string" && /^[0-9a-f]{64}$/.test(parsedDur.sha256)) durableAdminHash = parsedDur.sha256;
-  } catch { /* first password change creates it */ }
   /* Live-follow token (note 344): minted fresh on every boot, handed to the
      server code through `self` — only this process's own minute loop below
      ever learns it (see the adoptLive rpc in cms-server.js). */
@@ -538,10 +268,10 @@ export async function createCmsHost(rootDir, opts) {
      content loads, so it must ride ahead of the server source — appended
      assignments run after the boot blocks and would arrive too late. */
   // All host-provided flags ride AHEAD of the server source: the boot blocks
-  // read them at load time (cleanDeploy clears the store on boot; the hashes
-  // are consumed by the loadState-adjacent block). Runtime tokens
+  // read them at load time (cleanDeploy clears the store on boot; the hash
+  // override is consumed by the loadState-adjacent block). Runtime tokens
   // (adopt, code word) are appended after — handlers read them per call.
-  vm.runInContext("self.__cleanDeploy = " + (cleanDeploy ? "true" : "false") + ";\nself.__adminHashOverride = " + JSON.stringify(adminHashOverride) + ";\nself.__durableAdminHash = " + JSON.stringify(durableAdminHash) + ";\n" + scriptSrc + "\nself.__adoptToken = " + JSON.stringify(adoptToken) + ";\nself.__codeWord = " + JSON.stringify(codeWord) + ";", sandbox, { filename: "cms-server.js" });
+  vm.runInContext("self.__cleanDeploy = " + (cleanDeploy ? "true" : "false") + ";\nself.__adminHashOverride = " + JSON.stringify(adminHashOverride) + ";\n" + scriptSrc + "\nself.__adoptToken = " + JSON.stringify(adoptToken) + ";\nself.__codeWord = " + JSON.stringify(codeWord) + ";", sandbox, { filename: "cms-server.js" });
   const rpc = selfObj.rpc || {};
   console.log(`cms backend: running the site's own server code (${Object.keys(rpc).length} rpc methods)`);
   /* A publish tapped on live/admin reaches this copy by itself (note 344):
@@ -651,29 +381,6 @@ export async function createCmsHost(rootDir, opts) {
     }
     const res = { status: 200, body: typeof out === "string" ? out : JSON.stringify(out === undefined ? { ok: true } : out) };
     emitRpc(res.status, res.body);
-    /* Office-password local cache (note 448): a successful dashboard password
-       change is mirrored to data/admin-hash.json AND flushed to the store file
-       at once — hash only, never the password — so office restarts recover it
-       with no manual env var AND the very next security report already sees
-       the new hash (no debounce wait, no restart). The file stays on this disk
-       (git-ignored, unstaged defensively by auto-push). Immediate authority is
-       unchanged (the server already holds the new hash in memory and in the
-       store); this only makes it survive + visible. Never breaks. */
-    try {
-      if ((method === "setMainPassword" || method === "pushAuth") && res.status === 200 && /"ok"\s*:\s*true/.test(res.body)) {
-        await persistAdminHash(rootDir, raw, res.body);
-        await saveNow();
-        try { notePublishFast(rootDir); } catch { /* the change itself already landed */ }
-        /* One password everywhere (note 457 — AUTOMATIC): the new hash rides
-           to the live box by itself — proved with the replaced password,
-           hash-only, never public. A sleeping live box just takes it on the
-           next follow round; a diverged live box keeps its own and the
-           terminal says the one-time fix. */
-        try { if (method === "setMainPassword") await pushPasswordToLive(rootDir); } catch { /* the retry loop below carries it */ }
-      }
-    } catch {
-      /* the password change itself already landed */
-    }
     return res;
   }
 
@@ -725,7 +432,7 @@ async function backfillUploadFiles(rootDir, names, baseUrls, where) {
     } catch { /* missing — fetch it home */ }
     for (const base of bases) {
       const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-      const timer = ctrl ? setTimeout(() => ctrl.abort(), 8000) : 0;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 20000) : 0;
       try {
         const res = await fetch(String(base) + encodeURIComponent(name), { cache: "no-store", signal: ctrl ? ctrl.signal : undefined });
         if (!res || !res.ok) continue;
@@ -799,7 +506,7 @@ function startLiveFollow({ rootDir, rpcCall, adoptToken, codeWord }) {
       }
       const origin = pickLiveOrigin(fileText) || DEFAULT_LIVE_ORIGIN;
       const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-      const timer = ctrl ? setTimeout(() => ctrl.abort(), 8000) : 0;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 20000) : 0;
       let live = null;
       try {
         const res = await fetch(origin + "/__cms/getContent?conn=livefollow", {
@@ -823,21 +530,6 @@ function startLiveFollow({ rootDir, rpcCall, adoptToken, codeWord }) {
         return;
       }
       if (!local || local.ok !== true) return;
-      /* One password everywhere (note 457 — AUTOMATIC): generations ride the
-         public getContent answer (a number, no secret). A newer generation
-         either way syncs itself over the password-proof doors — no dashboard
-         click, no card, no code, and it runs even when the words need nothing
-         (a password-only change) or the updates differ (passwords are not
-         code). */
-      try {
-        const liveGen = typeof live.pwgen === "number" && isFinite(live.pwgen) ? Math.floor(live.pwgen) : 0;
-        const localGen = typeof local.pwgen === "number" && isFinite(local.pwgen) ? Math.floor(local.pwgen) : 0;
-        if (liveGen > localGen) {
-          await pullPasswordFromLive(rootDir, rpcCall, liveGen);
-        } else if (localGen > liveGen) {
-          await pushPasswordToLive(rootDir);
-        }
-      } catch { /* words below still adopt; passwords retry next round */ }
       let localSections = {};
       try {
         localSections = local.sections ? JSON.parse(local.sections) : {};
@@ -1123,7 +815,7 @@ function startFeedFollow({ rootDir, rpcCall, adoptToken, codeWord }) {
 /* Recents follow the published channel on the same cycle (note 346): after
    a real publish, re-bake the recent-services list from the newly published
    channel, debounced well past the auto-push delay so words and recents
-   ride one commit out (12s batch, 10s recents — seconds, not minutes). Never on the live box (its own 20-minute loop owns
+   ride one commit out. Never on the live box (its own 20-minute loop owns
    recents there, and a datacenter read of YouTube is walled anyway). Never
    wipes: bakeRecent keeps the previous list on any failure. Never throws. */
 let recentsTimer = null;
@@ -1142,5 +834,5 @@ function noteRecentsDirty(rootDir) {
     } catch (err) {
       console.warn("recent services refresh skipped:", err?.message || err);
     }
-  }, 10000);
+  }, 90000);
 }

@@ -3,37 +3,14 @@ services:
     name: church-backend
     runtime: node
     plan: starter
-    buildCommand: (npm ci --no-audit --no-fund || npm install --no-audit --no-fund) && npm run build
+    buildCommand: npm ci --no-audit --no-fund && npm run build
     startCommand: node scripts/serve.mjs
     healthCheckPath: /healthz
     autoDeploy: true
-    numInstances: 1
-    # Paid plan truth (note 456): Starter ($7, 0.5 CPU) and up NEVER sleep —
-    # sleep is a free-plan behavior only. A paid box that still goes offline
-    # is a failed deploy, a crashed process (out of memory on 0.5 CPU) or a
-    # full disk — check Render Events + Logs, not the sleep docs. The disk
-    # below keeps data/ (content store, passwords, evidence, uploads) across
-    # restarts and redeploys; with it mounted, the posture board reports
-    # PERSISTENT and a custom password survives every restart with no env var.
     # Livestream persistence: the pinned selection lives in durable CMS state
-    # (data/cms-state.bin) + baked seed.json + feed mirror.
-    disk:
-      name: church-data
-      mountPath: /opt/render/project/src/data
-      sizeGB: 1
+    # (data/cms-state.bin) + baked seed.json + feed mirror. Works on Free
+    # (ephemeral disk restores from the bake/mirror) and on a Persistent Disk
+    # (mount it at /opt/render/project/src/data — no code change needed).
     envVars:
       - key: NODE_VERSION
         value: 24
-      # Disk-backed evidence + snapshots: with the disk above mounted at data/,
-      # the store, the security log and the snapshots all persist — report it
-      # honestly instead of EPHEMERAL.
-      - key: SECURITY_PERSISTENT
-        value: 1
-      # Custom office password on a diskless host (note 446: shipped default in
-      # source signs the office in; set this only for a custom password): run
-      # `npm run set-admin-hash` on the office machine, copy the printed
-      # 64-hex hash, and set it here. data/admin-hash.json is a git-ignored
-      # LOCAL cache — it wipes with the disk, so diskless hosts cannot use it.
-      # Prefer a machine-generated secret. Empty here means the shipped default.
-      - key: ADMIN_HASH_OVERRIDE
-        sync: false

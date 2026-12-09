@@ -125,22 +125,9 @@ export async function bakeSeed(rootDir, outPath) {
      Vercel/CI): datacenter YouTube reads usually hit the bot wall and burn the
      full fetch timeout per build for nothing — the carried list above already
      ships, and the running server refreshes it after boot. */
-  /* Perf: the re-bake below reads YouTube (up to ~16s of timeouts) on EVERY
-     auto-push — i.e. after every publish — while the same refresh already
-     runs 90s after each publish (noteRecentsDirty) and every 20 minutes.
-     When the carried list is fresher than 15 minutes the re-bake could only
-     repeat it, so skip the network and ship the carried list. */
-  let recentFresh = false;
-  try {
-    const carriedNow = pickRecent((await readJson(rootSeedPath))?.recent, (await readJson(target))?.recent);
-    if (carriedNow && typeof carriedNow.at === "number" && Date.now() - carriedNow.at < 15 * 60 * 1000 &&
-        Array.isArray(carriedNow.items) && carriedNow.items.length) recentFresh = true;
-  } catch { /* unreadable — bake below as before */ }
   const onDeployFarm = !!(process.env.RENDER || process.env.NETLIFY || process.env.VERCEL || process.env.CI);
   if (onDeployFarm) {
     console.log("bake-seed: deploy farm — carrying baked recent services, no YouTube read during build");
-  } else if (recentFresh) {
-    console.log("bake-seed: recent services list is fresh (<15 min) — carrying it, no YouTube read on this bake");
   } else {
     try {
       const { bakeRecent } = await import("./bake-recent.mjs");
@@ -169,13 +156,6 @@ if (process.argv[1] && process.argv[1].endsWith("bake-seed.mjs")) {
      what broke and keep the previous seed — never wipe it on the way out. */
   try {
     await bakeSeed(process.cwd());
-    /* One-shot CLI (note 452): the work above is done and the artifact is on
-       disk — exit now instead of lingering on a stray handle. A pending
-       debounced store write-back (getContent's undo-expiry bookkeeping) is
-       safely recomputed by the next serving process. Without this, a process
-       that finishes its work but never exits looks exactly like a failed
-       bake to auto-push (which judges by exit code). */
-    process.exit(0);
   } catch (err) {
     console.error("bake-seed failed:", err?.message || err);
     console.error("fix it, then run `npm run bake-seed` again — the previous seed.json was kept.");
