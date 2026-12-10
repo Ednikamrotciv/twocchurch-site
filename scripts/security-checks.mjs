@@ -421,15 +421,23 @@ export async function runSecurityChecks(rootDir) {
     const stateOk = await exists(path.join(ROOT, "data", "cms-state.bin"));
     let snaps = [];
     try {
-      const names = await readdir(path.join(ROOT, "data-backups"));
-      snaps = names.filter((n) => /^(\d{8}-\d{6}|suspect-\d{8}-\d{6})$/.test(n)).sort();
+      const seen = new Set();
+      for (const d of [path.join(ROOT, "data", "backups"), path.join(ROOT, "data-backups")]) {
+        try {
+          const names = await readdir(d);
+          for (const n of names.filter((n) => /^(\d{8}-\d{6}|suspect-\d{8}-\d{6})$/.test(n)).sort()) {
+            if (!seen.has(n)) { seen.add(n); snaps.push(n); }
+          }
+        } catch {}
+      }
+      snaps.sort();
     } catch { snaps = []; }
     const onRender = !!process.env.RENDER;
     const persistent = !onRender || !!(process.env.DATA_DIR || process.env.SECURITY_PERSISTENT === "1" || process.env.SECURITY_LOG_DIR);
     if (!stateOk && !snaps.length) {
       out.push(row(AREAS[5], "WARNING", "medium", false,
         "no published store and no snapshots yet — nothing to lose, nothing to restore",
-        "publish once, then run npm run backup; snapshots land in data-backups/ (kept out of git)."));
+        "publish once, then run npm run backup; snapshots land in data/backups/ (kept out of git)."));
     } else if (!stateOk) {
       out.push(row(AREAS[5], "WARNING", "medium", false,
         `live store missing but ${snaps.length} snapshot(s) kept — recoverable`,
@@ -441,7 +449,7 @@ export async function runSecurityChecks(rootDir) {
     } else if (!persistent) {
       out.push(row(AREAS[5], "WARNING", "medium", false,
         `${snaps.length} snapshot(s) kept, newest ${snaps[snaps.length - 1]} — but host disk is EPHEMERAL (sleep/restart wipes data/)`,
-        "mount a disk at data/ (or set SECURITY_LOG_DIR to a mounted path); PDF + JSONL are evidence, snapshots are the way back."));
+        "Render dashboard: service -> Disks -> Add Disk (mount /opt/render/project/src/data, 1GB), then Environment -> add SECURITY_PERSISTENT=1, Manual Deploy. Or push this repo's render.yaml (disk + env already declared) and redeploy."));
     } else {
       out.push(row(AREAS[5], "SECURE", "low", false,
         `${snaps.length} snapshot(s) kept, newest ${snaps[snaps.length - 1]}; evidence ${persistent ? "PERSISTENT" : "local disk"}`,

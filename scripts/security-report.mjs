@@ -110,7 +110,7 @@ try {
 }
 console.log(`security report: ${events.length} raw events, ${list.length} unique incidents, ${review.length} incident(s) needing review`);
 console.log(`by class: ${Object.entries(byClass).map(([k, v]) => `${k}=${v}`).join(", ") || "none"}`);
-console.log(`evidence persistence: ${persistent ? "PERSISTENT" : "EPHEMERAL — mount a disk at data/ (or set SECURITY_LOG_DIR) to keep evidence across Render sleeps/restarts"}`);
+console.log(`evidence persistence: ${persistent ? "PERSISTENT" : "EPHEMERAL — Dashboard: Disks -> Add Disk mount /opt/render/project/src/data 1GB, Environment -> SECURITY_PERSISTENT=1, then redeploy"}`);
 for (const inc of list.slice(0, 50)) {
   console.log(`[${inc.lastTs}][${String(inc.maxLevel).toUpperCase()}][${inc.ip}][${inc.route}] ${inc.kind} x${inc.count} (${inc.class}) — ${inc.sample}`);
 }

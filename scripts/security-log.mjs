@@ -286,6 +286,8 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
   const onRender = !!process.env.RENDER;
   // Honest persistence answer: laptop disks persist; Render's local disk does
   // NOT unless the operator mounted one (DATA_DIR set or explicit opt-in).
+  // This repo's render.yaml mounts /opt/render/project/src/data + sets
+  // SECURITY_PERSISTENT=1, so blueprint deploys report PERSISTENT.
   const persistent = !onRender || !!(process.env.DATA_DIR || process.env.SECURITY_PERSISTENT === "1" || process.env.SECURITY_LOG_DIR);
 
   function getPersistence() {
@@ -296,9 +298,9 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
       persistent,
       reason: persistent
         ? onRender
-          ? "Render with SECURITY_LOG_DIR/DATA_DIR set — evidence rides the mounted disk"
+          ? "Render disk mounted at data/ (SECURITY_PERSISTENT=1) — evidence survives sleeps/restarts"
           : "local disk — evidence survives restarts"
-        : "Render WITHOUT a mounted disk — data/security-events.jsonl and the PDF are EPHEMERAL (sleep/restart wipes them). Mount a disk at data/ (or set SECURITY_LOG_DIR to a mounted path) to keep evidence; the admin JSON/PDF doors still serve the live in-memory log.",
+        : "Render WITHOUT a mounted disk — data/security-events.jsonl and the PDF are EPHEMERAL (sleep/restart wipes them). Dashboard: Disks -> Add Disk mount /opt/render/project/src/data 1GB, Environment -> SECURITY_PERSISTENT=1, then redeploy; the admin JSON/PDF doors still serve the live in-memory log.",
     };
   }
 

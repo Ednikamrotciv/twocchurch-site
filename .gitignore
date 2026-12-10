@@ -1,6 +1,7 @@
 node_modules/
 dist/
 data-backups/
+data/backups/
 data/.trash/
 bin/
 data/.last-seen

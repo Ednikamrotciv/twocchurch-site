@@ -9,10 +9,19 @@ services:
     startCommand: node scripts/serve.mjs
     healthCheckPath: /healthz
     autoDeploy: true
+    disk:
+      name: church-data
+      mountPath: /opt/render/project/src/data
+      sizeGB: 1
     # Livestream persistence: the pinned selection lives in durable CMS state
     # (data/cms-state.bin) + baked seed.json + feed mirror. Works on Free
     # (ephemeral disk restores from the bake/mirror) and on a Persistent Disk
-    # (mount it at /opt/render/project/src/data — no code change needed).
+    # (this blueprint mounts one at /opt/render/project/src/data — no code change needed).
+    # SECURITY_PERSISTENT=1 tells the security board the disk is mounted, so
+    # area 6 flips WARNING -> SECURE once a store + snapshot exist.
+    # Backups live in data/backups/ (inside the disk) with legacy
+    # data-backups/ still read for migration — so one disk covers
+    # words + uploads + evidence + snapshots together.
     # Office-password persistence: no credential ships in source (ADMIN_HASH
     # stays empty — a hash there would be brute-forceable by every reader).
     # First-run setup (one-time console token + 8+ character password, once
@@ -22,3 +31,5 @@ services:
     envVars:
       - key: NODE_VERSION
         value: 24
+      - key: SECURITY_PERSISTENT
+        value: 1
