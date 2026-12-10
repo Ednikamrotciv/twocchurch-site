@@ -187,8 +187,11 @@ If an incident needs review:
 
 Every `npm run dev` prints the posture table first (the `predev` hook runs
 `node scripts/security-status.mjs`; `dev` itself stays `vite`), the dev
-and production backends re-print it at boot, and every PDF carries it on page
-one — same checks, same wording, in all three places.
+and production backends re-print it at boot, every PDF carries it on page
+one — same checks, same wording, in all three places — and every security
+change (setup claimed, password changed, publish accepted) reprints the board
+in the running terminal and rewrites the PDF at once, so a change is visible
+immediately in terminal + report + PDF without waiting for the next boot.
 
 Areas: Security event monitoring | Incident classification |
 Production backend availability | Admin login and password protection |
@@ -198,11 +201,24 @@ Protection against common web attacks.
 Severity rule: the most serious problems — live attacks, probing bursts,
 privilege escalation, WAF holes, missing publish guards — are RED ALERT
 (red in the terminal, red in the PDF). Anything that is NOT an attack
-(ephemeral disk, no snapshot yet, live box asleep) is WARNING or NOTICE
-(yellow/grey — low/medium, never red). No office password configured yet is
-WARNING (medium, yellow) until the one-time setup token is claimed, then the
-same row reads SECURE. A blocked request or a throttle is never a compromise; only a reviewed
-security-incident may escalate.
+(ephemeral disk, no snapshot yet, live box asleep, dev-only gaps) is WARNING
+or NOTICE (yellow/green/grey — low/medium, never red). A blocked request or
+a throttle is never a compromise; only a reviewed security-incident may
+escalate.
+
+Green board (all 7 SECURE) means: logger ready (0 events is SECURE — silence
+is not a failure), taxonomy ready (0 incidents is SECURE), standalone office
+copy built (no live URL is SECURE once dist/ exists), office password
+persisted (store and/or data/auth.json), publish guards present, snapshots
+kept on persistent disk, WAF self-test clean. The one honest non-green on a
+fresh copy is Admin login: with no password configured anywhere the setup
+token rides the repo until claimed, so whoever claims first owns the admin —
+that state is WARNING (yellow, medium) until the office claims setup once in
+/admin, when it flips to SECURE immediately in the terminal, the report, and
+the PDF. Every security change (setup claimed, password changed, publish
+accepted) logs a [SEC] line, rewrites data/security-report-latest.pdf (which
+carries the same 7-area board as the terminal, including the admin-download
+PDF), and reprints the board — so terminal, report, and PDF always agree.
 
 ```sh
 npm run dev              # predev prints the 7-area board, then vite starts

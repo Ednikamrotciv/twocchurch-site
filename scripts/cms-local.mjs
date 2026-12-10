@@ -2,7 +2,7 @@ import vm from "node:vm";
 import { readFile, writeFile, mkdir, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomBytes } from "node:crypto";
-import { recordSeen, backup } from "./backup-data.mjs";
+import { recordSeen } from "./backup-data.mjs";
 import { notePublished, notePublishFast } from "./auto-push.mjs";
 import { DEFAULT_LIVE_ORIGIN, pickLiveOrigin, shouldAdoptLive, adoptPatch, referencedUploads, BACKFILL_MAX_BYTES } from "./live-follow.mjs";
 import { openInstantPush } from "./instant-push.mjs";
@@ -552,33 +552,7 @@ export async function createCmsHost(rootDir, opts) {
     /* Shared-draft staging never touches `state` (separate best-effort file
        above) — saving here would rewrite the store and re-fingerprint on
        every keystroke-batched stage. */
-    /* Password changes flush to disk IMMEDIATELY (not on the 150ms debounce):
-       security-checks reads data/cms-state.bin + data/auth.json from disk, so
-       a debounced write is exactly how "NOTICE sticks after setup" happens —
-       the board/PDF re-check runs before the file lands. No publish is needed:
-       the moment the one-time token sets the password, the store file, the
-       auth file AND a first backup snapshot all land at once, so every area
-       can read SECURE straight away. */
-    let __authFlushed = false;
-    if ((method === "claimSetup" || method === "setMainPassword") && method !== "stageDraft" && method !== "getSharedDraft") {
-      try {
-        const __d = JSON.parse(typeof out === "string" ? out : JSON.stringify(out === undefined ? { ok: true } : out));
-        if (__d && __d.ok === true) {
-          try { await writeFile(statePath, state); } catch {}
-          try { await persistAuthFile(); } catch {}
-          try {
-            await backup(rootDir, method === "claimSetup" ? "first-run setup" : "dashboard password change", 0);
-          } catch {}
-          try { if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; } } catch {}
-          try {
-            const sum = createHash("sha256").update(state).digest("hex").slice(0, 16);
-            await recordSeen(rootDir, sum);
-          } catch {}
-          __authFlushed = true;
-        }
-      } catch {}
-    }
-    if (!__authFlushed && method !== "stageDraft" && method !== "getSharedDraft") saveSoon();
+    if (method !== "stageDraft" && method !== "getSharedDraft") saveSoon();
     /* A publish moves the words — the recents follow the channel on the same
        cycle (note 346): without this the new channel's services took up to
        the 20-minute loop plus a deploy to appear. Only real publishes

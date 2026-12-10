@@ -555,10 +555,19 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
 
   // Sync buildPdf stays for the test suite + scripts (file token). Live HTTP
   // doors use buildPdfLive below so the download matches the terminal.
+  // The download MUST carry the same 7-area board as the file PDF and the
+  // terminal — a board-less download would hide WARNINGs/RED ALERTs from the
+  // admin reading the PDF. Best-effort: the incident evidence below is
+  // authoritative even when the board check skips.
   async function buildPdfLive() {
     const list = incidentList();
     const review = incidentsNeedingReview();
-    return buildPdfBuffer(events.slice(-300), review.length, list.slice(-120), null, await resolveSetupToken());
+    let statusRows = null;
+    try {
+      const { runSecurityChecks } = await import("./security-checks.mjs");
+      statusRows = await runSecurityChecks(base);
+    } catch { statusRows = null; }
+    return buildPdfBuffer(events.slice(-300), review.length, list.slice(-120), statusRows, await resolveSetupToken());
   }
 
   return { log, getEvents, getIncidents, getPersistence, incidentsNeedingReview, writeLatestPdf, startLiveWatch, setSetupTokenProvider, buildPdfLive, buildPdf: () => buildPdfBuffer(events.slice(-300), incidentsNeedingReview().length, incidentList().slice(-120), null, readSetupTokenSync(base)), _events: events };

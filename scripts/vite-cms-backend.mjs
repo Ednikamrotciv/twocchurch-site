@@ -191,6 +191,23 @@ export function cmsBackend() {
       if (anomaly) anomaly.observeRpc({ connId, ip: lastIpByConn.get(String(connId || "")) || "-", rpc, ok, err });
     } catch {}
   }
+  // Dev twin of serve.mjs refreshSecurityBoard: every security change is
+  // announced in terminal + JSONL + PDF at once, so the office sees the
+  // 7-area board move immediately (never only on the next boot).
+  async function refreshDevBoard(reason) {
+    try {
+      const { runSecurityChecks } = await import("./security-checks.mjs");
+      const rows = await runSecurityChecks(ROOT);
+      const useColor = !process.env.NO_COLOR;
+      const C = { redBg: "\x1b[41m\x1b[37m", yellow: "\x1b[33m", green: "\x1b[32m", grey: "\x1b[90m", reset: "\x1b[0m" };
+      console.log(` SECURITY POSTURE updated (dev, ${reason}) — 7 areas:`);
+      for (const r of rows) {
+        const c = r.status === "RED ALERT" ? C.redBg : r.status === "WARNING" ? C.yellow : r.status === "SECURE" ? C.green : C.grey;
+        console.log(`  ${(useColor ? c : "")}${String(r.area).slice(0, 42).padEnd(42)} | ${r.status}${(useColor ? C.reset : "")} — ${String(r.detail).slice(0, 160)}`);
+      }
+      try { if (secLog && secLog.writeLatestPdf) await secLog.writeLatestPdf(); } catch {}
+    } catch {}
+  }
   async function devLiveUrl() {
     try {
       const raw = await readFile(path.join(ROOT, "cms-server.txt"), "utf8").catch(() => "");
@@ -279,31 +296,23 @@ export function cmsBackend() {
               const em = /"err"\s*:\s*"([^"]{1,40})"/.exec(b.slice(0, 4000));
               if (em) err = em[1];
               devRpcAnomaly({ connId: id, rpc: m, ok, err });
+              const whoIp = (typeof lastIpByConn !== "undefined" && lastIpByConn.get(String(id || ""))) || "-";
               if (m === "publish" && ok && publishWatch) publishWatch.noteOfficePublish();
-              // A claimed setup burns the token: regenerate the latest PDF at
-              // once so it stops carrying the now-dead code — then re-print the
-              // posture board live so the terminal flips WARNING -> SECURE.
-              if (m === "claimSetup" && ok && secLog && typeof secLog.writeLatestPdf === "function") {
+              if (m === "publish" && ok && secLog) {
                 try { secLog.writeLatestPdf().catch(() => {}); } catch {}
-                (async () => {
-                  try {
-                    try { await new Promise((r) => setTimeout(r, 600)); } catch {}
-                    const { runSecurityChecks } = await import("./security-checks.mjs");
-                    const rows = await runSecurityChecks(ROOT);
-                    const useColor = !process.env.NO_COLOR;
-                    const Cc = { redBg: "\x1b[41m\x1b[37m", yellow: "\x1b[33m", green: "\x1b[32m", grey: "\x1b[90m", reset: "\x1b[0m" };
-                    console.log(" SECURITY POSTURE — updated after first-run setup (Admin login should now read SECURE; re-run npm run security:status any time)");
-                    for (const r of rows) {
-                      const c = r.status === "RED ALERT" ? Cc.redBg : r.status === "WARNING" ? Cc.yellow : r.status === "SECURE" ? Cc.green : Cc.grey;
-                      console.log(`  ${(useColor ? c : "")}${String(r.area).slice(0, 42).padEnd(42)} | ${r.status}${(useColor ? Cc.reset : "")} — ${String(r.detail).slice(0, 160)}`);
-                    }
-                    try {
-                      const sdir = process.env.SECURITY_LOG_DIR || path.join(ROOT, "data");
-                      await mkdir(sdir, { recursive: true });
-                      await writeFile(path.join(sdir, "security-status.json"), JSON.stringify({ at: new Date().toISOString(), rows }, null, 2));
-                    } catch {}
-                  } catch {}
-                })().catch(() => {});
+                refreshDevBoard("publish accepted").catch(() => {});
+              }
+              // Security changes announce in all three places at once
+              // (terminal + JSONL + PDF + reprinted board).
+              if (m === "claimSetup" && ok && secLog && typeof secLog.writeLatestPdf === "function") {
+                try { secLog.log({ level: "medium", kind: "setup-claimed", ip: whoIp, route: "/__cms/claimSetup", detail: "first-run setup claimed (dev) — office password set, token burned; Admin login WARNING -> SECURE", hint: "no action — verify Admin login shows SECURE in this terminal and in data/security-report-latest.pdf.", category: "api-auth", status: 200, source: "local" }); } catch {}
+                try { secLog.writeLatestPdf().catch(() => {}); } catch {}
+                refreshDevBoard("setup claimed").catch(() => {});
+              }
+              if (m === "setMainPassword" && ok && secLog) {
+                try { secLog.log({ level: "medium", kind: "password-change", ip: whoIp, route: "/__cms/setMainPassword", detail: "main password changed (dev) — new hash persisted; Admin login re-checked SECURE", hint: "no action — the new hash rides the next deploy by itself.", category: "api-auth", status: 200, source: "local" }); } catch {}
+                try { secLog.writeLatestPdf().catch(() => {}); } catch {}
+                refreshDevBoard("password changed").catch(() => {});
               }
             } catch {}
           },
@@ -336,10 +345,6 @@ export function cmsBackend() {
           secLog.log({ level: "info", kind: "shield-on", ip: "-", route: "-", detail: `WAF + session-anomaly shield active in DEV (same server-side module as prod; Vite dev paths exempt from rate counting, all signature scans apply) — ${persistNote}`, hint: "every [SEC] line below is also saved to data/security-events.jsonl; unique incidents auto-write data/security-report-latest.pdf", source: "local" });
           // 7-area posture board in this terminal too (info only — never a PDF trigger).
           try {
-            // Let the shield-on line flush to data/security-events.jsonl first
-            // (secLog.log appends async; an immediate check reads NOTICE on a
-            // healthy boot).
-            try { await new Promise((r) => setTimeout(r, 500)); } catch {}
             const { runSecurityChecks } = await import("./security-checks.mjs");
             const rows = await runSecurityChecks(ROOT);
             const useColor = !process.env.NO_COLOR;
@@ -349,7 +354,6 @@ export function cmsBackend() {
               const c = r.status === "RED ALERT" ? C.redBg : r.status === "WARNING" ? C.yellow : r.status === "SECURE" ? C.green : C.grey;
               console.log(`  ${(useColor ? c : "")}${String(r.area).slice(0, 42).padEnd(42)} | ${r.status}${(useColor ? C.reset : "")}${r.status === "RED ALERT" ? "  <-- RED ALERT" : ""} — ${String(r.detail).slice(0, 160)}`);
             }
-            console.log(" After first-run setup (one-time token -> office password), this board re-prints live and Admin login flips WARNING -> SECURE (or re-run npm run security:status).");
           } catch {}
           secLog.startLiveWatch({ getLiveUrl: devLiveUrl, intervalMs: 60000 });
         }
