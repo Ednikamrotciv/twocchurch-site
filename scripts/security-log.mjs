@@ -34,7 +34,7 @@
 //   Render the local disk is EPHEMERAL unless a persistent disk is mounted:
 //   getPersistence() reports this honestly and the boot line says what to do.
 import { appendFile, mkdir, rename, stat, writeFile } from "node:fs/promises";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync as statSyncFs } from "node:fs";
 import path from "node:path";
 
 // Render setup token for the PDF report (best effort, never throws): reads
@@ -285,12 +285,25 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
 
   const onRender = !!process.env.RENDER;
   // Honest persistence answer: laptop disks persist; Render's local disk does
-  // NOT unless the operator mounted one (DATA_DIR set or explicit opt-in).
-  // This repo's render.yaml mounts /opt/render/project/src/data + sets
-  // SECURITY_PERSISTENT=1, so blueprint deploys report PERSISTENT.
-  const persistent = !onRender || !!(process.env.DATA_DIR || process.env.SECURITY_PERSISTENT === "1" || process.env.SECURITY_LOG_DIR);
+  // NOT unless a persistent disk is mounted at data/. Env overrides win;
+  // otherwise a mounted disk shows as a different device than the repo root
+  // (old code checked env vars only, so a mounted disk still read EPHEMERAL).
+  const envPersistent = !!(process.env.DATA_DIR || process.env.SECURITY_PERSISTENT === "1" || process.env.SECURITY_LOG_DIR);
+  function mountPersistentSync() {
+    try {
+      if (!onRender) return false;
+      const rootSt = statSyncFs(base);
+      const dataSt = statSyncFs(dir);
+      if (rootSt && dataSt && typeof rootSt.dev !== "undefined" && typeof dataSt.dev !== "undefined") {
+        if (String(rootSt.dev) !== String(dataSt.dev)) return true;
+      }
+    } catch { /* stat failure — fall back to env-only answer */ }
+    return false;
+  }
+  const persistent = !onRender || envPersistent || mountPersistentSync();
 
   function getPersistence() {
+    const isMount = !envPersistent && persistent && onRender;
     return {
       dir,
       file: jsonl,
@@ -298,9 +311,11 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
       persistent,
       reason: persistent
         ? onRender
-          ? "Render disk mounted at data/ (SECURITY_PERSISTENT=1) — evidence survives sleeps/restarts"
+          ? (isMount
+            ? "Render disk mounted at data/ detected (different device) — evidence rides the mounted disk"
+            : "Render with SECURITY_LOG_DIR/DATA_DIR set — evidence rides the mounted disk")
           : "local disk — evidence survives restarts"
-        : "Render WITHOUT a mounted disk — data/security-events.jsonl and the PDF are EPHEMERAL (sleep/restart wipes them). Dashboard: Disks -> Add Disk mount /opt/render/project/src/data 1GB, Environment -> SECURITY_PERSISTENT=1, then redeploy; the admin JSON/PDF doors still serve the live in-memory log.",
+        : "Render WITHOUT a mounted disk — data/security-events.jsonl and the PDF are EPHEMERAL (sleep/restart wipes them). Mount a disk at data/ (or set SECURITY_LOG_DIR to a mounted path) to keep evidence; the admin JSON/PDF doors still serve the live in-memory log.",
     };
   }
 

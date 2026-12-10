@@ -5,7 +5,7 @@
 // A blocked request or a throttle is NOT a breach; only reviewed
 // security-incidents may escalate (see scripts/SECURITY.md taxonomy).
 // Zero dependencies. Reads data/security-events.jsonl (best effort).
-import { readFile, mkdir, writeFile } from "node:fs/promises";
+import { readFile, mkdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { buildPdfBuffer, classifyEvent, aggregateKey, readSetupTokenSync } from "./security-log.mjs";
 
@@ -79,7 +79,19 @@ const byClass = {};
 for (const inc of list) byClass[inc.class || "notice"] = (byClass[inc.class || "notice"] || 0) + 1;
 
 const onRender = !!process.env.RENDER;
-const persistent = !onRender || !!(process.env.DATA_DIR || process.env.SECURITY_PERSISTENT === "1" || process.env.SECURITY_LOG_DIR);
+// Mount-aware like security-checks.mjs: a disk at data/ shows as a different
+// device than the repo root (old code checked env vars only).
+let mountPersistent = false;
+try {
+  const [rootSt, dataSt] = await Promise.all([
+    stat(path.join(ROOT)).catch(() => null),
+    stat(path.join(ROOT, "data")).catch(() => null),
+  ]);
+  if (rootSt && dataSt && typeof rootSt.dev !== "undefined" && typeof dataSt.dev !== "undefined") {
+    if (String(rootSt.dev) !== String(dataSt.dev)) mountPersistent = true;
+  }
+} catch { /* env-only answer stands */ }
+const persistent = !onRender || mountPersistent || !!(process.env.DATA_DIR || process.env.SECURITY_PERSISTENT === "1" || process.env.SECURITY_LOG_DIR);
 // 7-area posture board (same checks as `npm run dev` predev + PDF section).
 let statusRows = [];
 try {
@@ -110,7 +122,7 @@ try {
 }
 console.log(`security report: ${events.length} raw events, ${list.length} unique incidents, ${review.length} incident(s) needing review`);
 console.log(`by class: ${Object.entries(byClass).map(([k, v]) => `${k}=${v}`).join(", ") || "none"}`);
-console.log(`evidence persistence: ${persistent ? "PERSISTENT" : "EPHEMERAL — Dashboard: Disks -> Add Disk mount /opt/render/project/src/data 1GB, Environment -> SECURITY_PERSISTENT=1, then redeploy"}`);
+console.log(`evidence persistence: ${persistent ? "PERSISTENT" : "EPHEMERAL — mount a disk at data/ (or set SECURITY_LOG_DIR) to keep evidence across Render sleeps/restarts"}`);
 for (const inc of list.slice(0, 50)) {
   console.log(`[${inc.lastTs}][${String(inc.maxLevel).toUpperCase()}][${inc.ip}][${inc.route}] ${inc.kind} x${inc.count} (${inc.class}) — ${inc.sample}`);
 }

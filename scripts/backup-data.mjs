@@ -5,13 +5,9 @@ import { createHash } from "node:crypto";
 /* The office's published words live in one file (data/cms-state.bin). A fresh
    zip extracted over the folder replaces it with an older snapshot — and the
    newer words are gone unless a copy exists under a name the zip does not
-   contain. That is what this does: timestamped snapshots in data/backups/
+   contain. That is what this does: timestamped snapshots in data-backups/
    (kept out of git and out of the zip), taken automatically every time the
    office server boots, plus a restore that puts one back.
-   Legacy data-backups/ (sibling of data/) is still read for migration, but
-   new snapshots go inside data/ so a single Render disk at data/ persists
-   words + uploads + evidence + snapshots together. A disk at data/ alone
-   used to leave snapshots ephemeral — that is why the board stayed WARNING.
    Uploaded photos/videos are NOT copied (they can be huge) — each snapshot
    records their names and sizes instead, so a restore can say what is missing.
 
@@ -54,29 +50,15 @@ async function lastSeen(rootDir) {
   return seenCache;
 }
 
-async function backupDirs(rootDir) {
-  // New home (inside the persistent disk) first, legacy sibling second.
-  return [path.join(rootDir, "data", "backups"), path.join(rootDir, "data-backups")];
-}
-
 async function listBackups(rootDir) {
-  const dirs = backupDirs(rootDir);
-  const dir = dirs[0];
-  const seen = new Set();
-  let names = [];
-  for (const d of dirs) {
-    try {
-      const list = (await readdir(d)).filter((n) => NAME_RE.test(n)).sort();
-      for (const n of list) {
-        if (!seen.has(n)) {
-          seen.add(n);
-          names.push(n);
-        }
-      }
-    } catch { /* missing dir is normal (fresh clone, legacy absent) */ }
+  const dir = path.join(rootDir, "data-backups");
+  let names;
+  try {
+    names = (await readdir(dir)).filter((n) => NAME_RE.test(n)).sort();
+  } catch {
+    return { dir, names: [] };
   }
-  names.sort();
-  return { dir, names, dirs };
+  return { dir, names };
 }
 
 async function readMeta(dir, name) {
@@ -87,41 +69,13 @@ async function readMeta(dir, name) {
   }
 }
 
-async function readMetaFromDirs(dirs, name) {
-  for (const d of dirs) {
-    const m = await readMeta(d, name);
-    if (m) return m;
-  }
-  return null;
-}
-
-async function findBackupDir(dirs, name) {
-  const { readFile: rf } = await import("node:fs/promises");
-  for (const d of dirs) {
-    try {
-      await rf(path.join(d, name, "meta.json"), "utf8");
-      return d;
-    } catch {}
-    try {
-      await rf(path.join(d, name, "cms-state.bin"));
-      return d;
-    } catch {}
-  }
-  return dirs[0];
-}
-
-async function backupShas(dirOrDirs, names) {
-  const dirs = Array.isArray(dirOrDirs) ? dirOrDirs : [dirOrDirs];
+async function backupShas(dir, names) {
   const out = [];
   for (const n of names) {
-    const m = await readMetaFromDirs(dirs, n);
+    const m = await readMeta(dir, n);
     if (m && m.sha) out.push(m.sha);
   }
   return out;
-}
-
-async function backupShasMulti(dirs, names) {
-  return backupShas(dirs, names);
 }
 
 async function uploadsManifest(rootDir) {
@@ -261,9 +215,9 @@ export async function backup(rootDir, why, minHours) {
     return { skipped: "no state yet" };
   }
   if (!state.length) return { skipped: "state is empty" };
-  const { dir, names, dirs } = await listBackups(rootDir);
+  const { dir, names } = await listBackups(rootDir);
   const sum = hash(state);
-  const newestMeta = names.length ? await readMetaFromDirs(dirs, names[names.length - 1]) : null;
+  const newestMeta = names.length ? await readMeta(dir, names[names.length - 1]) : null;
   if (newestMeta && newestMeta.sha === sum) return { skipped: "unchanged" };
   const waitMs = (minHours == null ? 6 : minHours) * 3600 * 1000;
   if (waitMs > 0 && newestMeta && newestMeta.at && Date.now() - Date.parse(newestMeta.at) < waitMs) {
@@ -289,8 +243,7 @@ export async function backup(rootDir, why, minHours) {
   const regular = names.filter((n) => !n.startsWith("suspect-"));
   for (const old of regular.slice(0, Math.max(0, regular.length + 1 - KEEP))) {
     try {
-      // Prune wherever the old snapshot actually lives (new dir or legacy).
-      await rm(path.join(await findBackupDir(dirs, old), old), { recursive: true, force: true });
+      await rm(path.join(dir, old), { recursive: true, force: true });
     } catch { /* a snapshot that will not delete is kept, not fatal */ }
   }
   await recordSeen(rootDir, sum);
@@ -300,14 +253,13 @@ export async function backup(rootDir, why, minHours) {
 /* Put a snapshot back. No name = the newest. Refuses to overwrite a differing
    live store unless forced (a differing store means real publishing happened). */
 export async function restore(rootDir, name, force) {
-  const { names, dirs } = await listBackups(rootDir);
-  if (!names.length) return { error: "no backups found in data/backups/ (legacy data-backups/ also checked)" };
+  const { dir, names } = await listBackups(rootDir);
+  if (!names.length) return { error: "no backups found in data-backups/" };
   const pick = name || names[names.length - 1];
   if (!NAME_RE.test(pick) || !names.includes(pick)) {
     return { error: `no backup named ${pick} (have: ${names.join(", ")})` };
   }
-  const srcDir = await findBackupDir(dirs, pick);
-  const meta = await readMeta(srcDir, pick);
+  const meta = await readMeta(dir, pick);
   const dataDir = path.join(rootDir, "data");
   await mkdir(dataDir, { recursive: true });
   let live = null;
@@ -315,15 +267,15 @@ export async function restore(rootDir, name, force) {
     live = await readFile(path.join(dataDir, "cms-state.bin"));
   } catch { /* nothing live — always safe to restore */ }
   if (live && live.length && !force) {
-    const snap = await readFile(path.join(srcDir, pick, "cms-state.bin")).catch(() => null);
+    const snap = await readFile(path.join(dir, pick, "cms-state.bin")).catch(() => null);
     if (snap && hash(snap) === hash(live)) return { kept: pick, note: "live store already matches this backup" };
     return { error: "live store exists and differs — publish history kept. Add the word force to overwrite it." };
   }
-  const snap = await readFile(path.join(srcDir, pick, "cms-state.bin")).catch(() => null);
+  const snap = await readFile(path.join(dir, pick, "cms-state.bin")).catch(() => null);
   if (!snap) return { error: `backup ${pick} has no state file` };
   await writeFile(path.join(dataDir, "cms-state.bin"), snap);
   try {
-    const ver = await readFile(path.join(srcDir, pick, "cms-version.txt"));
+    const ver = await readFile(path.join(dir, pick, "cms-version.txt"));
     await writeFile(path.join(dataDir, "cms-version.txt"), ver);
   } catch { /* snapshot predates versioning */ }
   await recordSeen(rootDir, hash(snap));
@@ -370,7 +322,7 @@ export async function guardAtBoot(rootDir) {
     try {
       const r = await backup(rootDir, "clean deploy snapshot", 0);
       if (r.saved) {
-        console.log(`clean deploy: snapshotted the previous store in data/backups/${r.saved}/ — this deploy opens fresh (welcome-home slide only) until Recover + Publish. Accounts are kept. Nothing was deleted.`);
+        console.log(`clean deploy: snapshotted the previous store in data-backups/${r.saved}/ — this deploy opens fresh (welcome-home slide only) until Recover + Publish. Accounts are kept. Nothing was deleted.`);
         return { ok: true, clean: true, parked: r.saved };
       }
       if (r.skipped) {
@@ -391,19 +343,19 @@ export async function guardAtBoot(rootDir) {
     if (!names.length) return { ok: true, fresh: true };
     const r = await restore(rootDir, names[names.length - 1], true);
     if (r.restored) {
-      console.log(`content recovered: live store was missing — restored data/backups/${r.restored}/ from ${r.at || "unknown time"}`);
+      console.log(`content recovered: live store was missing — restored data-backups/${r.restored}/ from ${r.at || "unknown time"}`);
       reportMissingUploads(rootDir, r);
     }
     return { ok: true, recovered: r.restored };
   }
   const sum = hash(live);
   const seen = await lastSeen(rootDir);
-  const { names, dirs } = await listBackups(rootDir);
-  const known = seen ? [seen, ...(await backupShasMulti(dirs, names))] : await backupShasMulti(dirs, names);
+  const { dir, names } = await listBackups(rootDir);
+  const known = seen ? [seen, ...(await backupShas(dir, names))] : await backupShas(dir, names);
   if (names.length && !known.includes(sum)) {
     const sname = "suspect-" + stamp(new Date());
     try {
-      const dest = path.join(dirs[0], sname);
+      const dest = path.join(dir, sname);
       await mkdir(dest, { recursive: true });
       await writeFile(path.join(dest, "cms-state.bin"), live);
       await writeFile(
@@ -416,7 +368,7 @@ export async function guardAtBoot(rootDir) {
     console.log("CONTENT GUARD: the store on disk was NOT this folder's own work —");
     console.log("most likely a fresh zip was extracted over it. The newest snapshot");
     console.log(`was put back (${r.restored || "restore failed"}). The foreign bytes were kept`);
-    console.log(`as data/backups/${sname}/ — nothing was deleted.`);
+    console.log(`as data-backups/${sname}/ — nothing was deleted.`);
     console.log("If the replaced words were placed ON PURPOSE, run: npm run adopt");
     console.log("To choose a different snapshot instead, run: npm run restore");
     console.log("================================================================");
@@ -424,7 +376,7 @@ export async function guardAtBoot(rootDir) {
     return { ok: true, recovered: r.restored, stashed: sname };
   }
   const r = await backup(rootDir, "server boot");
-  if (r.saved) console.log(`content backup saved: data/backups/${r.saved}/ (${r.bytes} bytes)`);
+  if (r.saved) console.log(`content backup saved: data-backups/${r.saved}/ (${r.bytes} bytes)`);
   await recordSeen(rootDir, sum);
   return { ok: true };
 }
@@ -450,7 +402,7 @@ if (CLI) {
   const root = process.cwd();
   if (cmd === "backup") {
     const r = await backup(root, "manual", 0);
-    console.log(r.saved ? `saved data/backups/${r.saved}/` : `skipped (${r.skipped})`);
+    console.log(r.saved ? `saved data-backups/${r.saved}/` : `skipped (${r.skipped})`);
   } else if (cmd === "restore") {
     const r = await restore(root, arg === "force" ? undefined : arg, arg === "force" || extra === "force");
     if (r.error) {
@@ -459,7 +411,7 @@ if (CLI) {
     } else if (r.kept) {
       console.log(`kept: ${r.kept} — ${r.note}`);
     } else {
-      console.log(`restored data/backups/${r.restored}/ from ${r.at || "unknown time"}`);
+      console.log(`restored data-backups/${r.restored}/ from ${r.at || "unknown time"}`);
       reportMissingUploads(root, r);
       if ((r.missingUploads || []).length) console.log(`missing uploads: ${r.missingUploads.join(", ")}`);
       if ((r.quarantined || []).length) console.log(`quarantined (moved to data/.trash/ for refetch): ${r.quarantined.join(", ")}`);

@@ -421,38 +421,69 @@ export async function runSecurityChecks(rootDir) {
     const stateOk = await exists(path.join(ROOT, "data", "cms-state.bin"));
     let snaps = [];
     try {
-      const seen = new Set();
-      for (const d of [path.join(ROOT, "data", "backups"), path.join(ROOT, "data-backups")]) {
-        try {
-          const names = await readdir(d);
-          for (const n of names.filter((n) => /^(\d{8}-\d{6}|suspect-\d{8}-\d{6})$/.test(n)).sort()) {
-            if (!seen.has(n)) { seen.add(n); snaps.push(n); }
-          }
-        } catch {}
-      }
-      snaps.sort();
+      const names = await readdir(path.join(ROOT, "data-backups"));
+      snaps = names.filter((n) => /^(\d{8}-\d{6}|suspect-\d{8}-\d{6})$/.test(n)).sort();
     } catch { snaps = []; }
     const onRender = !!process.env.RENDER;
-    const persistent = !onRender || !!(process.env.DATA_DIR || process.env.SECURITY_PERSISTENT === "1" || process.env.SECURITY_LOG_DIR);
-    if (!stateOk && !snaps.length) {
+    // Mount-aware persistence: env overrides win, otherwise a Render disk
+    // mounted at data/ shows as a different device than the repo root.
+    // Old code checked env vars only, so a mounted disk still read EPHEMERAL.
+    let mountPersistent = false;
+    try {
+      const [rootSt, dataSt] = await Promise.all([
+        stat(path.join(ROOT)).catch(() => null),
+        stat(path.join(ROOT, "data")).catch(() => null),
+      ]);
+      if (rootSt && dataSt && typeof rootSt.dev !== "undefined" && typeof dataSt.dev !== "undefined") {
+        if (String(rootSt.dev) !== String(dataSt.dev)) mountPersistent = true;
+      }
+    } catch { /* stat failure keeps the env-only answer */ }
+    const persistent = !onRender || mountPersistent || !!(process.env.DATA_DIR || process.env.SECURITY_PERSISTENT === "1" || process.env.SECURITY_LOG_DIR);
+    // Bake-aware durability: dist/seed.json (deployed bake) then seed.json
+    // (committed root) carry the last publish whole. Words survive sleeps
+    // via the bake even with no disk — only evidence + between-deploy live
+    // publishes are ephemeral. So ephemeral + bake is NOTICE, not WARNING.
+    let bakeOk = false;
+    let bakeSections = 0;
+    try {
+      for (const f of [path.join(ROOT, "dist", "seed.json"), path.join(ROOT, "seed.json")]) {
+        try {
+          const raw = await readFile(f, "utf8");
+          const obj = JSON.parse(raw);
+          const n = obj && obj.sections && typeof obj.sections === "object" ? Object.keys(obj.sections).length : 0;
+          if (n > 0) { bakeOk = true; bakeSections = n; break; }
+        } catch { /* try the next source */ }
+      }
+    } catch { /* no bake — store/snapshots are the only safety net */ }
+    if (!stateOk && !snaps.length && !bakeOk) {
       out.push(row(AREAS[5], "WARNING", "medium", false,
-        "no published store and no snapshots yet — nothing to lose, nothing to restore",
-        "publish once, then run npm run backup; snapshots land in data/backups/ (kept out of git)."));
+        "no published store, no snapshots and no baked seed yet — nothing to lose, nothing to restore",
+        "publish once, then run npm run backup; snapshots land in data-backups/ (kept out of git); rebuild to bake words into dist/seed.json."));
     } else if (!stateOk) {
+      const src = snaps.length && bakeOk ? `snapshot(s) + baked seed (${bakeSections} sections)` : snaps.length ? "snapshot(s)" : `baked seed (${bakeSections} sections)`;
       out.push(row(AREAS[5], "WARNING", "medium", false,
-        `live store missing but ${snaps.length} snapshot(s) kept — recoverable`,
-        "run npm run restore (newest snapshot) or Recover in Admin; then Publish."));
-    } else if (!snaps.length) {
+        `live store missing but recoverable from ${src} — newest ${snaps.length ? snaps[snaps.length - 1] : "bake"}`,
+        "run npm run restore (newest snapshot) or Recover in Admin; then Publish; rebuild to re-bake."));
+    } else if (!snaps.length && !bakeOk) {
       out.push(row(AREAS[5], "WARNING", "low", false,
-        "published store present, no snapshots yet",
-        "run npm run backup; boot auto-snapshots from now on (keeps 10)."));
+        "published store present, no snapshots and no baked seed yet",
+        "run npm run backup, then rebuild so dist/seed.json carries the words; boot auto-snapshots from now on (keeps 10)."));
     } else if (!persistent) {
-      out.push(row(AREAS[5], "WARNING", "medium", false,
-        `${snaps.length} snapshot(s) kept, newest ${snaps[snaps.length - 1]} — but host disk is EPHEMERAL (sleep/restart wipes data/)`,
-        "Render dashboard: service -> Disks -> Add Disk (mount /opt/render/project/src/data, 1GB), then Environment -> add SECURITY_PERSISTENT=1, Manual Deploy. Or push this repo's render.yaml (disk + env already declared) and redeploy."));
+      if (bakeOk) {
+        out.push(row(AREAS[5], "NOTICE", "low", false,
+          `${snaps.length ? `${snaps.length} snapshot(s), newest ${snaps[snaps.length - 1]} + ` : ""}baked seed (${bakeSections} sections) durable — words survive sleeps via the deploy bake; host disk is EPHEMERAL so security evidence + live-box publishes between deploys are lost on sleep`,
+          "no action needed for words; mount a disk at data/ to keep evidence + between-deploy live publishes (then this row turns SECURE)."));
+      } else {
+        out.push(row(AREAS[5], "WARNING", "medium", false,
+          `${snaps.length} snapshot(s) kept, newest ${snaps[snaps.length - 1]} — but host disk is EPHEMERAL (sleep/restart wipes data/) and no baked seed found`,
+          "rebuild so dist/seed.json carries the words (then this drops to NOTICE), or mount a disk at data/ for full persistence (then SECURE)."));
+      }
     } else {
+      const how = mountPersistent && !process.env.SECURITY_LOG_DIR && !process.env.DATA_DIR && process.env.SECURITY_PERSISTENT !== "1"
+        ? "disk mount detected"
+        : "evidence PERSISTENT";
       out.push(row(AREAS[5], "SECURE", "low", false,
-        `${snaps.length} snapshot(s) kept, newest ${snaps[snaps.length - 1]}; evidence ${persistent ? "PERSISTENT" : "local disk"}`,
+        `${snaps.length} snapshot(s) kept, newest ${snaps[snaps.length - 1]}; ${how}${bakeOk ? ` + baked seed (${bakeSections} sections)` : ""}`,
         "tools Backup/Restore + Publish is the way back; uploads manifest recorded per snapshot."));
     }
   } catch (e) {
