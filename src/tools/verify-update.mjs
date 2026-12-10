@@ -2136,9 +2136,9 @@ export async function runAll(fs) {
   ok("delete always clears", has(adminGGG, "forceClearSection(edit.sectionId)"), "Delete must clear even a generic change");
   ok("one recent services only", !has(watchGGG, "const endedThumbs") && !has(watchGGG, "live-ended__thumbs"), "the ended screen must not duplicate #recent-services");
   ok("livestream verified only", has(watchGGG, "idVerdict === true") && has(watchGGG, "verifiedFallbackId") && has(watchGGG, "checkingLiveId"), "unknown ids wait, dead never autoplays into unavailable");
-  ok("player verifies autoplay", has(blocksGGG, "Autoplay never opens an unverified id") && has(blocksGGG, "player__unmute") && has(blocksGGG, "verifies behind the frame"), "the frame must never open unverified blind; a blocked autoplay must name its tap");
+  ok("player verifies autoplay", has(blocksGGG, "Autoplay never opens an unverified id") && !has(blocksGGG, "Tap for sound") && has(blocksGGG, "verifies behind the frame"), "the frame must never open unverified blind; a blocked autoplay must unmute on gesture with no tap button");
   const pinGGG = text["src/components/PinnedPlayer.tsx"];
-  ok("pinned player opens at once", !!pinGGG && has(pinGGG, "Tap for sound") && has(pinGGG, "Try again") && has(pinGGG, "watchdog") && has(pinGGG, "muted-motion"), "no black box, no swallowed errors: still + spinner at once, tap target when blocked, retry on failure, muted-motion when audible is refused");
+  ok("pinned player opens at once", !!pinGGG && !has(pinGGG, "Tap for sound") && has(pinGGG, "Try again") && has(pinGGG, "watchdog") && has(pinGGG, "muted-motion"), "no black box, no swallowed errors: still + spinner at once, no tap-for-sound button, retry on failure, muted-motion when audible is refused");
   ok("uploads cached", has(upGGG, "wom-uploads") && has(edGGG, "cacheUploadBlob(kept"), "every upload must stay in this browser");
   ok("uploads heal", has(cmsGGG, "healMissingUploads") && has(slidesGGG, "useCachedUploadUrl"), "sleep must restore and paint cached, blank-free");
   ok("override is 414", has(srvGGG, "OVERRIDE_NO_414 = 414"), "first boot must re-run the clear");

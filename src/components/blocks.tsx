@@ -385,13 +385,14 @@ export function VideoPlayer({
      live (channel/Facebook). Anything dead drops to the fallback instead,
      thumbnail and all. */
   const [frameConfirmed, setFrameConfirmed] = useState(false);
-  /* Autoplay-blocked flag: browsers block audible autoplay on a fresh visit
-     with no gesture — the frame keeps trying audible first, and only when the
-     player sits cued/unstarted instead of playing does this flip. No pill is
-     shown: the first gesture anywhere on the page — hover, click, tap,
-     touch, key, scroll — hands the browser its gesture and the live opens
-     WITH sound by itself (see the one-time sound unlock below). */
-  const [blocked, setBlocked] = useState(false);
+  /* Autoplay-blocked flag (write-only — no button reads it): browsers block
+     audible autoplay on a fresh visit with no gesture — the frame keeps
+     trying audible first, and only when the player sits cued/unstarted
+     instead of playing does this flip. The first gesture anywhere on the
+     page — hover, click, tap, touch, key, scroll — hands the browser its
+     gesture and the live opens WITH sound by itself (see the one-time
+     sound unlock below). */
+  const [, setBlocked] = useState(false);
   const playerRef = useRef<any>(null);
   /* One-shot auto-recovery guard (see the auto-fallback effect below): which
      source already spent its automatic "ask what's live now" try, so a truly
@@ -1115,8 +1116,8 @@ export function VideoPlayer({
                    the cover lifts on this and nothing else — muted-motion
                    counts as motion, so the picture shows at once. Sound is
                    restored only when audible: a PLAYING that arrived muted
-                   keeps the tap target and the gesture listeners (no fake
-                   unlock, no detach), and the next gesture unmutes it.
+                   keeps the gesture listeners (no fake unlock, no detach),
+                   and the next gesture unmutes it.
                    Pause -> Play resumes WITH sound here — including taps on
                    the play button INSIDE the iframe, which never reach window
                    listeners. Never calls play (only unmutes). */
@@ -1497,21 +1498,12 @@ export function VideoPlayer({
               <span className="player__cover-spin" />
             </span>
           ) : null}
-          {/* Blocked-autoplay pill (immediate-play fix): the browser may hold
-              the audible open for want of a gesture — one tap hands it the
-              gesture so the live opens WITH sound. The `.player__unmute`
-              style waited for this; nothing rendered it, so the screen spun
-              forever with no tap target. Hidden once playback is proven or
-              the fallback takes over. */}
-          {blocked && playing && !dead && !frameConfirmed ? (
-            <button
-              type="button"
-              className="player__unmute"
-              onClick={() => { try { unlockSoundOnce(); } catch {} }}
-            >
-              <Icon name="play" size={16} /> Tap for sound
-            </button>
-          ) : null}
+          {/* No tap-for-sound button: when the browser holds the audible open
+              for want of a gesture, muted-motion already moves the picture
+              and the first gesture anywhere unmutes it (one-time unlock
+              above) — the still + spinner simply stay until PLAYING proves
+              the frame. Hidden once playback is proven or the fallback
+              takes over. */}
           {/* The frame itself never reports a failure (note 344): a video
               YouTube refuses to embed, blocks in this country, or takes down
               mid-play swaps to the grey-arrow fallback above via the

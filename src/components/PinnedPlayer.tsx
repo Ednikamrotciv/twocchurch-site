@@ -68,11 +68,15 @@ export function PinnedLivePlayer({
 }) {
   /* Cover/error/blocked states (immediate-play fix): the frame used to be a
      bare black box while the API loaded or the browser held audible autoplay
-     for want of a gesture — no poster, no spinner, no tap target, and errors
-     were swallowed. Now the latest still + spinner paint at once, a blocked
-     autoplay names its one-tap fix, and a failed frame offers a retry. */
+     for want of a gesture — no poster, no spinner, and errors were
+     swallowed. Now the latest still + spinner paint at once, a blocked
+     autoplay plays muted-motion until the first gesture anywhere unmutes it,
+     and a failed frame offers a retry. */
   const [ready, setReady] = useState(false);
-  const [blocked, setBlocked] = useState(false);
+  /* Muted-motion fallback flag (write-only): a blocked audible autoplay
+     plays muted-motion until the first gesture unmutes it — no button reads
+     this, the picture + spinner simply keep showing meanwhile. */
+  const [, setBlocked] = useState(false);
   const [failed, setFailed] = useState("");
   const [attempt, setAttempt] = useState(0);
   const still = String(poster || "").trim() || youtubeThumb(parseYoutubeId(String(videoId || "")));
@@ -186,8 +190,8 @@ export function PinnedLivePlayer({
               onStateChange: (e: any) => {
                 /* PLAYING is the proof — muted-motion counts as motion, so the
                    cover lifts on it at once. Sound only when audible: a PLAYING
-                   that arrived muted keeps the tap target and the gesture
-                   listeners (no fake unlock), and the next gesture unmutes it.
+                   that arrived muted keeps the gesture listeners (no fake
+                   unlock), and the next gesture unmutes it.
                    Pause -> Play (including taps inside the iframe, which never
                    reach window listeners) resumes WITH sound when audible.
                    Never calls play — only unmutes. */
@@ -264,26 +268,9 @@ export function PinnedLivePlayer({
     try { setBlocked(false); } catch {}
     try { setAttempt((a) => a + 1); } catch {}
   };
-  /* One tap hands the browser the gesture a blocked autoplay waited for —
-     WITH sound from here. Unmute only: it never pauses, and it only presses
-     play when the frame never started at all (cued) — an intentional pause
-     stays paused. */
-  const tapToPlay = () => {
-    try {
-      const p = playerRef.current;
-      try { if (p && typeof p.unMute === "function") p.unMute(); } catch {}
-      try { if (p && typeof p.setVolume === "function") p.setVolume(100); } catch {}
-      try {
-        if (p && typeof p.getPlayerState === "function" && typeof p.playVideo === "function") {
-          const st = Number(p.getPlayerState());
-          if (st === -1 || st === 5) { try { p.playVideo(); } catch {} }
-        }
-      } catch {}
-      markSoundUnlocked();
-      unlockedRef.current = true;
-      setBlocked(false);
-    } catch {}
-  };
+  /* No visible sound button: when the browser holds audible autoplay, the
+     frame plays muted-motion and the first gesture anywhere on the page
+     unmutes it (window listeners above) — never a tap target. */
 
   return (
     <div className="pinned-player" data-video={id} style={{ width: "100%" }}>
@@ -308,15 +295,6 @@ export function PinnedLivePlayer({
             aria-hidden="true"
             style={{ position: "absolute", inset: 0, margin: "auto", width: 44, height: 44, borderRadius: "50%", border: "3px solid rgba(255,255,255,0.25)", borderTopColor: "#e3b75c", animation: "player-reload-spin 0.9s linear infinite", pointerEvents: "none" }}
           />
-        ) : null}
-        {blocked && !ready && !failed ? (
-          <button
-            type="button"
-            onClick={tapToPlay}
-            style={{ position: "absolute", left: "50%", bottom: 18, transform: "translateX(-50%)", zIndex: 3, display: "inline-flex", alignItems: "center", gap: 8, padding: "10px 18px", border: "1px solid rgba(227,183,92,0.65)", borderRadius: 999, background: "rgba(8,8,14,0.82)", color: "#f4e9d2", font: "inherit", fontWeight: 650, cursor: "pointer" }}
-          >
-            ▶ Tap for sound
-          </button>
         ) : null}
         {failed ? (
           <div style={{ position: "absolute", inset: 0, zIndex: 3, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 10, background: "rgba(4,4,7,0.72)", color: "#f4e9d2", textAlign: "center", padding: 16 }}>
