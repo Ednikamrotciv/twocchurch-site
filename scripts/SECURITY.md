@@ -198,9 +198,10 @@ Protection against common web attacks.
 Severity rule: the most serious problems — live attacks, probing bursts,
 privilege escalation, WAF holes, missing publish guards — are RED ALERT
 (red in the terminal, red in the PDF). Anything that is NOT an attack
-(ephemeral disk, no snapshot yet, live box asleep, default-password hygiene,
-dev-only gaps) is WARNING or NOTICE (yellow/green/grey — low/medium, never
-red). A blocked request or a throttle is never a compromise; only a reviewed
+(ephemeral disk, no snapshot yet, live box asleep) is WARNING or NOTICE
+(yellow/grey — low/medium, never red). No office password configured yet is
+WARNING (medium, yellow) until the one-time setup token is claimed, then the
+same row reads SECURE. A blocked request or a throttle is never a compromise; only a reviewed
 security-incident may escalate.
 
 ```sh

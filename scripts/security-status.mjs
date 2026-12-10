@@ -52,6 +52,11 @@ export function printStatusTable(rows) {
   if (!reds.length) line(" No RED ALERTs — only low/medium operational notes (not attacks).", GREEN);
   else line(` ${reds.length} RED ALERT(s): ${reds.map((r) => r.area).join("; ")}`, RED_BG);
   line(" Full incident evidence: data/security-report-latest.pdf + data/security-events.jsonl");
+  try {
+    const admin = rows.find((r) => /Admin login/.test(r.area));
+    if (admin && admin.status === "WARNING") line(" Setup still open: claim the one-time token in /admin, then re-run npm run security:status - Admin login flips WARNING -> SECURE.");
+    else if (admin && admin.status === "SECURE") line(" Admin login SECURE: office password persisted (store + data/auth.json).");
+  } catch {}
 }
 
 try {

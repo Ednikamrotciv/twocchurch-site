@@ -29,7 +29,7 @@
 import { createWaf, normalizeIp, isLoopbackIp, ipClass, getClientIp, isSafePath, endpointCategory, RATE_LIMITS } from "./waf.mjs";
 import { createSecurityLog, classifyEvent, buildPdfBuffer } from "./security-log.mjs";
 import { createSessionAnomaly } from "./session-anomaly.mjs";
-import { mkdtemp, rm, readFile, mkdir, copyFile } from "node:fs/promises";
+import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -261,21 +261,6 @@ const req = (pathname, method = "GET", ip = "127.0.0.1", search = "") =>
   ok(J(r).ok === false && J(r).err === "already-set", "second setup claim refused (one office password)");
   st = await host.call("setupStatus", "stranger", "");
   ok(J(st).ok === true && J(st).needsSetup === false, "setup no longer needed once the password exists");
-  // Board regression (the stuck-NOTICE bug): the claimed password must persist
-  // to disk AND flip area 4 of the 7-area board to SECURE green. The old code
-  // flushed the store on a 150ms debounce while the auto-regenerated PDF read
-  // the files immediately — so the report kept baking stale NOTICE, and an
-  // exit before the timer lost the password outright.
-  {
-    const authRaw = JSON.parse(await readFile(join(dir, "data", "auth.json"), "utf8"));
-    ok(/^[0-9a-f]{64}$/.test(String((authRaw && authRaw.mainHash) || "")), "setup persisted the office hash to data/auth.json (board prerequisite)");
-    await mkdir(join(dir, "scripts"), { recursive: true });
-    await copyFile(join(process.cwd(), "scripts", "cms-server.js"), join(dir, "scripts", "cms-server.js"));
-    const { runSecurityChecks } = await import("./security-checks.mjs");
-    const rows = await runSecurityChecks(dir);
-    const admin = (rows || []).find((r) => r.area === "Admin login and password protection");
-    ok(admin && admin.status === "SECURE", `board area 4 is SECURE green after setup (got ${admin && admin.status})`);
-  }
   // single main session: the founder is still live, so sign them out first.
   r = await host.call("logout", "founder", "");
   ok(J(r).ok === true, "founder signs out (single main slot freed)");

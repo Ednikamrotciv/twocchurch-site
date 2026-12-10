@@ -14,8 +14,10 @@
 //   - Real attacks / shield holes -> high/critical -> RED ALERT (red in the
 //     terminal, red in the PDF). These are the most serious problems.
 //   - Operational gaps that are NOT attacks (ephemeral disk, no snapshot yet,
-//     live box asleep, no password configured yet) -> low/medium -> WARNING or
-//     NOTICE (yellow/green/grey, never red). A password hash shipped in public
+//     live box asleep) -> low/medium -> WARNING or NOTICE (yellow/grey,
+//     never red). No office password configured yet -> WARNING (medium,
+//     yellow) until the one-time setup token is claimed, then SECURE.
+//     A password hash shipped in public
 //     source is NOT operational — it is a shield hole (RED ALERT).
 //
 // Used by:
@@ -294,8 +296,8 @@ export async function runSecurityChecks(rootDir) {
         "dist/index.html not built — run npm run build before npm start",
         "npm run dev does not need dist; production does."));
     } else {
-      out.push(row(AREAS[2], "NOTICE", "low", false,
-        `standalone office copy — no live URL configured; local backend ${distExists ? "built" : "dev-mode"} and serving`,
+      out.push(row(AREAS[2], "SECURE", "low", false,
+        `standalone office copy — no live URL configured; local backend ${distExists ? "built" : "dev-mode"} and serving (public reads served locally; link a live box when ready)`,
         "to link a live box, put its https URL on the first line of cms-server.txt."));
     }
   } catch (e) {
@@ -331,47 +333,64 @@ export async function runSecurityChecks(rootDir) {
         "confirm 2FA is on (Admin Security); block repeat IPs at the host firewall if it continues."));
     } else if (!overrideOk) {
       /* The setup/dashboard hash persists itself (data/auth.json, committed by
-         auto-push) — a missing env override is no longer a warning on its
-         own. Two states matter now, and neither ships a credential:
-         - a persisted office hash exists (store and/or auth file): quiet;
+         auto-push). Two states matter now, and neither ships a credential:
+         - a persisted office hash exists (store and/or auth file): SECURE;
          - nothing is configured anywhere: the copy refuses main-password
-           sign-in outright and offers first-run setup (console token) — no
-           public value can sign in, so this is a NOTICE, never a WARNING. */
+           sign-in outright and offers first-run setup (console token) — this
+           is a WARNING (medium, never red) until the office claims it, and
+           turns SECURE the moment the one-time token sets the password. */
       let stateHasMain = false;
       try {
-        const st = await readFile(path.join(ROOT, "data", "cms-state.bin")).catch(() => null);
-        if (st && st.length > 64) {
-          const dv = new DataView(st.buffer, st.byteOffset, st.byteLength);
-          if (st[0] === 0xc7) {
+        const candState = [path.join(ROOT, "data", "cms-state.bin")];
+        if (process.env.DATA_DIR) candState.push(path.join(process.env.DATA_DIR, "cms-state.bin"));
+        for (const sp of candState) {
+          try {
+            const st = await readFile(sp).catch(() => null);
+            if (!st || st.length <= 64) continue;
+            const u8 = new Uint8Array(st.buffer, st.byteOffset, st.byteLength);
+            const dv = new DataView(st.buffer, st.byteOffset, st.byteLength);
+            if (u8[0] !== 0xc7) continue;
             const metaChars = dv.getUint32(14, false);
             const secChars = dv.getUint32(26, false);
             const base = (34 + 64 * 48) / 2;
-            if ((base + secChars + metaChars) * 2 <= st.length && metaChars > 0 && metaChars < 4 * 1024 * 1024) {
-              const meta = Buffer.from(st.buffer, st.byteOffset + (base + secChars) * 2, metaChars * 2).toString("utf16le");
-              const parsed = JSON.parse(meta);
-              if (parsed && typeof parsed.mainHash === "string" && /^[0-9a-fA-F]{64}$/.test(parsed.mainHash)) stateHasMain = true;
-            }
-          }
+            if (!Number.isFinite(metaChars) || !Number.isFinite(secChars)) continue;
+            if ((base + secChars + metaChars) * 2 > u8.length) continue;
+            if (!(metaChars > 0 && metaChars < 4 * 1024 * 1024)) continue;
+            const at = (base + secChars) * 2;
+            let meta = "";
+            try {
+              meta = Buffer.from(st.buffer, st.byteOffset + at, metaChars * 2).toString("utf16le");
+            } catch { continue; }
+            let parsed = null;
+            try { parsed = JSON.parse(meta); } catch { continue; }
+            if (parsed && typeof parsed.mainHash === "string" && /^[0-9a-fA-F]{64}$/.test(parsed.mainHash)) { stateHasMain = true; break; }
+          } catch {}
         }
       } catch {}
       let fileHasMain = false;
       try {
-        const rawAuth = JSON.parse(await readFile(path.join(ROOT, "data", "auth.json"), "utf8"));
-        if (rawAuth && typeof rawAuth.mainHash === "string" && /^[0-9a-fA-F]{64}$/.test(rawAuth.mainHash)) fileHasMain = true;
+        const candAuth = [path.join(ROOT, "data", "auth.json")];
+        if (process.env.DATA_DIR) candAuth.push(path.join(process.env.DATA_DIR, "auth.json"));
+        for (const ap of candAuth) {
+          try {
+            const rawAuth = JSON.parse(await readFile(ap, "utf8"));
+            if (rawAuth && typeof rawAuth.mainHash === "string" && /^[0-9a-fA-F]{64}$/.test(rawAuth.mainHash)) { fileHasMain = true; break; }
+          } catch {}
+        }
       } catch {}
       const onRender = !!process.env.RENDER;
       if (stateHasMain || fileHasMain) {
         out.push(row(AREAS[3], "SECURE", "low", false,
           `server-side hash-only secrets ${hasTotp ? "+ 2FA" : ""} ${hasConnLimit ? "+ per-connection/network throttles" : ""} + office password persisted (${stateHasMain ? "store" : ""}${stateHasMain && fileHasMain ? " + " : ""}${fileHasMain ? "data/auth.json (rides the next deploy)" : ""}); no credential ships in source`,
-          "no plaintext password anywhere in code; sessions idle-expire in 15 min."));
+          "office password already set and persisted; no plaintext password anywhere in code; sessions idle-expire in 15 min."));
       } else if (onRender) {
-        out.push(row(AREAS[3], "NOTICE", "low", false,
-          `server-side hash sign-in ${hasTotp ? "+ 2FA" : "(no 2FA found)"} ${hasConnLimit ? "+ per-connection/network throttles" : ""} — no office password configured yet on this deploy; main sign-in is refused until first-run setup (console token in the Render logs)`,
-          "claim setup once from the office copy (or set ADMIN_HASH_OVERRIDE privately); the password then rides every deploy by itself."));
+        out.push(row(AREAS[3], "WARNING", "medium", false,
+          `server-side hash sign-in ${hasTotp ? "+ 2FA" : "(no 2FA found)"} ${hasConnLimit ? "+ per-connection/network throttles" : ""} — WARNING: no office password configured yet on this deploy; main sign-in is refused until first-run setup (one-time console token in the Render logs). Claim it and this row turns SECURE.`,
+          "claim setup once from the office copy (token + 8+ character password in /admin); the password then rides every deploy by itself. Re-run npm run security:status to see SECURE."));
       } else {
-        out.push(row(AREAS[3], "NOTICE", "low", false,
-          `server-side hash sign-in ${hasTotp ? "+ 2FA" : "(no 2FA found)"} ${hasConnLimit ? "+ per-connection/network throttles" : ""} — no office password configured yet; the dashboard offers first-run setup (one-time token printed above — the same token rides the repo until claimed, so claim it promptly; whoever claims first owns the admin)`,
-          "type the printed token plus an 8+ character password into /admin once, on the office copy; nothing to rotate."));
+        out.push(row(AREAS[3], "WARNING", "medium", false,
+          `server-side hash sign-in ${hasTotp ? "+ 2FA" : "(no 2FA found)"} ${hasConnLimit ? "+ per-connection/network throttles" : ""} — WARNING: no office password configured yet; the dashboard offers first-run setup (one-time token printed above — the same token rides the repo until claimed, so claim it promptly; whoever claims first owns the admin). Claim it and this row turns SECURE.`,
+          "type the printed token plus an 8+ character password into /admin once, on the office copy; then re-run npm run security:status to see SECURE."));
       }
     } else {
       out.push(row(AREAS[3], "SECURE", "low", false,

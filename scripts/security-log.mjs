@@ -558,15 +558,7 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
   async function buildPdfLive() {
     const list = incidentList();
     const review = incidentsNeedingReview();
-    /* The admin's download door serves the CURRENT board, not a board-less
-       report: without live rows the downloaded PDF could never show the
-       SECURE green that the terminal/file PDF already carry after setup. */
-    let statusRows = null;
-    try {
-      const { runSecurityChecks } = await import("./security-checks.mjs");
-      statusRows = await runSecurityChecks(base);
-    } catch { statusRows = null; }
-    return buildPdfBuffer(events.slice(-300), review.length, list.slice(-120), statusRows, await resolveSetupToken());
+    return buildPdfBuffer(events.slice(-300), review.length, list.slice(-120), null, await resolveSetupToken());
   }
 
   return { log, getEvents, getIncidents, getPersistence, incidentsNeedingReview, writeLatestPdf, startLiveWatch, setSetupTokenProvider, buildPdfLive, buildPdf: () => buildPdfBuffer(events.slice(-300), incidentsNeedingReview().length, incidentList().slice(-120), null, readSetupTokenSync(base)), _events: events };

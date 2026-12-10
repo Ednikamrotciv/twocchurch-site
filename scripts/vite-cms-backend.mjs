@@ -280,12 +280,30 @@ export function cmsBackend() {
               if (em) err = em[1];
               devRpcAnomaly({ connId: id, rpc: m, ok, err });
               if (m === "publish" && ok && publishWatch) publishWatch.noteOfficePublish();
-              // A claimed setup burns the token — and a dashboard password change
-              // moves the hash: regenerate the latest PDF at once so it carries
-              // the live board (post-flush, so it shows SECURE) instead of the
-              // now-dead code / stale NOTICE.
-              if ((m === "claimSetup" || m === "setMainPassword") && ok && secLog && typeof secLog.writeLatestPdf === "function") {
+              // A claimed setup burns the token: regenerate the latest PDF at
+              // once so it stops carrying the now-dead code — then re-print the
+              // posture board live so the terminal flips WARNING -> SECURE.
+              if (m === "claimSetup" && ok && secLog && typeof secLog.writeLatestPdf === "function") {
                 try { secLog.writeLatestPdf().catch(() => {}); } catch {}
+                (async () => {
+                  try {
+                    try { await new Promise((r) => setTimeout(r, 600)); } catch {}
+                    const { runSecurityChecks } = await import("./security-checks.mjs");
+                    const rows = await runSecurityChecks(ROOT);
+                    const useColor = !process.env.NO_COLOR;
+                    const Cc = { redBg: "\x1b[41m\x1b[37m", yellow: "\x1b[33m", green: "\x1b[32m", grey: "\x1b[90m", reset: "\x1b[0m" };
+                    console.log(" SECURITY POSTURE — updated after first-run setup (Admin login should now read SECURE; re-run npm run security:status any time)");
+                    for (const r of rows) {
+                      const c = r.status === "RED ALERT" ? Cc.redBg : r.status === "WARNING" ? Cc.yellow : r.status === "SECURE" ? Cc.green : Cc.grey;
+                      console.log(`  ${(useColor ? c : "")}${String(r.area).slice(0, 42).padEnd(42)} | ${r.status}${(useColor ? Cc.reset : "")} — ${String(r.detail).slice(0, 160)}`);
+                    }
+                    try {
+                      const sdir = process.env.SECURITY_LOG_DIR || path.join(ROOT, "data");
+                      await mkdir(sdir, { recursive: true });
+                      await writeFile(path.join(sdir, "security-status.json"), JSON.stringify({ at: new Date().toISOString(), rows }, null, 2));
+                    } catch {}
+                  } catch {}
+                })().catch(() => {});
               }
             } catch {}
           },
@@ -318,6 +336,10 @@ export function cmsBackend() {
           secLog.log({ level: "info", kind: "shield-on", ip: "-", route: "-", detail: `WAF + session-anomaly shield active in DEV (same server-side module as prod; Vite dev paths exempt from rate counting, all signature scans apply) — ${persistNote}`, hint: "every [SEC] line below is also saved to data/security-events.jsonl; unique incidents auto-write data/security-report-latest.pdf", source: "local" });
           // 7-area posture board in this terminal too (info only — never a PDF trigger).
           try {
+            // Let the shield-on line flush to data/security-events.jsonl first
+            // (secLog.log appends async; an immediate check reads NOTICE on a
+            // healthy boot).
+            try { await new Promise((r) => setTimeout(r, 500)); } catch {}
             const { runSecurityChecks } = await import("./security-checks.mjs");
             const rows = await runSecurityChecks(ROOT);
             const useColor = !process.env.NO_COLOR;
@@ -327,6 +349,7 @@ export function cmsBackend() {
               const c = r.status === "RED ALERT" ? C.redBg : r.status === "WARNING" ? C.yellow : r.status === "SECURE" ? C.green : C.grey;
               console.log(`  ${(useColor ? c : "")}${String(r.area).slice(0, 42).padEnd(42)} | ${r.status}${(useColor ? C.reset : "")}${r.status === "RED ALERT" ? "  <-- RED ALERT" : ""} — ${String(r.detail).slice(0, 160)}`);
             }
+            console.log(" After first-run setup (one-time token -> office password), this board re-prints live and Admin login flips WARNING -> SECURE (or re-run npm run security:status).");
           } catch {}
           secLog.startLiveWatch({ getLiveUrl: devLiveUrl, intervalMs: 60000 });
         }
