@@ -637,7 +637,6 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
               <Field
                 label="One-time setup token"
                 error={error}
-                hint="Claim once anywhere — this signs you in here and syncs the same password to the other copy at once. Every other browser (including local) then asks for the password, never a token."
               >
                 <Input
                   value={setupToken}
