@@ -17,8 +17,11 @@
    a long one: short passwords fall easier to offline brute force). The token
    is minted once and shared by every copy until claimed (rides git with the
    deploy like auth.json), and burns on first use; whoever holds the host console (or the
-   Render logs) is the office. Claim it once on the office computer — the next
-   auto-push + rebuild carries the password to every other copy by itself.
+   Render logs) is the office. Claim it ONCE anywhere — the claiming browser
+   carries the same password to the other copy at once (local <-> deployed),
+   then the next auto-push + rebuild carries it everywhere else by itself.
+   Never claim on two copies: the first claim wins and every other copy flips
+   to password sign-in by itself.
 
    WHY IT LOOKS LIKE THIS
    ----------------------
@@ -1924,9 +1927,10 @@ self.rpc = {
      two-factor is already on, exactly like a password sign-in. The hash is
      stored, published to the host's data/auth.json (see publishAuthFile), and
      the generation bumps, so the next deploy and every restart sign in with
-     this password and offer no second setup. Set it ONCE on the office
-     computer: the auto-push + rebuild carries it to every other copy by
-     itself — never claim setup on two copies with different passwords. */
+     this password and offer no second setup. Claim ONCE anywhere: the
+     claiming browser carries the same password to the other copy at once,
+     and the auto-push + rebuild carries it everywhere else by itself —
+     never claim setup on two copies with different passwords. */
   claimSetup: function (info, raw) {
     if (!allowAttempt(info.conn)) return fail("rate");
     var bad = function (err) {

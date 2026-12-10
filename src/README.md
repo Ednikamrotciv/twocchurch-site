@@ -1135,8 +1135,10 @@ inside Node (`npm run dev` via `scripts/vite-cms-backend.mjs`, production via `n
   own terminal on boot (or the Render logs on a deploy) — the same token on
   every copy; the office pastes it
   into `/admin` once, chooses a password of **at least 8 characters**, and
-  the token burns. Set it **once on the office computer** — the auto-push +
-  rebuild carries it to every other copy by itself. (Headless alternative:
+  the token burns. Claim **once anywhere** — you stay signed in there and the
+  same password syncs to the other copy at once, so every other browser
+  (including local) asks for the password instead of a token. The auto-push +
+  rebuild then carries it everywhere else by itself. (Headless alternative:
   set `ADMIN_HASH_OVERRIDE` to the password's SHA-256 hex privately in the
   Render dashboard and restart — same precedence as a setup password.)
 - Only the password's **SHA-256 hash** is ever stored (private store

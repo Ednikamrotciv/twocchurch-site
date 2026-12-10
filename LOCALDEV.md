@@ -15,7 +15,9 @@ First run pulls the Render setup token home and prints it in this terminal
 (`RENDER SETUP TOKEN` plus a `copy-paste line` — the same code as the Render
 logs): open the `/admin` served by this dev server
 (`http://localhost:5173/admin`), choose first-run setup, paste it once, and set
-an 8+ character password. The security-report PDF carries the same token while
+an 8+ character password. Claim ONCE anywhere — you stay signed in here and
+the same password syncs to the other copy at once, so every other browser
+(including local) asks for the password instead of a token. The security-report PDF carries the same token while
 setup is still open.
 
 If dev ever shows a stale or blank page after updating these files, run once:

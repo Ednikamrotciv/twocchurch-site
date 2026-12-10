@@ -169,11 +169,8 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
   /* First-run setup: no office password exists anywhere yet (no default
      ships), so the gate offers setup — one-time token from the server's own
      terminal/log plus the first password — instead of a login. null while
-     the copy is being asked. When another copy already holds the password
-     (claimed on the deploy while this copy was offline), the gate shows
-     sign-in instead — signing in pulls it home, no second setup. */
+     the copy is being asked. */
   const [setupMode, setSetupMode] = useState<boolean | null>(null);
-  const [liveClaimed, setLiveClaimed] = useState(false);
   const [setupToken, setSetupToken] = useState("");
   const [setupPw, setSetupPw] = useState("");
   const [setupConfirm, setSetupConfirm] = useState("");
@@ -183,15 +180,7 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
     let cancelled = false;
     cms.setupStatus()
       .then((s) => {
-        if (cancelled) return;
-        /* Live already holds the password: sign in here (it pulls home),
-           never set a second one. */
-        if (s.needsSetup === true && (s as any).liveClaimed === true) {
-          setLiveClaimed(true);
-          setSetupMode(false);
-        } else {
-          setSetupMode(s.needsSetup === true);
-        }
+        if (!cancelled) setSetupMode(s.needsSetup === true);
       })
       .catch(() => {
         if (!cancelled) setSetupMode(false);
@@ -201,6 +190,47 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.status]);
+
+  /* Single-setup follow: while this tab shows setup, another copy may claim
+     first (its carry lands here in seconds, the deploy in minutes). Re-ask
+     periodically and on return-to-tab; the moment this backend holds a
+     password the gate flips to sign-in by itself — never a second setup. */
+  useEffect(() => {
+    if (setupMode !== true) return;
+    let cancelled = false;
+    let timer = 0 as unknown as ReturnType<typeof setInterval>;
+    const recheck = async () => {
+      try {
+        const s = await cms.setupStatus();
+        if (!cancelled && s.needsSetup === false) setSetupMode(false);
+      } catch {}
+    };
+    try {
+      timer = setInterval(() => {
+        recheck().catch(() => {});
+      }, 10000);
+    } catch {}
+    const onShow = () => {
+      recheck().catch(() => {});
+    };
+    try {
+      document.addEventListener("visibilitychange", onShow);
+      window.addEventListener("focus", onShow);
+      window.addEventListener("online", onShow);
+    } catch {}
+    return () => {
+      cancelled = true;
+      try {
+        clearInterval(timer as unknown as number);
+      } catch {}
+      try {
+        document.removeEventListener("visibilitychange", onShow);
+        window.removeEventListener("focus", onShow);
+        window.removeEventListener("online", onShow);
+      } catch {}
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [setupMode]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -293,7 +323,8 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
     const res = await cms.claimSetup(setupToken, setupPw);
     setBusy(false);
     if (res.ok && res.needCode) {
-      /* Two-factor was already on: the password earned only the second step. */
+      /* Two-factor was already on: the password earned only the second step.
+         The password itself is already set (and carried to the other copy). */
       setPassword(setupPw);
       setNeedCode(true);
       setNeedQ(res.q || "");
@@ -303,13 +334,21 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
       setSetupConfirm("");
       setSetupToken("");
       setError("");
+      if ((res as any).synced) fireToast("Office password set on both copies — finish the authenticator step to sign in.", "info");
+      else fireToast("Office password set here — the other copy picks it up on the next deploy.", "info");
       return;
     }
     if (res.ok) {
+      const otherNote =
+        (res as any).synced === true
+          ? "Office password set — signed in here; the other copy synced too, so both copies are SECURE and both ask for the password from now on."
+          : (res as any).syncError === "other-has-different-password"
+          ? "Office password set and signed in here — but the other copy already has a different password. Change the password once (Tools) to unify them."
+          : "Office password set — signed in here; the other copy picks it up on the next deploy, then asks for the password too.";
       setSetupPw("");
       setSetupConfirm("");
       setSetupToken("");
-      fireToast("Office password set — signed in here, and it works on every copy (live pulls home on next sign-in).", "info");
+      fireToast(otherNote, "info");
       onDone?.();
       return;
     }
@@ -320,17 +359,6 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
       setSetupConfirm("");
       setSetupToken("");
       setError("Someone already set the password on this copy — sign in with it instead.");
-      return;
-    }
-    if ((res as any).error === "live-claimed") {
-      /* The live copy already holds the password: sign in here with the same
-         password to pull it home — never set a second one. */
-      setLiveClaimed(true);
-      setSetupMode(false);
-      setSetupPw("");
-      setSetupConfirm("");
-      setSetupToken("");
-      setError("That password was already set on the live copy — sign in here with the same password and it pulls home.");
       return;
     }
     setError(
@@ -609,6 +637,7 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
               <Field
                 label="One-time setup token"
                 error={error}
+                hint="Claim once anywhere — this signs you in here and syncs the same password to the other copy at once. Every other browser (including local) then asks for the password, never a token."
               >
                 <Input
                   value={setupToken}
@@ -669,11 +698,6 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
           </>
         ) : (
           <>
-            {liveClaimed ? (
-              <p className="muted" style={{ marginTop: 0, marginBottom: "0.8rem" }}>
-                The password was already set on the live copy — sign in here with the same password and it pulls home (no second setup).
-              </p>
-            ) : null}
             <form onSubmit={submit}>
               <Field label="Admin password" error={error}>
                 <Input

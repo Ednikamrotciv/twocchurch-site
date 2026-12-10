@@ -5978,17 +5978,12 @@ export async function login2fa(code: string, password: string): Promise<{ ok: bo
 }
 /** First-run setup probe: true while no office password exists anywhere.
     The sign-in gate shows the setup screen (token + new password) instead of
-    the login when this is true. Public read — it names no credential.
-    liveClaimed is true while THIS copy still needs setup but the live copy
-    already holds the password (claimed on the deploy while this copy was
-    offline) — the gate shows sign-in, and signing in pulls it home. */
-export async function setupStatus(): Promise<{ needsSetup: boolean; liveClaimed?: boolean }> {
+    the login when this is true. Public read — it names no credential. */
+export async function setupStatus(): Promise<{ needsSetup: boolean }> {
   if ((!socket || status !== "online") && !(await ensureOnline())) return { needsSetup: false };
   try {
     const res = JSON.parse(await socket.rpc.setupStatus(""));
-    const out: { needsSetup: boolean; liveClaimed?: boolean } = { needsSetup: res?.needsSetup === true };
-    if (res?.liveClaimed === true) out.liveClaimed = true;
-    return out;
+    return { needsSetup: res?.needsSetup === true };
   } catch {
     return { needsSetup: false };
   }
@@ -5996,20 +5991,15 @@ export async function setupStatus(): Promise<{ needsSetup: boolean; liveClaimed?
 
 /** First-run setup: create the office password with the one-time token the
     backend printed to its own terminal/log. 8+ characters (its hash rides
-    the repo inside data/auth.json). On success this tab signs straight in as
+    the repo inside data/auth.json). Claim ONCE anywhere: this carries the
+    same password to the other copy (local <-> deployed) at once, so every
+    copy leaves setup behind together. On success this tab signs straight in as
     the main admin — or earns only the 2FA step when the authenticator is
-    already on, exactly like a password sign-in (finish with login2fa).
-    One setup covers every copy: after the local claim succeeds, the same
-    token + password is offered to the live copy too (best-effort double
-    claim — same password converges to the same hash, so both turn SECURE at
-    once; a live copy that already holds it answers already-set and is left
-    alone). Claiming on the deploy works the other way: the office copy
-    pulls the password home on its next sign-in with the same password
-    (live-verified adopt, no second setup). */
+    already on, exactly like a password sign-in (finish with login2fa). */
 export async function claimSetup(
   token: string,
   password: string
-): Promise<{ ok: boolean; error?: string; needCode?: boolean; q?: string }> {
+): Promise<{ ok: boolean; error?: string; needCode?: boolean; q?: string; synced?: boolean; syncError?: string }> {
   if (password.length < 8 || password.length > 128) return { ok: false, error: "bad-password" };
   /* The token box often receives the whole terminal line (or stray spaces /
      capitals, or a newline where the terminal wrapped mid-token) — first look
@@ -6023,8 +6013,20 @@ export async function claimSetup(
   try {
     const res = JSON.parse(await socket.rpc.claimSetup(JSON.stringify({ token: cleanToken, password })));
     if (res?.ok) {
+      /* Single-setup carry: the same password is claimed on the other copy at
+         once (best-effort; the git deploy remains the fallback). The password
+         is already stored on this copy even when 2FA still owes its step. */
+      let synced = false;
+      let syncError = "";
+      try {
+        const carry = await carrySetupToOther(password);
+        synced = carry.synced;
+        syncError = carry.error || "";
+      } catch (e: any) {
+        syncError = String((e as any)?.message || e || "carry-failed").slice(0, 120);
+      }
       /* With two-factor already on, the password only earned the second step. */
-      if (res.needCode) return { ok: true, needCode: true, q: typeof res.q === "string" ? res.q : "" };
+      if (res.needCode) return { ok: true, needCode: true, q: typeof res.q === "string" ? res.q : "", synced, syncError };
       authed = true;
       myRole = "main";
       myName = "";
@@ -6049,31 +6051,7 @@ export async function claimSetup(
         fetchSharedDraft().catch(() => {});
       } catch {}
       stageSharedDraftSoon();
-      /* Double-claim the other copy with the SAME password (best-effort, never
-         breaks this success): when both copies are reachable, one setup turns
-         both SECURE at once. A copy that already holds a password answers
-         already-set/live-claimed and keeps it — never overwritten here. */
-      try {
-        const live = await liveBaseUrl().catch(() => "");
-        let here = "";
-        try { here = typeof window !== "undefined" ? window.location.origin : ""; } catch {}
-        if (live && live !== here) {
-          const conn = "setup-" + Math.random().toString(36).slice(2, 10);
-          const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-          const timer = ctrl ? window.setTimeout(() => { try { ctrl.abort(); } catch {} }, 10000) : 0;
-          try {
-            await fetch(live + "/__cms/claimSetup?conn=" + encodeURIComponent(conn), {
-              method: "POST",
-              headers: { "content-type": "text/plain;charset=utf-8" },
-              body: JSON.stringify({ token: cleanToken, password }),
-              signal: ctrl ? ctrl.signal : undefined,
-            }).catch(() => null);
-          } finally {
-            if (timer) window.clearTimeout(timer);
-          }
-        }
-      } catch { /* the local claim above already succeeded — sync retries via sign-in adopt + auto-push */ }
-      return { ok: true };
+      return { ok: true, synced, syncError };
     }
     return { ok: false, error: res?.err || "denied" };
   } catch (err: any) {
@@ -6348,7 +6326,7 @@ async function rpcToBase(base: string, method: string, payload: any, oldPw: stri
       const loginRes = await call("login", JSON.stringify({ password: oldPw, want: "main" }));
       if (loginRes?.needCode) {
         /* Two-factor there too: finish with the same proof. */
-        const second = await call("login2fa", JSON.stringify({ code: proof }));
+        const second = await call("login2fa", JSON.stringify({ code: (payload as any)?.proof }));
         if (!second?.ok) return { ok: false, error: second?.err || "need-code" };
       } else if (!loginRes?.ok) {
         return { ok: false, error: loginRes?.err || "login-failed" };
@@ -6370,6 +6348,102 @@ async function rpcToBase(base: string, method: string, payload: any, oldPw: stri
     }
   } catch {
     return { ok: false, error: "carry-failed" };
+  }
+}
+
+/* Best-effort carry of a first-run setup to the other backend (local vs
+   deployed). Claim ONCE anywhere: after this copy accepts the new password,
+   the same password is claimed on the other copy with ITS live setup token,
+   so both copies leave setup behind together and both boards flip SECURE at
+   once. Never throws; never fails the primary claim. When the other copy is
+   offline/unreachable the git deploy remains the fallback ({synced:false}).
+   When the other copy already holds a password, a login with the new password
+   checks convergence: same password -> synced, different password -> not
+   synced (change the password once to unify). The temp conn on the other copy
+   is always logged out, so its single-main slot stays free. */
+async function carrySetupToOther(newPassword: string): Promise<{ synced: boolean; error?: string }> {
+  try {
+    const w = window as any;
+    const hasLocalShim = typeof w.createServerSocket === "function";
+    const remote = serverUrl();
+    const origin = window.location.origin;
+    let other = "";
+    if (hasLocalShim && remote && remote !== origin) {
+      other = remote;
+    } else if (!hasLocalShim && remote) {
+      try {
+        const { probeLocalOffice } = await import("./remoteserver");
+        const local = await probeLocalOffice(2500).catch(() => "");
+        if (local && local !== origin) other = local;
+      } catch {
+        other = "";
+      }
+    }
+    if (!other) return { synced: false, error: "no-other" };
+    const root = String(other).replace(/\/+$/, "");
+    if (!/^https?:\/\/[^/\s]+$/i.test(root)) return { synced: false, error: "bad-base" };
+    /* The other copy's live setup token (needsSetup-gated door: "" when it
+       already holds a password). */
+    let otherToken = "";
+    try {
+      const res = await fetch(root + "/__setup-token", { cache: "no-store" });
+      if (res && res.ok) {
+        const data = await res.json().catch(() => null);
+        const t = String((data && data.token) || "").trim().toLowerCase();
+        if (/^[0-9a-f]{32}$/.test(t)) otherToken = t;
+        else if (data && data.ok === false) otherToken = "";
+      }
+    } catch {
+      return { synced: false, error: "other-unreachable" };
+    }
+    const conn = "c" + Math.random().toString(36).slice(2) + Date.now().toString(36);
+    const call = async (m: string, arg: string): Promise<any> => {
+      const res = await fetch(root + "/__cms/" + m + "?conn=" + encodeURIComponent(conn), {
+        method: "POST",
+        headers: { "content-type": "text/plain;charset=utf-8" },
+        body: arg,
+      });
+      if (!res.ok) throw new Error("http " + res.status);
+      return JSON.parse(await res.text());
+    };
+    if (otherToken) {
+      try {
+        const out = await call("claimSetup", JSON.stringify({ token: otherToken, password: newPassword }));
+        try {
+          await call("logout", "");
+        } catch {}
+        if (out?.ok) return { synced: true };
+        if (out?.err === "already-set") {
+          /* Raced: the other copy claimed first with an unknown password.
+             Check whether it happens to be the same one. */
+          try {
+            const loginRes = await call("login", JSON.stringify({ password: newPassword, want: "main" }));
+            try {
+              await call("logout", "");
+            } catch {}
+            if (loginRes?.ok || loginRes?.needCode) return { synced: true };
+          } catch {}
+          return { synced: false, error: "other-has-different-password" };
+        }
+        return { synced: false, error: out?.err || "other-refused" };
+      } catch (e: any) {
+        return { synced: false, error: "other-unreachable" };
+      }
+    }
+    /* No token: the other copy already holds a password (or setup closed).
+       Same-password check only — never overwrite an unknown password. */
+    try {
+      const loginRes = await call("login", JSON.stringify({ password: newPassword, want: "main" }));
+      try {
+        await call("logout", "");
+      } catch {}
+      if (loginRes?.ok || loginRes?.needCode) return { synced: true };
+      return { synced: false, error: "other-has-different-password" };
+    } catch {
+      return { synced: false, error: "other-unreachable" };
+    }
+  } catch {
+    return { synced: false, error: "carry-failed" };
   }
 }
 

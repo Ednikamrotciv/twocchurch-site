@@ -191,6 +191,23 @@ export function cmsBackend() {
       if (anomaly) anomaly.observeRpc({ connId, ip: lastIpByConn.get(String(connId || "")) || "-", rpc, ok, err });
     } catch {}
   }
+  // Dev twin of serve.mjs refreshSecurityBoard: every security change is
+  // announced in terminal + JSONL + PDF at once, so the office sees the
+  // 7-area board move immediately (never only on the next boot).
+  async function refreshDevBoard(reason) {
+    try {
+      const { runSecurityChecks } = await import("./security-checks.mjs");
+      const rows = await runSecurityChecks(ROOT);
+      const useColor = !process.env.NO_COLOR;
+      const C = { redBg: "\x1b[41m\x1b[37m", yellow: "\x1b[33m", green: "\x1b[32m", grey: "\x1b[90m", reset: "\x1b[0m" };
+      console.log(` SECURITY POSTURE updated (dev, ${reason}) — 7 areas:`);
+      for (const r of rows) {
+        const c = r.status === "RED ALERT" ? C.redBg : r.status === "WARNING" ? C.yellow : r.status === "SECURE" ? C.green : C.grey;
+        console.log(`  ${(useColor ? c : "")}${String(r.area).slice(0, 42).padEnd(42)} | ${r.status}${(useColor ? C.reset : "")} — ${String(r.detail).slice(0, 160)}`);
+      }
+      try { if (secLog && secLog.writeLatestPdf) await secLog.writeLatestPdf(); } catch {}
+    } catch {}
+  }
   async function devLiveUrl() {
     try {
       const raw = await readFile(path.join(ROOT, "cms-server.txt"), "utf8").catch(() => "");
@@ -241,21 +258,6 @@ export function cmsBackend() {
       return false;
     }
   }
-  /* 7-area board reprint for dev (same as serve.mjs): after a setup claim,
-     password change or publish the terminal shows WARNING -> SECURE at once. */
-  async function devReprintBoard() {
-    try {
-      const { runSecurityChecks } = await import("./security-checks.mjs");
-      const rows = await runSecurityChecks(ROOT);
-      const useColor = !process.env.NO_COLOR;
-      const C = { redBg: "\x1b[41m\x1b[37m", yellow: "\x1b[33m", green: "\x1b[32m", grey: "\x1b[90m", reset: "\x1b[0m" };
-      console.log(" SECURITY POSTURE — 7 areas (RED ALERT = attack; WARNING/NOTICE = operational, not an attack)");
-      for (const r of rows) {
-        const c = r.status === "RED ALERT" ? C.redBg : r.status === "WARNING" ? C.yellow : r.status === "SECURE" ? C.green : C.grey;
-        console.log(`  ${(useColor ? c : "")}${String(r.area).slice(0, 42).padEnd(42)} | ${r.status}${(useColor ? C.reset : "")}${r.status === "RED ALERT" ? "  <-- RED ALERT" : ""} — ${String(r.detail).slice(0, 160)}`);
-      }
-    } catch {}
-  }
   let siteVersion = "vite";
   let outDir = path.join(ROOT, "dist");
   return {
@@ -294,11 +296,23 @@ export function cmsBackend() {
               const em = /"err"\s*:\s*"([^"]{1,40})"/.exec(b.slice(0, 4000));
               if (em) err = em[1];
               devRpcAnomaly({ connId: id, rpc: m, ok, err });
+              const whoIp = (typeof lastIpByConn !== "undefined" && lastIpByConn.get(String(id || ""))) || "-";
               if (m === "publish" && ok && publishWatch) publishWatch.noteOfficePublish();
-              // A claimed setup burns the token: regenerate the latest PDF at
-              // once so it stops carrying the now-dead code.
-              if (m === "claimSetup" && ok && secLog && typeof secLog.writeLatestPdf === "function") {
+              if (m === "publish" && ok && secLog) {
                 try { secLog.writeLatestPdf().catch(() => {}); } catch {}
+                refreshDevBoard("publish accepted").catch(() => {});
+              }
+              // Security changes announce in all three places at once
+              // (terminal + JSONL + PDF + reprinted board).
+              if (m === "claimSetup" && ok && secLog && typeof secLog.writeLatestPdf === "function") {
+                try { secLog.log({ level: "medium", kind: "setup-claimed", ip: whoIp, route: "/__cms/claimSetup", detail: "first-run setup claimed (dev) — office password set, token burned; Admin login WARNING -> SECURE", hint: "no action — verify Admin login shows SECURE in this terminal and in data/security-report-latest.pdf.", category: "api-auth", status: 200, source: "local" }); } catch {}
+                try { secLog.writeLatestPdf().catch(() => {}); } catch {}
+                refreshDevBoard("setup claimed").catch(() => {});
+              }
+              if (m === "setMainPassword" && ok && secLog) {
+                try { secLog.log({ level: "medium", kind: "password-change", ip: whoIp, route: "/__cms/setMainPassword", detail: "main password changed (dev) — new hash persisted; Admin login re-checked SECURE", hint: "no action — the new hash rides the next deploy by itself.", category: "api-auth", status: 200, source: "local" }); } catch {}
+                try { secLog.writeLatestPdf().catch(() => {}); } catch {}
+                refreshDevBoard("password changed").catch(() => {});
               }
             } catch {}
           },
@@ -697,30 +711,8 @@ export function cmsBackend() {
                 const denied = /"ok"\s*:\s*false/.test(preview);
                 if ((rpcMatch[1] === "login" || rpcMatch[1] === "login2fa" || rpcMatch[1] === "claimSetup") && denied && secLog) {
                   secLog.log({ level: "low", kind: "auth-fail", ip: client, route: pathname, detail: `${rpcMatch[1]} denied in dev (session ${id})`, hint: "a few is mistyping (or a wrong setup token); a burst escalates via auth-probing (already rate-limited).", category: "api-auth", status: 200, reqId: rid, source: "local" });
-                } else if (rpcMatch[1] === "claimSetup" && !denied && secLog) {
-                  secLog.log({ level: "medium", kind: "auth-setup", ip: client, route: pathname, detail: `dev setup claimed (session ${id}) — office password set, Area 4 WARNING -> SECURE`, hint: "the password now rides data/auth.json to every deploy; other copies pull it on next sign-in (live-verified).", category: "api-auth", status: 200, reqId: rid, source: "local" });
-                  try { await secLog.writeLatestPdf(); } catch {}
-                  try { await devReprintBoard(); } catch {}
-                } else if (rpcMatch[1] === "setMainPassword" && !denied && secLog) {
-                  secLog.log({ level: "medium", kind: "auth-password", ip: client, route: pathname, detail: `dev main password changed (session ${id}) — generation bumped`, hint: "other main sessions signed out on the spot; the new hash rides data/auth.json.", category: "api-auth", status: 200, reqId: rid, source: "local" });
-                  try { await secLog.writeLatestPdf(); } catch {}
-                  try { await devReprintBoard(); } catch {}
                 } else if (rpcMatch[1] === "publish" && !denied && secLog) {
                   secLog.log({ level: "info", kind: "publish", ip: client, route: pathname, detail: `dev publish accepted (session ${id}) — maintenance clears on this boot`, hint: "no action — the deploy witness carries it to fresh browsers.", category: "api-publish", status: 200, reqId: rid, source: "local" });
-                  try { await secLog.writeLatestPdf(); } catch {}
-                  try { await devReprintBoard(); } catch {}
-                } else if ((rpcMatch[1] === "undoPublish" || rpcMatch[1] === "rollback") && !denied && secLog) {
-                  secLog.log({ level: "info", kind: "publish", ip: client, route: pathname, detail: `dev ${rpcMatch[1]} accepted (session ${id}) — published words stepped back`, hint: "the undo window is ~15 min; the history keeps every step.", category: "api-publish", status: 200, reqId: rid, source: "local" });
-                  try { await secLog.writeLatestPdf(); } catch {}
-                  try { await devReprintBoard(); } catch {}
-                } else if (rpcMatch[1] === "adoptLive" && !denied && secLog) {
-                  secLog.log({ level: "info", kind: "publish", ip: client, route: pathname, detail: `dev adoptLive accepted (session ${id}) — live words pulled into this copy`, hint: "loopback + per-boot token only; the password roster is untouched.", category: "api-publish", status: 200, reqId: rid, source: "local" });
-                  try { await secLog.writeLatestPdf(); } catch {}
-                  try { await devReprintBoard(); } catch {}
-                } else if (!denied && secLog && ["setSubPassword", "createInvite", "revokeInvite", "deleteSub", "totpSetup", "totpDisable", "setSecurityQA", "totpOffNow", "setMainOff", "noteFileDelete", "clearLog", "deleteLogEntry"].includes(rpcMatch[1])) {
-                  secLog.log({ level: "medium", kind: "admin-change", ip: client, route: pathname, detail: `dev ${rpcMatch[1]} accepted (session ${id}) — roster/second-factor/evidence changed`, hint: "if the office did not make this change, rotate the main password and review the history.", category: "api-auth", status: 200, reqId: rid, source: "local" });
-                  try { await secLog.writeLatestPdf(); } catch {}
-                  try { await devReprintBoard(); } catch {}
                 }
               } catch {}
               /* Same no-disk net as scripts/serve.mjs (note 290): an emptied

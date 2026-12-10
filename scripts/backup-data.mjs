@@ -400,21 +400,9 @@ const CLI = typeof process !== "undefined" && process.argv && process.argv[1] &&
 if (CLI) {
   const [cmd, arg, extra] = process.argv.slice(2);
   const root = process.cwd();
-  // Every snapshot/restore changes Area 6, so the latest PDF is refreshed
-  // here too — the report never lags the backup shelf. Best-effort: a PDF
-  // that cannot write never fails the backup itself.
-  async function refreshSecurityPdf() {
-    try {
-      const { createSecurityLog } = await import("./security-log.mjs");
-      const slog = createSecurityLog({ rootDir: root, service: "backup" });
-      await slog.writeLatestPdf();
-      console.log("security PDF refreshed: data/security-report-latest.pdf");
-    } catch { /* evidence refresh never fails the backup/restore itself */ }
-  }
   if (cmd === "backup") {
     const r = await backup(root, "manual", 0);
     console.log(r.saved ? `saved data-backups/${r.saved}/` : `skipped (${r.skipped})`);
-    if (r.saved) await refreshSecurityPdf();
   } else if (cmd === "restore") {
     const r = await restore(root, arg === "force" ? undefined : arg, arg === "force" || extra === "force");
     if (r.error) {
@@ -427,7 +415,6 @@ if (CLI) {
       reportMissingUploads(root, r);
       if ((r.missingUploads || []).length) console.log(`missing uploads: ${r.missingUploads.join(", ")}`);
       if ((r.quarantined || []).length) console.log(`quarantined (moved to data/.trash/ for refetch): ${r.quarantined.join(", ")}`);
-      await refreshSecurityPdf();
     }
   } else if (cmd === "adopt") {
     const r = await adoptLive(root);

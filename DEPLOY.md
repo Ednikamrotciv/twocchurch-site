@@ -177,9 +177,10 @@ A Render Web Service works as the always-on backend:
   same code locally —
   and `/admin` offers first-run
   setup instead of a login: paste the token once, set a password of 8+
-  characters, and it works everywhere from the next deploy. Always use a
-  terminal's token on THAT SAME copy's `/admin` (both show the same Render
-  token once the office copy has booted). Do it **once from the office copy** (the dashboard change hashes server-side, persists to
+  characters, and you stay signed in there while the other copy syncs at once —
+  every other browser (including local) then asks for the password, never a
+  token. Do it **once anywhere** (the claiming browser carries the same
+  password to the other copy at once; the dashboard change hashes server-side, persists to
   `data/auth.json`, and rides the next auto-push + rebuild out); never claim
   setup on two copies with different passwords. Nobody types a hash, nobody
   edits Render env vars. (Legacy: `ADMIN_HASH_OVERRIDE` in the Render
