@@ -341,13 +341,19 @@ export async function createCmsHost(rootDir, opts) {
   // which rides git like auth.json (never in source, never served) — so every
   // terminal and every PDF shows the SAME code. A local mint happens only as
   // a fallback when the live box is unreachable; the office push converges
-  // copies onto one file afterwards. Always use a terminal's token on THAT
-  // SAME copy's /admin. A sleep or reboot never invalidates the token sitting
-  // in older logs. The server burns it on first successful claim (file deleted
-  // below, deletion pushed out); the office types it into the dashboard setup
-  // screen once (see the boot banner). Claim ONCE on the office copy — a live-
-  // box claim lives on the ephemeral disk only, so always repeat the same
-  // password on the office copy and push.
+  // copies onto one file afterwards. Claim on EITHER copy with the token +
+  // a new password: the claiming copy signs the tab straight in and turns
+  // SECURE at once; the other copy follows without a second setup —
+  // office->live rides the normal auto-push + rebuild (plus an instant
+  // double-claim from the claiming tab when both are reachable), and
+  // live->office pulls home on the next office sign-in with the same password
+  // (live-verified adopt, see call() below — no hash is ever exposed). A sleep
+  // or reboot never invalidates the token sitting in older logs. The server
+  // burns it on first successful claim (file deleted below, deletion pushed
+  // out); the office types it into the dashboard setup screen once. Claim ONCE
+  // with ONE password — a second claim with a different password is refused
+  // while the other copy already holds one (live-claimed), so copies can
+  // never split-brain into two passwords.
   const setupTokenPath = path.join(dataDir, ".setup-token");
   const isRender = !!process.env.RENDER;
   // Cheap pre-check: when an office password is already configured (env
@@ -397,6 +403,109 @@ export async function createCmsHost(rootDir, opts) {
       try { await writeFile(setupTokenPath, setupToken + "\n", "utf8"); } catch { /* memory-only fallback */ }
       if (!isRender) console.log("cms backend: live unreachable — minted a local token instead (claim here, or sync again on next boot).");
     }
+  }
+  /* Live-password sync (one setup, every copy): the office copy is the only
+     one that can reach the live box (the live box can never dial home to a
+     laptop behind NAT), so all live checks below run office-side only
+     (!isRender) and best-effort with short timeouts — a failure only means
+     "unknown", never a block. No password hash is ever exposed: the office
+     proves a password by trying it against the live login (the same public
+     door a browser uses), and only adopts it locally when live accepts.
+     Cached briefly so status polls don't hammer the live box. */
+  let liveAuthCache = { at: 0, needsSetup: null };
+  const LIVE_AUTH_TTL_MS = 30000;
+  /* Never touch the network from one-shot sandboxes (security-test.mjs temp
+     dirs, bakes): like fetchRenderToken above, only a real project folder
+     (package.json present) may dial the live box. */
+  async function looksLikeProjectDir() {
+    try {
+      await readFile(path.join(rootDir, "package.json"), "utf8");
+      return true;
+    } catch { return false; }
+  }
+  function liveOriginForAuth(fileTextHint) {
+    try {
+      if (isRender) return "";
+      if (typeof fetch !== "function") return "";
+      let fileText = typeof fileTextHint === "string" ? fileTextHint : "";
+      if (!fileText) {
+        try {
+          /* Sync read is unavailable here (async boot already did the read);
+             fall back to the default live address. The configured file wins
+             whenever the caller passes it; the default keeps sync working
+             with no cms-server.txt at all. */
+        } catch {}
+      }
+      const origin = pickLiveOrigin(fileText) || DEFAULT_LIVE_ORIGIN || "";
+      if (!origin || !/^https?:\/\/[^/\s]+$/i.test(origin)) return "";
+      return String(origin).replace(/\/+$/, "");
+    } catch { return ""; }
+  }
+  async function liveFetchJson(origin, rpcPath, body, ms) {
+    try {
+      const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch {} }, ms) : 0;
+      try {
+        const res = await fetch(origin + rpcPath, {
+          method: "POST",
+          headers: { "content-type": "text/plain;charset=utf-8" },
+          body: String(body || ""),
+          signal: ctrl ? ctrl.signal : undefined,
+        });
+        if (!res || !res.ok) return null;
+        return await res.json().catch(() => null);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    } catch { return null; }
+  }
+  async function liveNeedsSetupCached() {
+    try {
+      if (isRender) return null;
+      if (!(await looksLikeProjectDir())) return null;
+      const now = Date.now();
+      if (liveAuthCache.needsSetup !== null && now - liveAuthCache.at < LIVE_AUTH_TTL_MS) return liveAuthCache.needsSetup;
+      let fileText = "";
+      try { fileText = await readFile(path.join(rootDir, "cms-server.txt"), "utf8"); } catch {}
+      const origin = liveOriginForAuth(fileText);
+      if (!origin) return null;
+      const data = await liveFetchJson(origin, "/__cms/setupStatus?conn=authsync", "", 6000);
+      if (!data || typeof data.needsSetup !== "boolean") return null;
+      liveAuthCache = { at: now, needsSetup: data.needsSetup === true };
+      return liveAuthCache.needsSetup;
+    } catch { return null; }
+  }
+  function invalidateLiveAuthCache() {
+    try { liveAuthCache = { at: 0, needsSetup: null }; } catch {}
+  }
+  async function liveVerifyPassword(password) {
+    try {
+      if (isRender || typeof password !== "string" || !password) return { ok: false };
+      if (!(await looksLikeProjectDir())) return { ok: false };
+      let fileText = "";
+      try { fileText = await readFile(path.join(rootDir, "cms-server.txt"), "utf8"); } catch {}
+      const origin = liveOriginForAuth(fileText);
+      if (!origin) return { ok: false };
+      const data = await liveFetchJson(origin, "/__cms/login?conn=authsync", JSON.stringify({ password, want: "main" }), 10000);
+      if (!data || typeof data !== "object") return { ok: false };
+      if (data.ok === true) return { ok: true, needCode: false };
+      /* needCode means the password checked out and only the 2FA step is
+         owed — proof enough to adopt the password locally (this copy holds
+         no 2FA secret yet, so the caller signs straight in here). */
+      if (data.needCode === true || data.err === "need-code") return { ok: true, needCode: true };
+      return { ok: false, err: data.err || "denied" };
+    } catch { return { ok: false }; }
+  }
+  function extractPasswordAttempt(raw) {
+    try {
+      if (typeof raw !== "string" || !raw) return "";
+      if (raw.charAt(0) === "{") {
+        const asked = JSON.parse(raw);
+        if (asked && typeof asked.password === "string") return asked.password;
+        return "";
+      }
+      return raw;
+    } catch { return ""; }
   }
   /* Live-follow token (note 344): minted fresh on every boot, handed to the
      server code through `self` — only this process's own minute loop below
@@ -539,6 +648,29 @@ export async function createCmsHost(rootDir, opts) {
       emitRpc(res.status, res.body);
       return res;
     }
+    /* Refuse a second, divergent setup while the live copy already holds a
+       password (split-brain guard): a different password here would fork the
+       admin into two. A matching password is allowed through (double-claim
+       convergence: same token + same password sets the same hash here). */
+    if (method === "claimSetup" && !isRender && typeof setupToken === "string" && /^[0-9a-f]{32}$/.test(setupToken)) {
+      try {
+        const attempted = (() => { try { const p = JSON.parse(String(raw || "")); return typeof p.password === "string" ? p.password : ""; } catch { return ""; } })();
+        if (attempted && attempted.length >= 8) {
+          const liveNeeds = await liveNeedsSetupCached();
+          if (liveNeeds === false) {
+            const proof = await liveVerifyPassword(attempted);
+            if (!proof.ok) {
+              const res = { status: 200, body: JSON.stringify({ ok: false, err: "live-claimed" }) };
+              console.log("cms backend: setup claim refused (live-claimed) — the live copy already holds the office password; sign in with it here to pull it home instead of setting a second one.");
+              emitRpc(res.status, res.body);
+              return res;
+            }
+            /* Same password as live — fall through to the VM claim below,
+               which sets the identical hash here (convergence, not a fork). */
+          }
+        }
+      } catch { /* best-effort guard — the VM claim below stays authoritative */ }
+    }
     const conn = getConn(id);
     let out;
     try {
@@ -548,6 +680,68 @@ export async function createCmsHost(rootDir, opts) {
       const res = { status: 500, body: JSON.stringify({ ok: false, err: "error" }) };
       emitRpc(res.status, res.body);
       return res;
+    }
+    /* Live-verified password adopt (one setup, every copy): this copy holds
+       no password yet but the live copy does (claimed on the deploy while
+       this copy was offline). A local sign-in with the live password pulls
+       it home: the password is verified against the live login (same public
+       door a browser uses — no hash ever exposed), then claimed locally with
+       this copy's own token, so both copies end up with the identical hash.
+       The caller signs straight in on the retried login below. */
+    if (method === "login" && !isRender) {
+      try {
+        let denied = false;
+        try {
+          const parsed = typeof out === "string" ? JSON.parse(out) : out;
+          denied = !(parsed && parsed.ok === true);
+        } catch { denied = true; }
+        if (denied && typeof setupToken === "string" && /^[0-9a-f]{32}$/.test(setupToken)) {
+          const attempt = extractPasswordAttempt(raw);
+          if (attempt && attempt.length >= 8) {
+            const liveNeeds = await liveNeedsSetupCached();
+            if (liveNeeds === false) {
+              const proof = await liveVerifyPassword(attempt);
+              if (proof.ok) {
+                try {
+                  const claimFn = rpc["claimSetup"];
+                  if (typeof claimFn === "function") {
+                    const claimOut = await claimFn({ conn }, JSON.stringify({ token: setupToken, password: attempt }));
+                    let claimOk = false;
+                    try {
+                      const c = typeof claimOut === "string" ? JSON.parse(claimOut) : claimOut;
+                      claimOk = !!(c && c.ok === true);
+                    } catch { claimOk = false; }
+                    if (claimOk) {
+                      console.log("cms backend: office password pulled home from the live copy (live-verified sign-in) — this copy is now SECURE too.");
+                      try { await unlink(setupTokenPath); } catch { /* already gone */ }
+                      try { notePublishFast(rootDir); } catch { /* the password itself already landed */ }
+                      invalidateLiveAuthCache();
+                      try { out = await fn({ conn }, raw); } catch { /* keep the claim below */ }
+                    }
+                  }
+                } catch { /* adopt failed — fall through to the original denied answer */ }
+              }
+            }
+          }
+        }
+      } catch { /* adopt is best-effort — the original answer stands on failure */ }
+    }
+    /* setupStatus carries liveClaimed so every admin screen shows sign-in
+       (not setup) once ANY copy holds the password: true while this copy
+       still needs setup but the live copy does not. The frontend switches to
+       the sign-in form on this flag; signing in pulls the password home
+       (see the login adopt above). */
+    if (method === "setupStatus" && !isRender) {
+      try {
+        const parsed = typeof out === "string" ? JSON.parse(out) : out;
+        if (parsed && parsed.ok === true && parsed.needsSetup === true) {
+          const liveNeeds = await liveNeedsSetupCached();
+          if (liveNeeds === false) {
+            parsed.liveClaimed = true;
+            out = JSON.stringify(parsed);
+          }
+        }
+      } catch { /* flag is advisory — the raw answer stands on failure */ }
     }
     /* Shared-draft staging never touches `state` (separate best-effort file
        above) — saving here would rewrite the store and re-fingerprint on
@@ -597,6 +791,7 @@ export async function createCmsHost(rootDir, opts) {
           if (err === "bad-token") console.log("cms backend: setup claim denied (bad-token) — the pasted code does not match the RENDER SETUP TOKEN printed above. Use THIS backend's /admin with the token from THIS terminal; a restart prints the same one.");
           else if (err === "no-token") console.log("cms backend: setup claim denied (no-token) — this copy holds no setup token (already claimed here, or minting failed; a restart prints the token).");
           else if (err === "already-set") console.log("cms backend: setup claim denied (already-set) — an office password already exists; sign in with it instead of claiming again.");
+          else if (err === "live-claimed") console.log("cms backend: setup claim refused (live-claimed) — the live copy already holds the office password; sign in with it here to pull it home instead of setting a second one.");
           else if (err === "rate") console.log("cms backend: setup claim throttled (rate) — too many tries from that connection; wait ten minutes and try once with the token above.");
           else console.log(`cms backend: setup claim denied (${err}).`);
         }

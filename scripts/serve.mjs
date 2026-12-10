@@ -229,25 +229,6 @@ function rpcAnomaly({ connId, rpc, ok, err }) {
     anomaly.observeRpc({ connId, ip: lastIpByConn.get(String(connId || "")) || "-", rpc, ok, err });
   } catch {}
 }
-// Security posture changed -> show it EVERYWHERE at once (terminal + JSONL +
-// PDF). Called after claimSetup / setMainPassword / publish succeed, so the
-// office sees the 7-area board move (e.g. Admin login WARNING -> SECURE)
-// in this terminal immediately, not just on the next boot. Best-effort:
-// a board refresh never breaks serving.
-async function refreshSecurityBoard(reason) {
-  try {
-    const { runSecurityChecks } = await import("./security-checks.mjs");
-    const rows = await runSecurityChecks(ROOT);
-    const useColor = !process.env.NO_COLOR;
-    const C = { redBg: "\x1b[41m\x1b[37m", yellow: "\x1b[33m", green: "\x1b[32m", grey: "\x1b[90m", reset: "\x1b[0m" };
-    console.log(` SECURITY POSTURE updated (${reason}) — 7 areas:`);
-    for (const r of rows) {
-      const c = r.status === "RED ALERT" ? C.redBg : r.status === "WARNING" ? C.yellow : r.status === "SECURE" ? C.green : C.grey;
-      console.log(`  ${(useColor ? c : "")}${String(r.area).slice(0, 42).padEnd(42)} | ${r.status}${(useColor ? C.reset : "")} — ${String(r.detail).slice(0, 160)}`);
-    }
-    try { await secLog.writeLatestPdf(); } catch {}
-  } catch {}
-}
 function clientIp(req) {
   // Spoof-safe: forwarded headers are honored ONLY behind a trusted proxy
   // (Render's router sets RENDER; TRUST_PROXY=1 covers other hosts). Direct
@@ -310,26 +291,11 @@ const cms = await (async () => {
         const em = /"err"\s*:\s*"([^"]{1,40})"/.exec(b.slice(0, 4000));
         if (em) err = em[1];
         rpcAnomaly({ connId: id, rpc: m, ok, err });
-        const whoIp = lastIpByConn.get(String(id || "")) || "-";
-        if (m === "publish" && ok) {
-          publishWatch.noteOfficePublish();
-          try { secLog.writeLatestPdf().catch(() => {}); } catch {}
-          refreshSecurityBoard("publish accepted").catch(() => {});
-        }
-        // Security changes are announced in all three places at once:
-        // terminal [SEC] line + JSONL + refreshed PDF + reprinted 7-area
-        // board. A claimed setup burns the token: regenerate the PDF at
-        // once so it stops carrying the now-dead code, and the board flips
-        // Admin login WARNING -> SECURE immediately.
+        if (m === "publish" && ok) publishWatch.noteOfficePublish();
+        // A claimed setup burns the token: regenerate the latest PDF at once
+        // so it stops carrying the now-dead code.
         if (m === "claimSetup" && ok) {
-          try { secLog.log({ level: "medium", kind: "setup-claimed", ip: whoIp, route: "/__cms/claimSetup", detail: "first-run setup claimed — office password set, token burned; Admin login WARNING -> SECURE", hint: "no action — verify Admin login shows SECURE in this terminal and in data/security-report-latest.pdf.", category: "api-auth", status: 200, source: "local" }); } catch {}
-          try { secLog.writeLatestPdf().catch(() => {}); } catch {}
-          refreshSecurityBoard("setup claimed").catch(() => {});
-        }
-        if (m === "setMainPassword" && ok) {
-          try { secLog.log({ level: "medium", kind: "password-change", ip: whoIp, route: "/__cms/setMainPassword", detail: "main password changed — new hash persisted (store + data/auth.json); Admin login re-checked SECURE", hint: "no action — the new hash rides the next deploy by itself.", category: "api-auth", status: 200, source: "local" }); } catch {}
-          try { secLog.writeLatestPdf().catch(() => {}); } catch {}
-          refreshSecurityBoard("password changed").catch(() => {});
+          try { secLog.writeLatestPdf().catch(() => {}); } catch { /* best-effort */ }
         }
       } catch {
         /* observation never breaks serving */
@@ -369,17 +335,22 @@ try {
   secLog.log({ level: "info", kind: "shield-on", ip: "-", route: "-", detail: "WAF + session-anomaly shield active (PROD, strict) — malicious traffic is filtered before the server", hint: "watch this terminal for [SEC] lines; breaches auto-write data/security-report-latest.pdf; admin PDF at /__security/report.pdf", source: "local" });
 }
 // 7-area posture board in the production terminal too (info only).
-try {
-  const { runSecurityChecks } = await import("./security-checks.mjs");
-  const rows = await runSecurityChecks(ROOT);
-  const useColor = !process.env.NO_COLOR;
-  const C = { redBg: "\x1b[41m\x1b[37m", yellow: "\x1b[33m", green: "\x1b[32m", grey: "\x1b[90m", reset: "\x1b[0m" };
-  console.log(" SECURITY POSTURE — 7 areas (RED ALERT = attack; WARNING/NOTICE = operational, not an attack)");
-  for (const r of rows) {
-    const c = r.status === "RED ALERT" ? C.redBg : r.status === "WARNING" ? C.yellow : r.status === "SECURE" ? C.green : C.grey;
-    console.log(`  ${(useColor ? c : "")}${String(r.area).slice(0, 42).padEnd(42)} | ${r.status}${(useColor ? C.reset : "")}${r.status === "RED ALERT" ? "  <-- RED ALERT" : ""} — ${String(r.detail).slice(0, 160)}`);
-  }
-} catch {}
+// Reprinted after every key change (setup claim, password change, publish)
+// so the terminal shows WARNING -> SECURE at once, with no reboot wait.
+async function reprintBoard() {
+  try {
+    const { runSecurityChecks } = await import("./security-checks.mjs");
+    const rows = await runSecurityChecks(ROOT);
+    const useColor = !process.env.NO_COLOR;
+    const C = { redBg: "\x1b[41m\x1b[37m", yellow: "\x1b[33m", green: "\x1b[32m", grey: "\x1b[90m", reset: "\x1b[0m" };
+    console.log(" SECURITY POSTURE — 7 areas (RED ALERT = attack; WARNING/NOTICE = operational, not an attack)");
+    for (const r of rows) {
+      const c = r.status === "RED ALERT" ? C.redBg : r.status === "WARNING" ? C.yellow : r.status === "SECURE" ? C.green : C.grey;
+      console.log(`  ${(useColor ? c : "")}${String(r.area).slice(0, 42).padEnd(42)} | ${r.status}${(useColor ? C.reset : "")}${r.status === "RED ALERT" ? "  <-- RED ALERT" : ""} — ${String(r.detail).slice(0, 160)}`);
+    }
+  } catch {}
+}
+try { await reprintBoard(); } catch {}
 
 /* HIGH fix — file-door guard: /__upload, /__restore-file and /__delete-file
    take effect only for a signed-in admin connection (the same conn id the
@@ -1104,13 +1075,40 @@ const server = http.createServer(async (req, res) => {
         }
         const r = await cms.call(rpcMatch[1], id, body);
         // Terminal narrative for auth + publish (the office's two key moments).
+        // Successful setup claims, password changes and publishes each: log a
+        // [SEC] line + JSONL entry, rewrite the PDF, and reprint the 7-area
+        // board — so WARNING -> SECURE is visible in this terminal at once.
         try {
           const preview = typeof r.body === "string" ? r.body.slice(0, 2000) : "";
           const denied = /"ok"\s*:\s*false/.test(preview);
           if ((rpcMatch[1] === "login" || rpcMatch[1] === "login2fa" || rpcMatch[1] === "claimSetup") && denied) {
             secLog.log({ level: "low", kind: "auth-fail", ip: client, route: pathname, detail: `${rpcMatch[1]} denied (session ${id})`, hint: "a wrong password/2FA code/setup token — a few is the office mistyping; a burst escalates via auth-probing (already rate-limited). Confirm 2FA is on.", category: "api-auth", status: 200, reqId: rid, source: "local" });
+          } else if (rpcMatch[1] === "claimSetup" && !denied) {
+            secLog.log({ level: "medium", kind: "auth-setup", ip: client, route: pathname, detail: `first-run setup claimed (session ${id}) — office password set, Area 4 WARNING -> SECURE`, hint: "the password now rides data/auth.json to every deploy; other copies pull it on next sign-in (live-verified).", category: "api-auth", status: 200, reqId: rid, source: "local" });
+            try { await secLog.writeLatestPdf(); } catch {}
+            try { await reprintBoard(); } catch {}
+          } else if (rpcMatch[1] === "setMainPassword" && !denied) {
+            secLog.log({ level: "medium", kind: "auth-password", ip: client, route: pathname, detail: `main password changed (session ${id}) — generation bumped`, hint: "other main sessions signed out on the spot; the new hash rides data/auth.json.", category: "api-auth", status: 200, reqId: rid, source: "local" });
+            try { await secLog.writeLatestPdf(); } catch {}
+            try { await reprintBoard(); } catch {}
           } else if (rpcMatch[1] === "publish" && !denied) {
             secLog.log({ level: "info", kind: "publish", ip: client, route: pathname, detail: `publish accepted (session ${id}) — maintenance clears on this deploy`, hint: "no action — visitors lift via storage/broadcast; the deploy witness carries it to fresh browsers.", category: "api-publish", status: 200, reqId: rid, source: "local" });
+            try { await secLog.writeLatestPdf(); } catch {}
+            try { await reprintBoard(); } catch {}
+          } else if ((rpcMatch[1] === "undoPublish" || rpcMatch[1] === "rollback") && !denied) {
+            secLog.log({ level: "info", kind: "publish", ip: client, route: pathname, detail: `${rpcMatch[1]} accepted (session ${id}) — published words stepped back`, hint: "the undo window is ~15 min; the history keeps every step — Publish again to move forward.", category: "api-publish", status: 200, reqId: rid, source: "local" });
+            try { await secLog.writeLatestPdf(); } catch {}
+            try { await reprintBoard(); } catch {}
+          } else if (rpcMatch[1] === "adoptLive" && !denied) {
+            secLog.log({ level: "info", kind: "publish", ip: client, route: pathname, detail: `adoptLive accepted (session ${id}) — live words pulled into this copy`, hint: "loopback + per-boot token only; the password roster is untouched.", category: "api-publish", status: 200, reqId: rid, source: "local" });
+            try { await secLog.writeLatestPdf(); } catch {}
+            try { await reprintBoard(); } catch {}
+          } else if (!denied && ["setSubPassword", "createInvite", "revokeInvite", "deleteSub", "totpSetup", "totpDisable", "setSecurityQA", "totpOffNow", "setMainOff", "noteFileDelete", "clearLog", "deleteLogEntry"].includes(rpcMatch[1])) {
+            // Roster / second-factor / evidence changes: each one refreshes
+            // the latest PDF, so the report never lags the roster.
+            secLog.log({ level: "medium", kind: "admin-change", ip: client, route: pathname, detail: `${rpcMatch[1]} accepted (session ${id}) — roster/second-factor/evidence changed`, hint: "if the office did not make this change, rotate the main password and review the history.", category: "api-auth", status: 200, reqId: rid, source: "local" });
+            try { await secLog.writeLatestPdf(); } catch {}
+            try { await reprintBoard(); } catch {}
           }
         } catch {}
         /* No-disk survival (note 290): an emptied live store answers

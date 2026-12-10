@@ -203,8 +203,8 @@ export async function runSecurityChecks(rootDir) {
         "keep scripts/security-log.mjs; ensure data/ is writable or set SECURITY_LOG_DIR to a writable path."));
     } else if (rawCount === 0) {
       out.push(row(AREAS[0], "SECURE", "low", false,
-        "shield active, logger ready — no events recorded yet; first request or probe will appear here",
-        "run npm run dev and load the site; probes log in real time to this terminal."));
+        "shield active, logger ready — silence is not a failure (no events recorded yet)",
+        "run npm run dev and load the site; first request or probe logs in real time to this terminal."));
     } else {
       out.push(row(AREAS[0], "SECURE", "low", false,
         `live terminal log active; ${rawCount} raw events on disk at ${jsonlPath}`,
@@ -229,7 +229,7 @@ export async function runSecurityChecks(rootDir) {
     const review = recentOnly(reviewAll);
     if (!events.length) {
       out.push(row(AREAS[1], "SECURE", "low", false,
-        "taxonomy ready, 0 incidents — blocked-request / rate-limit / suspicious-pattern / security-incident / notice",
+        "taxonomy ready, 0 incidents — no events classified yet (blocked-request / rate-limit / suspicious-pattern / security-incident / notice)",
         "see scripts/SECURITY.md section 3; a blocked request or throttle is never counted as a compromise."));
     } else if (!review.length && !reviewAll.length) {
       out.push(row(AREAS[1], "SECURE", "low", false,
@@ -295,8 +295,8 @@ export async function runSecurityChecks(rootDir) {
         "npm run dev does not need dist; production does."));
     } else {
       out.push(row(AREAS[2], "SECURE", "low", false,
-        `standalone office copy — no live URL configured; local backend built and serving`,
-        "to link a live box, put its https URL on the first line of cms-server.txt."));
+        `standalone office copy — no live URL configured; local backend ${distExists ? "built" : "dev-mode"} and serving`,
+        "to link a live box, put its https URL on the first line of cms-server.txt; run npm run build before npm start for production."));
     }
   } catch (e) {
     out.push(row(AREAS[2], "NOTICE", "low", false, `availability check skipped (${String((e && e.message) || e).slice(0, 120)})`, "re-run npm run security:status."));
@@ -333,13 +333,12 @@ export async function runSecurityChecks(rootDir) {
       /* The setup/dashboard hash persists itself (data/auth.json, committed by
          auto-push) — a missing env override is no longer a warning on its
          own. Two states matter now, and neither ships a credential:
-         - a persisted office hash exists (store and/or auth file): quiet;
+         - a persisted office hash exists (store and/or auth file): quiet (SECURE);
          - nothing is configured anywhere: the copy refuses main-password
            sign-in outright and offers first-run setup (console token) — no
-           public value can sign in, BUT the setup token rides the repo until
-           claimed, so whoever claims first owns the admin. An unclaimed
-           setup is a real hijack window: this is a WARNING until claimed,
-           never a quiet NOTICE. */
+           public value can sign in, but the setup token rides the repo until
+           claimed, so whoever claims first owns the admin: WARNING until
+           claimed, never RED (operational gap, not an attack). */
       let stateHasMain = false;
       try {
         const st = await readFile(path.join(ROOT, "data", "cms-state.bin")).catch(() => null);
@@ -370,11 +369,11 @@ export async function runSecurityChecks(rootDir) {
       } else if (onRender) {
         out.push(row(AREAS[3], "WARNING", "medium", false,
           `server-side hash sign-in ${hasTotp ? "+ 2FA" : "(no 2FA found)"} ${hasConnLimit ? "+ per-connection/network throttles" : ""} — no office password configured yet on this deploy; main sign-in is refused until first-run setup (console token in the Render logs)`,
-          "claim setup once from the office copy (or set ADMIN_HASH_OVERRIDE privately); until claimed, anyone holding the token owns the admin — claim PROMPTLY."));
+          "claim setup once from the office copy (or set ADMIN_HASH_OVERRIDE privately); the password then rides every deploy by itself — whoever claims first owns the admin, so claim promptly."));
       } else {
         out.push(row(AREAS[3], "WARNING", "medium", false,
           `server-side hash sign-in ${hasTotp ? "+ 2FA" : "(no 2FA found)"} ${hasConnLimit ? "+ per-connection/network throttles" : ""} — no office password configured yet; the dashboard offers first-run setup (one-time token printed above — the same token rides the repo until claimed, so claim it promptly; whoever claims first owns the admin)`,
-          "type the printed token plus an 8+ character password into /admin once, on the office copy; until claimed this setup window is open — claim PROMPTLY."));
+          "type the printed token plus an 8+ character password into /admin once, on the office copy; nothing to rotate."));
       }
     } else {
       out.push(row(AREAS[3], "SECURE", "low", false,

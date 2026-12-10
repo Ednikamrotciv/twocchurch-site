@@ -110,7 +110,15 @@ address the proxy actually saw — the first entry is attacker-controlled).
   deploys clear words only, never the roster.
 - No credential ships in the source: `ADMIN_HASH` stays empty, so a fresh copy
   refuses main-password sign-in until first-run setup (one shared setup token
-  + 8+ character password, claimed once on the office copy). The office
+  + 8+ character password, claimed ONCE with ONE password on EITHER copy).
+  The claiming tab signs straight in and that copy turns SECURE at once; the
+  other copy follows with no second setup — office→live rides the normal
+  auto-push + rebuild (plus an instant double-claim from the claiming tab
+  when both are reachable), and live→office pulls home on its next sign-in
+  with the same password (live-verified adopt: the office proves the password
+  against the live login, no hash ever exposed). A second setup with a
+  different password is refused (`live-claimed`) so copies can never
+  split-brain into two passwords. The office
   password is set/rotated with no manual step: the backend hashes the new
   password, saves the hash to the store, and persists `data/auth.json`
   (hash + generation only) which auto-push commits — the next deploy and
@@ -187,38 +195,44 @@ If an incident needs review:
 
 Every `npm run dev` prints the posture table first (the `predev` hook runs
 `node scripts/security-status.mjs`; `dev` itself stays `vite`), the dev
-and production backends re-print it at boot, every PDF carries it on page
-one — same checks, same wording, in all three places — and every security
-change (setup claimed, password changed, publish accepted) reprints the board
-in the running terminal and rewrites the PDF at once, so a change is visible
-immediately in terminal + report + PDF without waiting for the next boot.
+and production backends re-print it at boot AND after every key change
+(setup claim, password change, publish, undo, rollback, sub-admin/invite and
+second-factor changes, backup/restore — each logs a [SEC] line, rewrites
+the PDF and reprints the board, so WARNING -> SECURE shows at once), and
+every PDF carries it on page one — same checks, same wording, in all three
+places (terminal, `data/security-report-latest.pdf`, admin
+`/__security/report.pdf` download).
+
+Latest-PDF rule: every fresh security signal refreshes
+`data/security-report-latest.pdf` (debounced ~2 s, so a burst costs one
+rewrite, not ten) — blocks, throttles, auth fails, file-door denies,
+publishes/undos/rollbacks, password/roster/second-factor changes, and
+backup/restore snapshots. Repeats inside one throttle window never mint a new
+PDF, and pure-noise kinds (the PDF write itself, its admin download, the boot
+line, online transitions, throttle continuations) ride inside the next PDF
+instead of minting one.
 
 Areas: Security event monitoring | Incident classification |
 Production backend availability | Admin login and password protection |
 Protection against unauthorized publishing | Persistent storage and backups |
 Protection against common web attacks.
 
+Green-board recipe (fresh copy): `npm run build` (Area 3) → `npm run dev`,
+claim setup once in /admin with the printed token + 8+ password (Area 4
+WARNING -> SECURE at once, claiming tab signed in; every other copy shows
+sign-in, never a second setup) → Publish once + `npm run backup` (Area 6) →
+Areas 1, 2, 5, 7 go SECURE on their own once the WAF self-test passes.
+Verify with `npm run security:test`, `npm run security:report`,
+`npm run security:status`.
+
 Severity rule: the most serious problems — live attacks, probing bursts,
 privilege escalation, WAF holes, missing publish guards — are RED ALERT
-(red in the terminal, red in the PDF). Anything that is NOT an attack
-(ephemeral disk, no snapshot yet, live box asleep, dev-only gaps) is WARNING
-or NOTICE (yellow/green/grey — low/medium, never red). A blocked request or
-a throttle is never a compromise; only a reviewed security-incident may
-escalate.
-
-Green board (all 7 SECURE) means: logger ready (0 events is SECURE — silence
-is not a failure), taxonomy ready (0 incidents is SECURE), standalone office
-copy built (no live URL is SECURE once dist/ exists), office password
-persisted (store and/or data/auth.json), publish guards present, snapshots
-kept on persistent disk, WAF self-test clean. The one honest non-green on a
-fresh copy is Admin login: with no password configured anywhere the setup
-token rides the repo until claimed, so whoever claims first owns the admin —
-that state is WARNING (yellow, medium) until the office claims setup once in
-/admin, when it flips to SECURE immediately in the terminal, the report, and
-the PDF. Every security change (setup claimed, password changed, publish
-accepted) logs a [SEC] line, rewrites data/security-report-latest.pdf (which
-carries the same 7-area board as the terminal, including the admin-download
-PDF), and reprints the board — so terminal, report, and PDF always agree.
+(red in the terminal, red in the PDF). Anything that is NOT an attack is
+WARNING or NOTICE (yellow/green/grey — low/medium, never red) — including
+Area 4 before setup: the setup token rides the repo until claimed, so
+whoever claims first owns the admin, and an unconfigured copy is WARNING
+(medium, yellow) until claimed, never RED. A blocked request or a throttle
+is never a compromise; only a reviewed security-incident may escalate.
 
 ```sh
 npm run dev              # predev prints the 7-area board, then vite starts

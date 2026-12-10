@@ -62,6 +62,14 @@ const RESET = "\x1b[0m";
 // Incident aggregation: repeats from the same source+endpoint inside this
 // window extend the SAME incident instead of minting new "breaches".
 const INCIDENT_WINDOW_MS = 10 * 60 * 1000;
+// Kinds that never mint a PDF by themselves (they ride inside the next one):
+// the PDF write's own notice, its admin download, the boot line, online
+// transitions, and throttle continuations (dups never mint anyway). Every
+// other fresh security signal — blocks, throttles, auth fails, file-door
+// denies, publishes, password/roster changes — refreshes
+// data/security-report-latest.pdf (debounced below), so the latest PDF always
+// carries the newest security change on page one.
+const NO_PDF_KINDS = new Set(["pdf", "pdf-download", "shield-on", "live-online", "rate-throttle"]);
 const AGG_KINDS = new Set([
   "waf-block",
   "rate-limit",
@@ -273,6 +281,9 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
   const jsonl = path.join(dir, "security-events.jsonl");
   const events = [];
   const incidents = new Map(); // aggregateKey -> incident record
+  // Last 7-area board, so even the sync buildPdf fallback carries page one
+  // (populated by writeLatestPdf/buildPdfLive; null until the first check).
+  let lastStatusRows = null;
   let liveOnline = null;
   let pdfTimer = null;
   let pendingPdf = false;
@@ -384,9 +395,11 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
       const line = JSON.stringify(e) + "\n";
       appendRotating(line).catch(() => {});
     } catch {}
-    // Only a FRESH medium+ incident writes a PDF — repeats inside one throttle
-    // window never mint new "breaches".
-    if (!e.dup && (LEVELS[e.level] ?? 0) >= LEVELS.medium) schedulePdf();
+    // Every fresh security change refreshes the latest PDF (debounced below,
+    // so a burst costs one rewrite, not ten) — medium+ always, plus low/info
+    // security signals (auth fails, file-door denies, publishes, ...).
+    // Repeats inside one throttle window never mint new "breaches" (no PDF).
+    if (!e.dup && !NO_PDF_KINDS.has(String(e.kind || "")) && ((LEVELS[e.level] ?? 0) >= LEVELS.low || String(e.kind || "") === "publish")) schedulePdf();
     return e;
   }
 
@@ -444,6 +457,7 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
     try {
       const { runSecurityChecks } = await import("./security-checks.mjs");
       statusRows = await runSecurityChecks(base);
+      lastStatusRows = statusRows;
     } catch { statusRows = null; }
     const buf = buildPdfBuffer(events.slice(-300), review.length, list.slice(-120), statusRows, await resolveSetupToken());
     try {
@@ -555,20 +569,19 @@ export function createSecurityLog({ rootDir, service = "site" } = {}) {
 
   // Sync buildPdf stays for the test suite + scripts (file token). Live HTTP
   // doors use buildPdfLive below so the download matches the terminal.
-  // The download MUST carry the same 7-area board as the file PDF and the
-  // terminal — a board-less download would hide WARNINGs/RED ALERTs from the
-  // admin reading the PDF. Best-effort: the incident evidence below is
-  // authoritative even when the board check skips.
   async function buildPdfLive() {
     const list = incidentList();
     const review = incidentsNeedingReview();
+    // Same 7-area board as the file PDF + terminal: the download carries
+    // page one too (best-effort — incident evidence below is authoritative).
     let statusRows = null;
     try {
       const { runSecurityChecks } = await import("./security-checks.mjs");
       statusRows = await runSecurityChecks(base);
+      lastStatusRows = statusRows;
     } catch { statusRows = null; }
     return buildPdfBuffer(events.slice(-300), review.length, list.slice(-120), statusRows, await resolveSetupToken());
   }
 
-  return { log, getEvents, getIncidents, getPersistence, incidentsNeedingReview, writeLatestPdf, startLiveWatch, setSetupTokenProvider, buildPdfLive, buildPdf: () => buildPdfBuffer(events.slice(-300), incidentsNeedingReview().length, incidentList().slice(-120), null, readSetupTokenSync(base)), _events: events };
+  return { log, getEvents, getIncidents, getPersistence, incidentsNeedingReview, writeLatestPdf, startLiveWatch, setSetupTokenProvider, buildPdfLive, buildPdf: () => buildPdfBuffer(events.slice(-300), incidentsNeedingReview().length, incidentList().slice(-120), lastStatusRows, readSetupTokenSync(base)), _events: events };
 }

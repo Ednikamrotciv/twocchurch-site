@@ -5978,12 +5978,17 @@ export async function login2fa(code: string, password: string): Promise<{ ok: bo
 }
 /** First-run setup probe: true while no office password exists anywhere.
     The sign-in gate shows the setup screen (token + new password) instead of
-    the login when this is true. Public read — it names no credential. */
-export async function setupStatus(): Promise<{ needsSetup: boolean }> {
+    the login when this is true. Public read — it names no credential.
+    liveClaimed is true while THIS copy still needs setup but the live copy
+    already holds the password (claimed on the deploy while this copy was
+    offline) — the gate shows sign-in, and signing in pulls it home. */
+export async function setupStatus(): Promise<{ needsSetup: boolean; liveClaimed?: boolean }> {
   if ((!socket || status !== "online") && !(await ensureOnline())) return { needsSetup: false };
   try {
     const res = JSON.parse(await socket.rpc.setupStatus(""));
-    return { needsSetup: res?.needsSetup === true };
+    const out: { needsSetup: boolean; liveClaimed?: boolean } = { needsSetup: res?.needsSetup === true };
+    if (res?.liveClaimed === true) out.liveClaimed = true;
+    return out;
   } catch {
     return { needsSetup: false };
   }
@@ -5993,7 +5998,14 @@ export async function setupStatus(): Promise<{ needsSetup: boolean }> {
     backend printed to its own terminal/log. 8+ characters (its hash rides
     the repo inside data/auth.json). On success this tab signs straight in as
     the main admin — or earns only the 2FA step when the authenticator is
-    already on, exactly like a password sign-in (finish with login2fa). */
+    already on, exactly like a password sign-in (finish with login2fa).
+    One setup covers every copy: after the local claim succeeds, the same
+    token + password is offered to the live copy too (best-effort double
+    claim — same password converges to the same hash, so both turn SECURE at
+    once; a live copy that already holds it answers already-set and is left
+    alone). Claiming on the deploy works the other way: the office copy
+    pulls the password home on its next sign-in with the same password
+    (live-verified adopt, no second setup). */
 export async function claimSetup(
   token: string,
   password: string
@@ -6037,6 +6049,30 @@ export async function claimSetup(
         fetchSharedDraft().catch(() => {});
       } catch {}
       stageSharedDraftSoon();
+      /* Double-claim the other copy with the SAME password (best-effort, never
+         breaks this success): when both copies are reachable, one setup turns
+         both SECURE at once. A copy that already holds a password answers
+         already-set/live-claimed and keeps it — never overwritten here. */
+      try {
+        const live = await liveBaseUrl().catch(() => "");
+        let here = "";
+        try { here = typeof window !== "undefined" ? window.location.origin : ""; } catch {}
+        if (live && live !== here) {
+          const conn = "setup-" + Math.random().toString(36).slice(2, 10);
+          const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+          const timer = ctrl ? window.setTimeout(() => { try { ctrl.abort(); } catch {} }, 10000) : 0;
+          try {
+            await fetch(live + "/__cms/claimSetup?conn=" + encodeURIComponent(conn), {
+              method: "POST",
+              headers: { "content-type": "text/plain;charset=utf-8" },
+              body: JSON.stringify({ token: cleanToken, password }),
+              signal: ctrl ? ctrl.signal : undefined,
+            }).catch(() => null);
+          } finally {
+            if (timer) window.clearTimeout(timer);
+          }
+        }
+      } catch { /* the local claim above already succeeded — sync retries via sign-in adopt + auto-push */ }
       return { ok: true };
     }
     return { ok: false, error: res?.err || "denied" };

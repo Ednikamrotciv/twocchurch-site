@@ -169,8 +169,11 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
   /* First-run setup: no office password exists anywhere yet (no default
      ships), so the gate offers setup — one-time token from the server's own
      terminal/log plus the first password — instead of a login. null while
-     the copy is being asked. */
+     the copy is being asked. When another copy already holds the password
+     (claimed on the deploy while this copy was offline), the gate shows
+     sign-in instead — signing in pulls it home, no second setup. */
   const [setupMode, setSetupMode] = useState<boolean | null>(null);
+  const [liveClaimed, setLiveClaimed] = useState(false);
   const [setupToken, setSetupToken] = useState("");
   const [setupPw, setSetupPw] = useState("");
   const [setupConfirm, setSetupConfirm] = useState("");
@@ -180,7 +183,15 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
     let cancelled = false;
     cms.setupStatus()
       .then((s) => {
-        if (!cancelled) setSetupMode(s.needsSetup === true);
+        if (cancelled) return;
+        /* Live already holds the password: sign in here (it pulls home),
+           never set a second one. */
+        if (s.needsSetup === true && (s as any).liveClaimed === true) {
+          setLiveClaimed(true);
+          setSetupMode(false);
+        } else {
+          setSetupMode(s.needsSetup === true);
+        }
       })
       .catch(() => {
         if (!cancelled) setSetupMode(false);
@@ -298,7 +309,7 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
       setSetupPw("");
       setSetupConfirm("");
       setSetupToken("");
-      fireToast("Office password set — it works on every copy from the next deploy.", "info");
+      fireToast("Office password set — signed in here, and it works on every copy (live pulls home on next sign-in).", "info");
       onDone?.();
       return;
     }
@@ -309,6 +320,17 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
       setSetupConfirm("");
       setSetupToken("");
       setError("Someone already set the password on this copy — sign in with it instead.");
+      return;
+    }
+    if ((res as any).error === "live-claimed") {
+      /* The live copy already holds the password: sign in here with the same
+         password to pull it home — never set a second one. */
+      setLiveClaimed(true);
+      setSetupMode(false);
+      setSetupPw("");
+      setSetupConfirm("");
+      setSetupToken("");
+      setError("That password was already set on the live copy — sign in here with the same password and it pulls home.");
       return;
     }
     setError(
@@ -647,6 +669,11 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
           </>
         ) : (
           <>
+            {liveClaimed ? (
+              <p className="muted" style={{ marginTop: 0, marginBottom: "0.8rem" }}>
+                The password was already set on the live copy — sign in here with the same password and it pulls home (no second setup).
+              </p>
+            ) : null}
             <form onSubmit={submit}>
               <Field label="Admin password" error={error}>
                 <Input
