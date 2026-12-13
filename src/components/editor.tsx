@@ -174,13 +174,35 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
   const [setupToken, setSetupToken] = useState("");
   const [setupPw, setSetupPw] = useState("");
   const [setupConfirm, setSetupConfirm] = useState("");
+  /* Explicit recovery, never automatic: the server genuinely holds no
+     password while this browser already completed setup (a sleep-wiped store
+     before the auth commit landed), so the office password keeps failing.
+     The card then offers a manual re-run — setup itself never reopens on
+     its own. */
+  const [setupRecovery, setSetupRecovery] = useState(false);
 
   useEffect(() => {
     if (setupMode !== null) return;
+    /* Setup completed here before (user rule): the one-time card never comes
+       back on its own — not after sleep, idle sign-outs, or deploys — even
+       if the backend briefly reports needsSetup. Login only from here on. */
+    try {
+      if (cms.setupDone()) {
+        setSetupMode(false);
+        return;
+      }
+    } catch {}
     let cancelled = false;
     cms.setupStatus()
       .then((s) => {
-        if (!cancelled) setSetupMode(s.needsSetup === true);
+        if (cancelled) return;
+        try {
+          if (cms.setupDone()) {
+            setSetupMode(false);
+            return;
+          }
+        } catch {}
+        setSetupMode(s.needsSetup === true);
       })
       .catch(() => {
         if (!cancelled) setSetupMode(false);
@@ -197,6 +219,12 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
      password the gate flips to sign-in by itself — never a second setup. */
   useEffect(() => {
     if (setupMode !== true) return;
+    try {
+      if (cms.setupDone()) {
+        setSetupMode(false);
+        return;
+      }
+    } catch {}
     let cancelled = false;
     let timer = 0 as unknown as ReturnType<typeof setInterval>;
     const recheck = async () => {
@@ -263,6 +291,17 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
         : "That password was not recognised."
     );
     if (res.error !== "main-active") setPassword("");
+    /* Sleep-wiped backend (user rule: setup never returns on its own): setup
+       was completed here before, yet the server holds no password now, so
+       the office password keeps failing. Offer the explicit re-run below
+       instead of ever re-opening setup by itself. */
+    if (res.error !== "offline" && res.error !== "rate" && res.error !== "main-active") {
+      cms.setupStatus().then((s) => {
+        try {
+          if (s.needsSetup === true && cms.setupDone()) setSetupRecovery(true);
+        } catch {}
+      }).catch(() => {});
+    }
   };
 
   const submitSecondCode = async (e: React.FormEvent) => {
@@ -325,6 +364,8 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
     if (res.ok && res.needCode) {
       /* Two-factor was already on: the password earned only the second step.
          The password itself is already set (and carried to the other copy). */
+      cms.markSetupDone();
+      setSetupMode(false);
       setPassword(setupPw);
       setNeedCode(true);
       setNeedQ(res.q || "");
@@ -348,12 +389,15 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
       setSetupPw("");
       setSetupConfirm("");
       setSetupToken("");
+      cms.markSetupDone();
+      setSetupMode(false);
       fireToast(otherNote, "info");
       onDone?.();
       return;
     }
     if (res.error === "already-set") {
       /* Another copy (or tab) claimed first: this one holds the password now. */
+      cms.markSetupDone();
       setSetupMode(false);
       setSetupPw("");
       setSetupConfirm("");
@@ -712,6 +756,15 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
                 <Btn type="submit" disabled={busy || !password} icon="lock">
                   {busy ? "Checking…" : "Start editing"}
                 </Btn>
+                {setupRecovery ? (
+                  <Btn
+                    variant="ghost"
+                    title="The server currently holds no office password (e.g. it restarted before its saved password was stored). This opens first-run setup again on purpose."
+                    onClick={() => { try { cms.clearSetupDone(); } catch {} setSetupRecovery(false); setSetupMode(true); setError(""); }}
+                  >
+                    Re-run first-run setup
+                  </Btn>
+                ) : null}
                 {onExit ? (
                   <Btn variant="ghost" icon="external" onClick={onExit}>
                     Open the live site

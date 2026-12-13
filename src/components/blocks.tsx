@@ -280,6 +280,13 @@ function loadYtPlayerApi(): Promise<any> {
         window.setTimeout(() => resolve(w.YT || null), 6000);
       } catch { resolve(null); }
     });
+    /* A failed load must not stick (same hung-frame fix as the pinned
+       player): clear the cache so a retry loads the script again instead of
+       replaying a cached null after the network recovers. */
+    ytApiPromise = ytApiPromise.then((api) => {
+      if (!api || !(api as any).Player) ytApiPromise = null;
+      return api;
+    });
     return ytApiPromise;
   } catch { return Promise.resolve(null); }
 }

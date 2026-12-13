@@ -11,6 +11,12 @@
  * - Pause -> Play always resumes WITH sound: the YT player forces unMute +
  *   volume 100 on every audible PLAYING transition (covers play-button taps
  *   inside the iframe, which never bubble to the page).
+ *
+ * Retry rule (hung-frame fix): the frame's host div is keyed per attempt, so
+ * a retry mounts a genuinely fresh frame — the previous player (whose API
+ * node replaced the old div) can never trap the next attempt on a detached
+ * node. A failed API load clears the cached promise so the retry loads the
+ * script again instead of replaying a cached null forever.
  */
 
 import React, { useRef, useState } from "react";
@@ -32,20 +38,36 @@ function loadYtPlayerApi(): Promise<any> {
     const w = window as any;
     if (w.YT && w.YT.Player) return Promise.resolve(w.YT);
     if (ytApiPromise) return ytApiPromise;
-    ytApiPromise = new Promise((resolve) => {
+    const inner = new Promise<any>((resolve) => {
       try {
         const prev = w.onYouTubeIframeAPIReady;
         w.onYouTubeIframeAPIReady = () => {
           try { if (typeof prev === "function") prev(); } catch {}
           resolve(w.YT);
         };
-        const tag = document.createElement("script");
-        tag.src = "https://www.youtube.com/iframe_api";
-        tag.async = true;
-        try { (tag as any).onerror = () => resolve(null); } catch {}
-        document.head.appendChild(tag);
+        try {
+          /* One script tag only (StrictMode double-mounts, fast retries): a
+             tag already on its way is reused instead of appended again. */
+          if (!document.querySelector('script[src="https://www.youtube.com/iframe_api"]')) {
+            const tag = document.createElement("script");
+            tag.src = "https://www.youtube.com/iframe_api";
+            tag.async = true;
+            try { (tag as any).onerror = () => resolve(null); } catch {}
+            document.head.appendChild(tag);
+          }
+        } catch {
+          resolve(null);
+          return;
+        }
         window.setTimeout(() => resolve(w.YT || null), 6000);
       } catch { resolve(null); }
+    });
+    /* A failed load must not stick: clear the cache so the visitor's retry
+       (and any later mount) loads the script again instead of replaying a
+       cached null after the network recovers or the blocker lifts. */
+    ytApiPromise = inner.then((api) => {
+      if (!api || !(api as any).Player) ytApiPromise = null;
+      return api;
     });
     return ytApiPromise;
   } catch { return Promise.resolve(null); }
@@ -78,6 +100,13 @@ export function PinnedLivePlayer({
      this, the picture + spinner simply keep showing meanwhile. */
   const [, setBlocked] = useState(false);
   const [failed, setFailed] = useState("");
+  /* CUED-but-not-playing (an upcoming premiere / a live that has not started
+     yet): a healthy signal, not a hang — the frame waits for the broadcast
+     instead of failing, and PLAYING still lifts the cover when it starts. */
+  const [waiting, setWaiting] = useState(false);
+  /* Embedding disabled / removed (101/150/100): retrying the same embed can
+     never work — the way out is Watch on YouTube, not another attempt. */
+  const [deadLink, setDeadLink] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const still = String(poster || "").trim() || youtubeThumb(parseYoutubeId(String(videoId || "")));
   const id = parseYoutubeId(String(videoId || ""));
@@ -106,12 +135,48 @@ export function PinnedLivePlayer({
     let cancelled = false;
     let player: any = null;
     let settled = false;
+    /* CUED seen (local): the video exists but has not started — the watchdog
+       below waits instead of failing. */
+    let cued = false;
     /* Late-API race: the blocked net below may fire before this player loads
        (slow script) — onReady then starts muted-motion itself. */
     let mutedFallback = false;
+    const host = hostRef.current;
     setReady(false);
     setBlocked(false);
     setFailed("");
+    setWaiting(false);
+    setDeadLink(false);
+    if (!host) {
+      settled = true;
+      try { setFailed("The live video is taking too long to start."); } catch {}
+      try { onErrorCause?.("no-host", "no-host", false); } catch {}
+      return;
+    }
+
+    /* PLAYING is the only proof the video is really there — shared by the
+       ready-at-once check and the state handler below. */
+    const markPlaying = (target: any) => {
+      let wasMuted = false;
+      try {
+        wasMuted = typeof target?.isMuted === "function" ? !!target.isMuted() : false;
+      } catch {}
+      try { target?.unMute?.(); } catch {}
+      try { target?.setVolume?.(100); } catch {}
+      if (!wasMuted) {
+        markSoundUnlocked();
+        unlockedRef.current = true;
+        detach();
+        try { setBlocked(false); } catch {}
+      }
+      if (!settled) {
+        settled = true;
+        try { window.clearTimeout(watchdog); } catch {}
+        try { window.clearTimeout(blockedTimer); } catch {}
+      }
+      try { setWaiting(false); } catch {}
+      try { setReady(true); } catch {}
+    };
 
     /* Gesture unlock (unmute only): any gesture anywhere unmutes. It NEVER
        calls play or pause — an intentional pause stays paused. After it fires
@@ -133,9 +198,15 @@ export function PinnedLivePlayer({
     };
     /* Watchdog: a frame that reports neither PLAYING nor error within 12s is
        hung (blocked API, stalled load) — offer the retry instead of a silent
-       black box. Normal loads settle far sooner. */
+       black box. Normal loads settle far sooner. A CUED frame (broadcast not
+       started yet) is not hung — it waits instead of failing. */
     const watchdog = window.setTimeout(() => {
       if (settled || cancelled) return;
+      if (cued) {
+        try { setWaiting(true); } catch {}
+        try { onErrorCause?.("cued-waiting", "cued", false); } catch {}
+        return;
+      }
       settled = true;
       try { setFailed("The live video is taking too long to start."); } catch {}
       try { onErrorCause?.("watchdog", "watchdog", false); } catch {}
@@ -158,19 +229,48 @@ export function PinnedLivePlayer({
     }, 2500);
     loadYtPlayerApi()
       .then((api) => {
-        if (cancelled || !api || !api.Player || !hostRef.current) return;
+        if (cancelled) return;
+        if (!api || !api.Player) {
+          /* API still unavailable (blocked/offline): end the wait at once so
+             the retry + Watch on YouTube appear without the full 12s. */
+          if (!settled) {
+            settled = true;
+            try { window.clearTimeout(watchdog); } catch {}
+            try { window.clearTimeout(blockedTimer); } catch {}
+            try { setFailed("The live video is taking too long to start."); } catch {}
+            try { onErrorCause?.("api-unavailable", "api", false); } catch {}
+          }
+          return;
+        }
+        /* A retry mounts a fresh host div (keyed below) — a stale callback
+           from the previous attempt must never claim it. */
+        if (hostRef.current !== host) return;
         try {
           let apiOrigin = "";
           try {
             const w = window as any;
             apiOrigin = w && w.location && w.location.origin ? String(w.location.origin) : "";
           } catch {}
-          player = new api.Player(hostRef.current, {
+          player = new api.Player(host, {
             videoId: id,
             playerVars: { autoplay: autoPlay ? 1 : 0, rel: 0, modestbranding: 1, playsinline: 1, ...(apiOrigin ? { origin: apiOrigin } : {}) },
             events: {
               onReady: (e: any) => {
                 try { playerRef.current = e?.target || player; } catch { playerRef.current = player; }
+                try {
+                  const st = Number(e && e.target && typeof e.target.getPlayerState === "function" ? e.target.getPlayerState() : -99);
+                  /* Ready-and-already-playing (cached/fast embeds): the only
+                     proof counts at once. */
+                  if (st === 1) {
+                    markPlaying(e?.target || player);
+                    return;
+                  }
+                  if (st === 5) {
+                    cued = true;
+                    try { setWaiting(true); } catch {}
+                    return;
+                  }
+                } catch {}
                 if (mutedFallback) {
                   /* Blocked before this player loaded: muted-motion at once. */
                   try { (e?.target || player)?.mute?.(); } catch {}
@@ -196,26 +296,16 @@ export function PinnedLivePlayer({
                    reach window listeners) resumes WITH sound when audible.
                    Never calls play — only unmutes. */
                 try {
-                  if (Number(e && (e as any).data) === 1) {
-                    let wasMuted = false;
-                    try {
-                      const t = (e?.target || player) as any;
-                      wasMuted = typeof t?.isMuted === "function" ? !!t.isMuted() : false;
-                    } catch {}
-                    try { (e?.target || player)?.unMute?.(); } catch {}
-                    try { (e?.target || player)?.setVolume?.(100); } catch {}
-                    if (!wasMuted) {
-                      markSoundUnlocked();
-                      unlockedRef.current = true;
-                      detach();
-                      try { setBlocked(false); } catch {}
-                    }
-                    if (!settled) {
-                      settled = true;
-                      try { window.clearTimeout(watchdog); } catch {}
-                      try { window.clearTimeout(blockedTimer); } catch {}
-                    }
-                    try { setReady(true); } catch {}
+                  const st = Number(e && (e as any).data);
+                  if (st === 5) {
+                    /* CUED: the video exists but has not started (upcoming
+                       premiere / live not yet on air) — wait for it. */
+                    cued = true;
+                    try { setWaiting(true); } catch {}
+                    return;
+                  }
+                  if (st === 1) {
+                    markPlaying(e?.target || player);
                   }
                 } catch {}
               },
@@ -226,8 +316,12 @@ export function PinnedLivePlayer({
                   try { window.clearTimeout(watchdog); } catch {}
                   try { window.clearTimeout(blockedTimer); } catch {}
                 }
-                const permanent = code === 100 || code === 101 || code === 150;
-                try { setFailed(code === 100 ? "This video can't play here." : "Playback failed."); } catch {}
+                const gone = code === 100;
+                const blockedHere = code === 101 || code === 105 || code === 150;
+                const permanent = gone || blockedHere;
+                try { setWaiting(false); } catch {}
+                try { setDeadLink(permanent); } catch {}
+                try { setFailed(gone ? "This video can't play here." : blockedHere ? "The owner doesn't allow this video to play on other sites." : "Playback failed."); } catch {}
                 try { onErrorCause?.("playback failure", code, permanent); } catch {}
               },
             },
@@ -265,7 +359,11 @@ export function PinnedLivePlayer({
 
   const retry = () => {
     try { setFailed(""); } catch {}
+    try { setWaiting(false); } catch {}
+    try { setDeadLink(false); } catch {}
     try { setBlocked(false); } catch {}
+    /* A new key mounts a fresh host div (see below), so this attempt can
+       never inherit the previous player's replaced node. */
     try { setAttempt((a) => a + 1); } catch {}
   };
   /* No visible sound button: when the browser holds audible autoplay, the
@@ -278,7 +376,10 @@ export function PinnedLivePlayer({
         className="pinned-player__frame"
         style={{ position: "relative", width: "100%", aspectRatio: "16 / 9", background: "#000", borderRadius: 12, overflow: "hidden" }}
       >
-        <div ref={hostRef} style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} title={shown} />
+        {/* Fresh host per attempt (retry fix): YouTube replaces this div with
+            its own frame, so reusing it across attempts mounts the next
+            player on a detached node that never plays. */}
+        <div key={id + "|" + attempt} ref={hostRef} style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} title={shown} />
         {/* Latest still + spinner paint at once — the frame never sits black. */}
         {!ready && !failed && still ? (
           <img
@@ -296,16 +397,25 @@ export function PinnedLivePlayer({
             style={{ position: "absolute", inset: 0, margin: "auto", width: 44, height: 44, borderRadius: "50%", border: "3px solid rgba(255,255,255,0.25)", borderTopColor: "#e3b75c", animation: "player-reload-spin 0.9s linear infinite", pointerEvents: "none" }}
           />
         ) : null}
+        {waiting && !ready && !failed ? (
+          <div style={{ position: "absolute", left: 0, right: 0, bottom: 12, zIndex: 2, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
+            <span style={{ background: "rgba(4,4,7,0.72)", color: "#f4e9d2", borderRadius: 999, padding: "6px 14px", fontSize: 13, fontWeight: 600 }}>
+              Waiting for the broadcast to start…
+            </span>
+          </div>
+        ) : null}
         {failed ? (
           <div style={{ position: "absolute", inset: 0, zIndex: 3, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 10, background: "rgba(4,4,7,0.72)", color: "#f4e9d2", textAlign: "center", padding: 16 }}>
             <div style={{ fontWeight: 700 }}>{failed}</div>
-            <button
-              type="button"
-              onClick={retry}
-              style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "10px 18px", border: "1px solid rgba(227,183,92,0.65)", borderRadius: 999, background: "rgba(8,8,14,0.82)", color: "#f4e9d2", font: "inherit", fontWeight: 650, cursor: "pointer" }}
-            >
-              ↻ Try again
-            </button>
+            {!deadLink ? (
+              <button
+                type="button"
+                onClick={retry}
+                style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "10px 18px", border: "1px solid rgba(227,183,92,0.65)", borderRadius: 999, background: "rgba(8,8,14,0.82)", color: "#f4e9d2", font: "inherit", fontWeight: 650, cursor: "pointer" }}
+              >
+                ↻ Try again
+              </button>
+            ) : null}
             <a href={"https://www.youtube.com/watch?v=" + id} target="_blank" rel="noreferrer" style={{ color: "#e3b75c" }}>
               Watch on YouTube
             </a>

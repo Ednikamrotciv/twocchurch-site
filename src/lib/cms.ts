@@ -52,6 +52,33 @@ const SESSION_KEY = "wom.cms.session";
 const SESSION_DEPLOY_KEY = "wom.cms.sessionDeploy";
 const LAST_ADMIN_AT_KEY = "wom.cms.lastAdminAt";
 const SESSION_IDLE_MS = 15 * 60 * 1000;
+
+/* First-run setup completion (user rule: the one-time setup card never comes
+   back on its own). Set the moment this browser completes a setup claim — or
+   a main-password change, which likewise proves a password exists. The
+   sign-in gate then never offers setup again on this browser, even if the
+   backend briefly reports needsSetup (a sleep-wiped ephemeral store before
+   the auth file's commit lands). Deliberately NOT cleared by clearSession —
+   only the session goes there. Recovery from a genuinely passwordless server
+   is an explicit office click (clearSetupDone), never automatic. */
+const SETUP_DONE_KEY = "wom.setupDone";
+export function setupDone(): boolean {
+  try {
+    return localStorage.getItem(SETUP_DONE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+export function markSetupDone(): void {
+  try {
+    localStorage.setItem(SETUP_DONE_KEY, "1");
+  } catch {}
+}
+export function clearSetupDone(): void {
+  try {
+    localStorage.removeItem(SETUP_DONE_KEY);
+  } catch {}
+}
 const REQUEST_TIMEOUT = 3500;
 
 /* Upload-network bounds (perf fix): every existence probe, mirror/counterpart
@@ -6026,7 +6053,10 @@ export async function claimSetup(
         syncError = String((e as any)?.message || e || "carry-failed").slice(0, 120);
       }
       /* With two-factor already on, the password only earned the second step. */
-      if (res.needCode) return { ok: true, needCode: true, q: typeof res.q === "string" ? res.q : "", synced, syncError };
+      if (res.needCode) {
+        markSetupDone();
+        return { ok: true, needCode: true, q: typeof res.q === "string" ? res.q : "", synced, syncError };
+      }
       authed = true;
       myRole = "main";
       myName = "";
@@ -6051,6 +6081,7 @@ export async function claimSetup(
         fetchSharedDraft().catch(() => {});
       } catch {}
       stageSharedDraftSoon();
+      markSetupDone();
       return { ok: true, synced, syncError };
     }
     return { ok: false, error: res?.err || "denied" };
@@ -6231,6 +6262,7 @@ export async function setMainPassword(password: string, proof: string): Promise<
     const hash = await sha256HexText(password);
     const res = await adminRpc("setMainPassword", { password, hash, proof });
     if (res?.ok) {
+      markSetupDone();
       try {
         sessionStorage.setItem(SESSION_KEY, password);
         if (typeof res.pwgen === "number" && Number.isFinite(res.pwgen)) localStorage.setItem(PWGEN_KEY, String(res.pwgen));
