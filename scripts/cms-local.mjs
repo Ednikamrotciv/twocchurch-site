@@ -561,6 +561,29 @@ export async function createCmsHost(rootDir, opts) {
       emitRpc(res.status, res.body);
       return res;
     }
+    /* setupStatus carries a second bit (authFile): whether a valid
+       office-hash file sits on this copy's disk right now. The dashboard
+       needs it to tell a genuinely passwordless deploy apart (no hash
+       anywhere — first-run setup must show, even in a browser that
+       completed setup on an older deploy) from a transient one (hash file
+       present but the store hasn't adopted it yet — keep the login, never
+       reshow setup on its own). Additive field; every other consumer reads
+       needsSetup exactly as before. */
+    if (method === "setupStatus") {
+      try {
+        const body = typeof out === "string" ? out : JSON.stringify(out === undefined ? { ok: true } : out);
+        const done = JSON.parse(body);
+        if (done && done.ok === true && done.needsSetup === true) {
+          let has = false;
+          try {
+            const rawAuth = await readFile(path.join(dataDir, "auth.json"), "utf8");
+            has = /^[0-9a-f]{64}$/.test(String((JSON.parse(rawAuth) || {}).mainHash || "").toLowerCase());
+          } catch { /* no usable file — genuinely passwordless */ }
+          done.authFile = has === true;
+          out = JSON.stringify(done);
+        }
+      } catch { /* the answer rides as the server wrote it */ }
+    }
     /* Shared-draft staging never touches `state` (separate best-effort file
        above) — saving here would rewrite the store and re-fingerprint on
        every keystroke-batched stage. */

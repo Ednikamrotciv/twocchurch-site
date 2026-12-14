@@ -54,13 +54,16 @@ const LAST_ADMIN_AT_KEY = "wom.cms.lastAdminAt";
 const SESSION_IDLE_MS = 15 * 60 * 1000;
 
 /* First-run setup completion (user rule: the one-time setup card never comes
-   back on its own). Set the moment this browser completes a setup claim — or
-   a main-password change, which likewise proves a password exists. The
-   sign-in gate then never offers setup again on this browser, even if the
-   backend briefly reports needsSetup (a sleep-wiped ephemeral store before
-   the auth file's commit lands). Deliberately NOT cleared by clearSession —
-   only the session goes there. Recovery from a genuinely passwordless server
-   is an explicit office click (clearSetupDone), never automatic. */
+   back on its own for a TRANSIENT backend). Set the moment this browser
+   completes a setup claim — or a main-password change, which likewise proves
+   a password exists. While it is set, a needsSetup answer is only trusted
+   when the server also reports no hash file on disk (authFile false — a
+   genuinely passwordless deploy, where setup must show again); needsSetup
+   WITH a hash file means the store is just lagging the disk, so the gate
+   keeps the login. Deliberately NOT cleared by clearSession — only the
+   session goes there. Recovery from a genuinely passwordless server is
+   automatic now (setup shows); the explicit office click (clearSetupDone)
+   remains for the transient case. */
 const SETUP_DONE_KEY = "wom.setupDone";
 export function setupDone(): boolean {
   try {
@@ -6005,14 +6008,19 @@ export async function login2fa(code: string, password: string): Promise<{ ok: bo
 }
 /** First-run setup probe: true while no office password exists anywhere.
     The sign-in gate shows the setup screen (token + new password) instead of
-    the login when this is true. Public read — it names no credential. */
-export async function setupStatus(): Promise<{ needsSetup: boolean }> {
-  if ((!socket || status !== "online") && !(await ensureOnline())) return { needsSetup: false };
+    the login when this is true. Public read — it names no credential.
+    authFile mirrors the server's second bit: whether a valid office-hash
+    file sits on that copy's disk. needsSetup + no authFile means genuinely
+    passwordless (fresh deploy — show setup even if this browser completed
+    setup before); needsSetup + authFile means transient (store lagging —
+    keep the login). */
+export async function setupStatus(): Promise<{ needsSetup: boolean; authFile: boolean }> {
+  if ((!socket || status !== "online") && !(await ensureOnline())) return { needsSetup: false, authFile: false };
   try {
     const res = JSON.parse(await socket.rpc.setupStatus(""));
-    return { needsSetup: res?.needsSetup === true };
+    return { needsSetup: res?.needsSetup === true, authFile: res?.authFile === true };
   } catch {
-    return { needsSetup: false };
+    return { needsSetup: false, authFile: false };
   }
 }
 

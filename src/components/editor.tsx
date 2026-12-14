@@ -183,21 +183,20 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
 
   useEffect(() => {
     if (setupMode !== null) return;
-    /* Setup completed here before (user rule): the one-time card never comes
-       back on its own — not after sleep, idle sign-outs, or deploys — even
-       if the backend briefly reports needsSetup. Login only from here on. */
-    try {
-      if (cms.setupDone()) {
-        setSetupMode(false);
-        return;
-      }
-    } catch {}
+    /* Server truth wins, with one transient exception (user rule: the
+       one-time card never comes back on its own for a lagging store). A
+       genuinely passwordless deploy (needsSetup, no hash file on disk)
+       ALWAYS offers setup — even in a browser that completed setup on an
+       older deploy, so every fresh deploy shows its token screen. Setup
+       stays hidden only when this browser already completed setup AND a
+       valid hash file sits on disk (the store just hasn't adopted it yet) —
+       then the login shows instead. */
     let cancelled = false;
     cms.setupStatus()
       .then((s) => {
         if (cancelled) return;
         try {
-          if (cms.setupDone()) {
+          if (s.needsSetup === true && cms.setupDone() && s.authFile === true) {
             setSetupMode(false);
             return;
           }
@@ -219,18 +218,15 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
      password the gate flips to sign-in by itself — never a second setup. */
   useEffect(() => {
     if (setupMode !== true) return;
-    try {
-      if (cms.setupDone()) {
-        setSetupMode(false);
-        return;
-      }
-    } catch {}
     let cancelled = false;
     let timer = 0 as unknown as ReturnType<typeof setInterval>;
     const recheck = async () => {
       try {
         const s = await cms.setupStatus();
-        if (!cancelled && s.needsSetup === false) setSetupMode(false);
+        /* Flip to sign-in the moment a password exists — or when the hash
+           file has landed while this browser already completed setup
+           (transient store lag: stop offering a second setup). */
+        if (!cancelled && (s.needsSetup === false || (cms.setupDone() && s.authFile === true))) setSetupMode(false);
       } catch {}
     };
     try {
@@ -681,6 +677,7 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
               <Field
                 label="One-time setup token"
                 error={error}
+                hint="Printed in the server's own terminal at boot (the RENDER SETUP TOKEN line) — one token per deploy, and it stops working the moment setup succeeds."
               >
                 <Input
                   value={setupToken}
