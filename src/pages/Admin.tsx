@@ -869,7 +869,6 @@ function PagePanel({
             <span className="epanel__gateIcon">
               <Icon name="lock" size={20} />
             </span>
-            <b>Sign in to change the website</b>
             <Btn icon="lock" onClick={onSignIn}>
               Sign in
             </Btn>

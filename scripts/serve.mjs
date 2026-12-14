@@ -237,14 +237,29 @@ function rpcAnomaly({ connId, rpc, ok, err }) {
 async function refreshSecurityBoard(reason) {
   try {
     const { runSecurityChecks } = await import("./security-checks.mjs");
-    const rows = await runSecurityChecks(ROOT);
-    const useColor = !process.env.NO_COLOR;
-    const C = { redBg: "\x1b[41m\x1b[37m", yellow: "\x1b[33m", green: "\x1b[32m", grey: "\x1b[90m", reset: "\x1b[0m" };
-    console.log(` SECURITY POSTURE updated (${reason}) — 7 areas:`);
-    for (const r of rows) {
-      const c = r.status === "RED ALERT" ? C.redBg : r.status === "WARNING" ? C.yellow : r.status === "SECURE" ? C.green : C.grey;
-      console.log(`  ${(useColor ? c : "")}${String(r.area).slice(0, 42).padEnd(42)} | ${r.status}${(useColor ? C.reset : "")} — ${String(r.detail).slice(0, 160)}`);
-    }
+    const print = (rows, tag) => {
+      const useColor = !process.env.NO_COLOR;
+      const C = { redBg: "\x1b[41m\x1b[37m", yellow: "\x1b[33m", green: "\x1b[32m", grey: "\x1b[90m", reset: "\x1b[0m" };
+      console.log(` SECURITY POSTURE updated (${reason}${tag}) — 7 areas:`);
+      for (const r of rows) {
+        const c = r.status === "RED ALERT" ? C.redBg : r.status === "WARNING" ? C.yellow : r.status === "SECURE" ? C.green : C.grey;
+        console.log(`  ${(useColor ? c : "")}${String(r.area).slice(0, 42).padEnd(42)} | ${r.status}${(useColor ? C.reset : "")} — ${String(r.detail).slice(0, 160)}`);
+      }
+    };
+    let rows = await runSecurityChecks(ROOT);
+    print(rows, "");
+    /* Slow-disk safety net: the claim/password flush in cms-local.mjs lands
+       before this runs, but a lagging filesystem could still serve the old
+       bytes on the first read. If the login row still says "no office
+       password", re-read once after a pause instead of freezing WARNING. */
+    try {
+      const login = rows.find((r) => /admin login/i.test(String(r.area || "")));
+      if (login && login.status === "WARNING" && /no office password/i.test(String(login.detail || ""))) {
+        await new Promise((r) => setTimeout(r, 1500));
+        rows = await runSecurityChecks(ROOT);
+        print(rows, ", re-checked");
+      }
+    } catch { /* the first board stands */ }
     try { await secLog.writeLatestPdf(); } catch {}
   } catch {}
 }

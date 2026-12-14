@@ -328,6 +328,18 @@ export async function createCmsHost(rootDir, opts) {
     } catch { /* persistence never breaks serving */ }
     return false;
   }
+  /* Synchronous password durability (WARNING->SECURE race fix): claimSetup /
+     setMainPassword previously relied on the 150ms debounced saveSoon, while
+     serve.mjs + vite-cms-backend.mjs re-ran the security board the moment
+     call() returned — so the re-check read the OLD disk (no auth.json yet)
+     and reprinted WARNING even though the claim had succeeded. Flushing the
+     store + auth file here, awaited before call() returns, guarantees the
+     board's disk read sees the new hash. Never throws; the debounced save
+     still runs afterwards harmlessly. */
+  async function flushAuthNow() {
+    try { await writeFile(statePath, state); } catch { /* the debounced save retries */ }
+    try { await persistAuthFile(); } catch { /* the debounced save retries */ }
+  }
   vm.createContext(sandbox);
   // Legacy admin-hash override (Render dashboard > Environment, never
   // committed): still honoured as a fallback when neither the store nor
@@ -592,6 +604,10 @@ export async function createCmsHost(rootDir, opts) {
         if (done && done.ok === true) {
           console.log("cms backend: first-run setup claimed — office password set.");
           try { await unlink(setupTokenPath); } catch { /* already gone */ }
+          /* Flush before returning so the board refresh in serve.mjs /
+             vite-cms-backend.mjs reads the new hash from disk (see
+             flushAuthNow). A denied claim keeps everything as-is. */
+          try { await flushAuthNow(); } catch { /* debounced save retries */ }
         } else {
           const err = (done && done.err) || "error";
           if (err === "bad-token") console.log("cms backend: setup claim denied (bad-token) — the pasted code does not match this copy's live setup token. Claim ONCE anywhere with that copy's own token; the carry syncs the other copy at once.");
@@ -601,6 +617,17 @@ export async function createCmsHost(rootDir, opts) {
           else console.log(`cms backend: setup claim denied (${err}).`);
         }
       } catch { /* unparsable answer — keep the token, the office retries */ }
+    }
+    /* Dashboard password change: same durability guarantee as a setup claim —
+       flush the store + auth file before returning so the board refresh reads
+       the new hash (otherwise it reprints the pre-change board). */
+    if (method === "setMainPassword") {
+      try {
+        const done = JSON.parse(typeof out === "string" ? out : JSON.stringify(out === undefined ? { ok: true } : out));
+        if (done && done.ok === true) {
+          try { await flushAuthNow(); } catch { /* debounced save retries */ }
+        }
+      } catch { /* a denied change needs no flush */ }
     }
     const res = { status: 200, body: typeof out === "string" ? out : JSON.stringify(out === undefined ? { ok: true } : out) };
     emitRpc(res.status, res.body);
