@@ -593,7 +593,6 @@ function codeChangedSinceBless(): boolean {
    live words by itself). Cleared by Recover/restore staging a backup, or by
    an explicit office publish (markDeployPublished blesses the code there). */
 let cleanStageForNewCode = false;
-let cleanStageToastShown = false;
 /** Bless the running code: explicit office publishes only — never witnesses,
     except a same-deploy witness, which IS this build's code by definition. */
 function blessRunningCode(): void {
@@ -4711,10 +4710,6 @@ export async function startCms() {
       cleanStageForNewCode = true;
       overrides = {};
       applied = clone(defaults);
-      if (!cleanStageToastShown) {
-        cleanStageToastShown = true;
-        try { fireToast("New deploy staged.", "info"); } catch {}
-      }
     }
   } catch { /* staging falls back to the normal path */ }
   if (cached?.overrides && !freshEyes && !freshDeploy && !cleanStageForNewCode) {
