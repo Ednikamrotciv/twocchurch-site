@@ -323,10 +323,10 @@ export async function runAll(fs) {
   ok("stale fetch cache-busted", has(cms, '"t=" + Date.now()'), "version.json must bypass every cache");
   ok("stale bundle waits, never plays live", has(cms, "staleNewerNotes > BUILD_NOTES"), "old code must show maintenance once an update is known");
   ok("stale gate exported", has(cms, "export function useStaleBuild()"));
-  ok("version check runs without a public splash", has(app, "checkStaleBuild()") && !has(app, "boot-splash"));
+  ok("app holds splash for the version check", has(app, "useStaleBuild()") && has(app, "!stale.settled"), "live must not paint before the check settles");
 ok("app protects active public pages", has(app, "hasShownPublicPage.current") && has(cms, "publishInFlight || readingPublicPage"));
   ok("app re-checks while open", has(app, "setInterval") && has(app, "checkStaleBuild"));
-ok("fresh browsers open the site with an unknown publish status", !has(html, "wom-maint-gate") && has(app, 'publishCheck === "checked" && maintenance') && !has(app, "Opening the church website"));
+ok("fresh browsers await the shared publish check", !has(html, "wom-maint-gate") && has(app, "usePublicPublishCheck"));
   ok("entry gate yields to preview", has(html, 'q.get("preview") === "1"'), "the office preview must bypass the early notice");
   ok("entry gate never touches admin", has(html, 'ap === "/admin"'), "the notice belongs to the visitors' site only");
   ok("static hosts never cache the entry", has(staticBuild, "_headers") && has(staticBuild, ".htaccess") && has(staticBuild, "no-store, must-revalidate"));

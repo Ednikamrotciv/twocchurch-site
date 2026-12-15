@@ -51,11 +51,16 @@ something similar — build command, output / publish directory):
 - Environment variables: none. The repo builds with the Node version in
   `.nvmrc`.
 
-## Maintenance preview
+## Holding visitors in maintenance
 
-Use `?maintenance=1` on the public URL to preview the maintenance notice.
-If publish status is not yet known, the public site opens and checks in the
-background. A late maintenance result does not replace an open page.
+New code normally holds visitors by itself (it is newer than the last
+publish), but when there is no older stamp to be newer than — a fresh backend,
+a wiped disk — a deploy would open straight away. To hold visitors until you
+publish anyway, keep the `maintenance-hold.txt` file beside `package.json`,
+then build and upload as usual. Fresh visitors see the maintenance notice;
+publishing from the admin console releases them on the spot, with no rebuild.
+Delete the file when holding should stop — it never leaves your computer
+(git-ignored), so hosts rebuilding from git always ship clean.
 
 ## Clean new deploys (option A)
 
@@ -256,4 +261,4 @@ git push
 
 ## Vercel production: publish without a maintenance flash
 
-Deploy the repository source (including `vercel.json`), not an old `dist/` folder. The Vercel build must run `npm run build` and serve `dist`; plain Vite skips the deploy and shared CMS metadata. Set the public Render CMS origin in `cms-server.txt` or the Vercel Production environment variable `WOM_CMS_ORIGIN` (origin only, no path or credentials). After deploying, confirm `/version.json` reports notes 443 and `/server.json` is JSON naming that backend. Publish once from the production site, then open the public URL in a fresh private window. If you only redeploy the previous commit, you will still serve the previous code.
+Deploy the repository source (including `vercel.json`), not an old `dist/` folder. The Vercel build must run `npm run build` and serve `dist`; plain Vite skips the deploy and shared CMS metadata. Set the public Render CMS origin in `cms-server.txt` or the Vercel Production environment variable `WOM_CMS_ORIGIN` (origin only, no path or credentials). After deploying, confirm `/version.json` reports notes 442 and `/server.json` is JSON naming that backend. Publish once from the production site, then open the public URL in a fresh private window. If you only redeploy the previous commit, you will still serve the previous code.

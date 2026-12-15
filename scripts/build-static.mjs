@@ -44,6 +44,7 @@ try {
    maintenance hold on: fresh visitors wait until the office publishes (locked — every deploy holds). */
 const DEPLOY_ID =
   "dpl-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
+let bakedPublishedDeploy = "";
 try {
   const seedPath = path.join(OUT, "seed.json");
   const seed = JSON.parse(await readFile(seedPath, "utf8"));
@@ -66,6 +67,7 @@ try {
       buildCode = (hooksSrc.match(/CODE_ID = "([A-Za-z0-9_-]+)"/) || [])[1] || "";
     } catch { /* no number — the hold below stands */ }
     const seedOut = { ...seed, hold: true, deployId: DEPLOY_ID };
+    delete seedOut.publishedDeploy;
     try {
       const sections = seed && seed.sections && typeof seed.sections === "object" ? Object.keys(seed.sections).length : 0;
       if (buildNotes > 0 && typeof seed.notes === "number" && Math.floor(seed.notes) >= buildNotes && typeof seed.rev === "number" && seed.rev > 0 && sections > 0) {
@@ -81,7 +83,8 @@ try {
     } catch { /* witness skipped — the hold stands */ }
     await writeFile(seedPath, JSON.stringify(seedOut));
     console.log("maintenance hold on: fresh visitors wait until the office publishes (locked — every deploy holds)");
-    if (seedOut.publishedDeploy) console.log("first-publish witness stamped: this deploy carries the office publish — one click clears every visitor");
+    if (seedOut.publishedDeploy === DEPLOY_ID) bakedPublishedDeploy = DEPLOY_ID;
+    if (bakedPublishedDeploy) console.log("first-publish witness stamped: this deploy carries the office publish — one click clears every visitor");
   }
 } catch (err) {
   console.warn("maintenance hold skipped:", err?.message || err);
@@ -209,7 +212,8 @@ try {
   const shellPath = path.join(OUT, "index.html");
   let shell = await readFile(shellPath, "utf8");
   if (!shell.includes('name="wom-deploy"')) {
-    const tag = '<meta name="wom-deploy" content="' + DEPLOY_ID + '">';
+    const tag = '<meta name="wom-deploy" content="' + DEPLOY_ID + '">' +
+      (bakedPublishedDeploy ? '\n  <meta name="wom-published-deploy" content="' + bakedPublishedDeploy + '">' : '');
     if (shell.includes("</head>")) shell = shell.replace("</head>", "  " + tag + "\n</head>");
     else shell = tag + "\n" + shell;
     await writeFile(shellPath, shell);

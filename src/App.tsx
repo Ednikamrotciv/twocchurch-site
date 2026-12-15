@@ -3,7 +3,7 @@ import { useRoute, navigate, ADMIN_PREFIX, lazyPage } from "./lib/router";
 import { Header, Footer, ScrollTop, SkipLink, MaintenanceSite, PreviewBanner } from "./components/layout";
 import { Toaster } from "./components/ui";
 import { SafeFrame } from "./components/SafeFrame";
-import { startCms, useCmsVersion, useMaintenance, usePreviewingWhileWaiting, checkStaleBuild, usePublicPublishCheck, setReadingPublicPage } from "./lib/cms";
+import { startCms, useCmsVersion, useMaintenance, usePreviewingWhileWaiting, useStaleBuild, checkStaleBuild, usePublicPublishCheck, setReadingPublicPage } from "./lib/cms";
 import { mountShaderBackground } from "./lib/shaderbg";
 import { startVisitorClock, useVisitorClock, useVisitorClockRefresh } from "./lib/visitor";
 import { useI18nTick, ensureI18n, setProtectedValues, i18nAsk, chooseLang, dismissAsk } from "./lib/i18n";
@@ -23,7 +23,7 @@ import { EVENTS } from "./data/content";
 const Admin = React.lazy(lazyPage("Admin", () => import("./pages/Admin").then((m) => ({ default: m.Admin }))));
 
 /* Explicit local preview only (?maintenance=1): the office's way to see the
-   notice on demand without interrupting ordinary visitors. */
+   notice on demand. Visitors on a fresh deploy see it until Publish clears it. */
 function forcedMaintenancePreview(): boolean {
   try {
     const q = new URLSearchParams(window.location.search || "");
@@ -41,6 +41,7 @@ function forcedMaintenancePreview(): boolean {
 export function App() {
   const route = useRoute();
   const version = useCmsVersion();
+  /* New code since the last publish: visitors wait, the office never does. */
   const maintenance = useMaintenance();
   /* Where the visitor is (their IP's time zone). Reading it here re-renders the
      whole site the moment the answer lands, so every time on the page moves
@@ -159,12 +160,11 @@ export function App() {
     document.title = ct("site.tabTitle", { church: SITE.name });
   }, [version, clock?.tz]);
 
+  const stale = useStaleBuild();
   const publishCheck = usePublicPublishCheck();
   const hasShownPublicPage = React.useRef(false);
   const forced = forcedMaintenancePreview();
-  // Open the site if publish status is unknown, and keep it open once shown.
-  const holdAtEntry = !hasShownPublicPage.current && publishCheck === "checked" && maintenance;
-  const showSite = !forced && !holdAtEntry;
+  const showSite = !forced && (hasShownPublicPage.current || (!stale.waiting && !maintenance));
   React.useLayoutEffect(() => {
     if (route.editing) {
       hasShownPublicPage.current = false;
@@ -193,7 +193,11 @@ export function App() {
       </>
     );
 
-  if (!showSite) return <MaintenanceSite />;
+  if (!showSite) {
+    if (forced || (stale.settled && !stale.waiting && publishCheck === "checked")) return <MaintenanceSite />;
+    // No interstitial while the publish status is unknown.
+    return null;
+  }
 
   return (
     <>

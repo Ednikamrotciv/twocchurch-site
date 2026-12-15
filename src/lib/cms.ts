@@ -221,6 +221,10 @@ try {
 } catch {
   publishedDeployId = "";
 }
+// A build carrying a verified publish is ready even in a fresh browser.
+if (deployFromMeta && document.querySelector('meta[name="wom-published-deploy"]')?.getAttribute("content") === currentDeployId) {
+  publishedDeployId = currentDeployId;
+}
 /* Publish clock (one publish lifts every deploy): the wall-clock moment of the
    last witnessed publish stamped from the running update (notes>=BUILD_NOTES).
    Raise-only, persisted, shared across tabs via storage events. A deployed copy

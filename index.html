@@ -1,7 +1,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<meta name="wom-notes" content="443" />
-<meta name="wom-code" content="direct-home443" />
+<meta name="wom-notes" content="442" />
+<meta name="wom-code" content="visitor-continuity442" />
 
 <meta name="theme-color" content="#08080a">
 <!-- Speed: warm the stream + image doors so the live player opens instantly. -->
@@ -65,12 +65,10 @@
   });
   window.setTimeout(function () {
     var root = document.getElementById("root");
-    if (!root || root.hasChildNodes()) return;
+    if (!root || root.hasChildNodes() || !window.__womBootErrors.length) return;
     var banner = document.createElement("p");
     banner.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:500;margin:0;padding:0.6rem 1rem;background:#3a1111;color:#f0b0b0;font:0.8rem/1.4 system-ui,sans-serif;text-align:center;";
-    banner.textContent = window.__womBootErrors.length
-      ? "Could not start: " + window.__womBootErrors[0]
-      : "Still starting — the first load compiles the site; wait a little, then reload once";
+    banner.textContent = "Could not start: " + window.__womBootErrors[0];
     document.body.appendChild(banner);
   }, 20000);
 </script>
