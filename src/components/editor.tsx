@@ -677,7 +677,6 @@ export function LoginGate({ onExit, onDone }: { onExit?: () => void; onDone?: ()
               <Field
                 label="One-time setup token"
                 error={error}
-                hint="Printed in the server's own terminal at boot (the RENDER SETUP TOKEN line) — one token per deploy, and it stops working the moment setup succeeds."
               >
                 <Input
                   value={setupToken}
