@@ -41,3 +41,7 @@ Details: `LOCALDEV.md`. Deploying: `DEPLOY.md`. Content/feature guide:
 
 Generated, never committed: `node_modules/`, `dist/`, `server.json`, `feed.json`. (`src/README.md`, `src/SPEC.md`
 and `src/TODO.md` are the long-form feature docs and history.)
+
+## Visitor startup and connection loss
+
+A fresh browser checks the shared publish stamp and configured mirror before showing maintenance. A publish for the running deployment or code opens the site without a maintenance flash. An unreachable publishing server is shown as a connection issue, not as maintenance. A page already open stays mounted and scrollable during an outage; new downloads, streams and form submission still need a connection. A new deployment takes effect for an existing visitor on the next full visit or refresh.

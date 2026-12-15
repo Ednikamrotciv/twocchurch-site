@@ -324,9 +324,9 @@ export async function runAll(fs) {
   ok("stale bundle waits, never plays live", has(cms, "staleNewerNotes > BUILD_NOTES"), "old code must show maintenance once an update is known");
   ok("stale gate exported", has(cms, "export function useStaleBuild()"));
   ok("app holds splash for the version check", has(app, "useStaleBuild()") && has(app, "!stale.settled"), "live must not paint before the check settles");
-  ok("app waits while stale", has(app, "stale.waiting || maintenance"));
+ok("app protects active public pages", has(app, "hasShownPublicPage.current") && has(cms, "publishInFlight || readingPublicPage"));
   ok("app re-checks while open", has(app, "setInterval") && has(app, "checkStaleBuild"));
-  ok("pre-bundle gate in the entry page", has(html, "wom.cms.notes") && has(html, "/version.json?t=") && has(html, "right back"), "the notice must paint before React boots");
+ok("fresh browsers await the shared publish check", !has(html, "wom-maint-gate") && has(app, "usePublicPublishCheck"));
   ok("entry gate yields to preview", has(html, 'q.get("preview") === "1"'), "the office preview must bypass the early notice");
   ok("entry gate never touches admin", has(html, 'ap === "/admin"'), "the notice belongs to the visitors' site only");
   ok("static hosts never cache the entry", has(staticBuild, "_headers") && has(staticBuild, ".htaccess") && has(staticBuild, "no-store, must-revalidate"));

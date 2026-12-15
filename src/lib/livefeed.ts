@@ -122,7 +122,7 @@ export async function fetchLiveSeed(spec: FeedSpec, currentRev: number, timeoutM
 /** This copy's baked feed address (dist/feed.json), or null. Never throws. */
 export async function bakedFeedSpec(): Promise<FeedSpec | null> {
   try {
-    const res = await fetch(siteFile("feed.json"), { cache: "no-store" });
+    const res = await fetch(siteFile("feed.json"), { cache: "no-store", signal: AbortSignal.timeout(5000) });
     if (!res.ok) return null;
     const data = await res.json().catch(() => null);
     return parseFeedSpec(data && (data.feed || data.spec));

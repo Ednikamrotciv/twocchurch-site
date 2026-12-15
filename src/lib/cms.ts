@@ -341,8 +341,6 @@ let lastReleaseBy = "";
    Refreshed by every content answer, every stamp poll and the feed mirror;
    the 10s waiting cadence keeps it fresh while the notice shows. */
 let serverVerdict: { notes: number; words: number; at: number; deploy: string; code: string } | null = null;
-let serverVerdictAt = 0;
-const SERVER_VERDICT_FRESH_MS = 120 * 1000;
 function noteServerVerdict(notes: unknown, words: unknown, at?: unknown, deploy?: unknown, code?: unknown): void {
   try {
     const n = Math.floor(Number(notes));
@@ -371,8 +369,9 @@ function noteServerVerdict(notes: unknown, words: unknown, at?: unknown, deploy?
        words) sticks until a same-or-newer update replaces it. */
     try {
       const cur = serverVerdict;
-      if (cur && cur.notes >= BUILD_NOTES && cur.words > 0) {
-        const newGood = n >= BUILD_NOTES && w > 0;
+      if (cur && serverHoldsPublish()) {
+        const newGood = n >= BUILD_NOTES && w > 0 &&
+          ((!!currentDeployId && d === currentDeployId) || (!!runningCode && c === runningCode));
         if (!newGood) return;
         if (n < cur.notes) return;
         if (n === cur.notes && w <= 0 && cur.words > 0) return;
@@ -380,52 +379,35 @@ function noteServerVerdict(notes: unknown, words: unknown, at?: unknown, deploy?
       }
     } catch {}
     serverVerdict = { notes: n, words: w, at: a, deploy: d, code: c };
-    serverVerdictAt = Date.now();
   } catch {}
 }
+/* A witnessed publish is not a lease: silence or sleep cannot revoke it. */
 function serverHoldsPublish(): boolean {
-  try {
-    const v = serverVerdict;
-    if (!v) return false;
-    if (Date.now() - serverVerdictAt > SERVER_VERDICT_FRESH_MS) return false;
-    /* Real words from this update or newer — numbers alone never lift. */
-    if (!(v.words > 0)) return false;
-    if (!(v.notes >= BUILD_NOTES)) return false;
-    /* Same code, same review: one Publish from any admin lifts every copy on
-       this host together — the late joiner, the rebuilt copy and the
-       publishing copy all read the same word and agree. A new word still
-       waits for its own publish even when the numbers moved. */
-    try {
-      if (!!v.code && !!runningCode && v.code === runningCode) return true;
-    } catch {}
-    /* The host serves this build (version.json attestation, same rule). */
-    try {
-      if (hostFileAttestsSameCode()) return true;
-    } catch {}
-    /* This deploy's own stamp (also witnessed beside this; kept so the
-       verdict alone suffices). */
-    try {
-      if (deployFromMeta && !!currentDeployId && !!v.deploy && v.deploy === currentDeployId) return true;
-    } catch {}
-    /* Fresh clock: a same-update publish that landed after this deploy was
-       first seen — the post-deploy witness in verdict form. */
-    try {
-      if (v.notes === BUILD_NOTES && v.at > 0 && deployFirstSeenAt > 0 && v.at + PUBLISH_AT_SKEW_MS > deployFirstSeenAt) return true;
-    } catch {}
-    /* Shared-backend release (live-relay, one click clears all devices): this
-       update (or newer) with real words on the backend this copy reads means
-       live, with no deploy/code/clock matching. A late device, a rebuilt
-       device and the publishing device read the same answer and agree.
-       Genuinely new code (server behind this update) and empty/unreviewed
-       backends still wait via the checks above. */
-    try {
-      if (v.notes >= BUILD_NOTES && v.words > 0) return true;
-    } catch {}
-    return false;
-  } catch {
-    return false;
-  }
+  const v = serverVerdict;
+  return !!v && v.words > 0 && v.notes >= BUILD_NOTES && (
+    (deployFromMeta && !!currentDeployId && v.deploy === currentDeployId) ||
+    (!!runningCode && v.code === runningCode)
+  );
 }
+
+let firstSharedStampCheck = false;
+let firstBakedSeedCheck = false;
+let firstFeedCheck = false;
+let hasPrimaryStamp = false;
+let hasFeedStamp = false;
+export function usePublicPublishCheck(): "checking" | "unknown" | "checked" {
+  return useSyncExternalStore(subscribe, () => {
+    if (!deployFromMeta) return bootReady ? "checked" : "checking";
+    if (!firstBakedSeedCheck || !firstSharedStampCheck || (feedFromMeta() && !firstFeedCheck)) return "checking";
+    const sharedRequired = !!serverUrl() || typeof (window as any).createServerSocket === "function";
+    return (sharedRequired ? hasPrimaryStamp : hasFeedStamp) ? "checked" : "unknown";
+  });
+}
+
+/* An existing public document is not a deployment entry point. */
+let readingPublicPage = false;
+export function setReadingPublicPage(value: boolean): void { readingPublicPage = value; }
+
 function postDeployPublishWitnessed(): boolean {
   try {
     if (!(lastPublishAt > 0 && deployFirstSeenAt > 0)) return false;
@@ -1237,8 +1219,12 @@ export function useStaleBuild(): { settled: boolean; waiting: boolean } {
   useSyncExternalStore(subscribe, () => stateObj);
   return { settled: staleCheckSettled, waiting: isStaleWaiting() };
 }
+function canReloadForUpdate(): boolean {
+  return navigator.onLine !== false && document.visibilityState !== "hidden";
+}
 export function checkStaleBuild(): Promise<void> {
   if (staleCheckRunning) return staleCheckRunning;
+  if (navigator.onLine === false || document.visibilityState === "hidden") return Promise.resolve();
   staleCheckRunning = (async () => {
     try {
       /* Cache-buster + no-store headers: an intermediate cache must never
@@ -1247,6 +1233,7 @@ export function checkStaleBuild(): Promise<void> {
       const res = await fetch(siteFile("version.json") + sep + "t=" + Date.now(), {
         cache: "no-store",
         headers: { pragma: "no-cache", "cache-control": "no-cache" },
+        signal: AbortSignal.timeout(5000),
       });
       if (!res.ok) return;
       const data = await res.json().catch(() => null);
@@ -1302,7 +1289,7 @@ export function checkStaleBuild(): Promise<void> {
       /* One-click publish: while a publish click runs, record the fresh deploy
          but do NOT unload — the click stamps the fresh id below instead of
          asking for a second click. */
-      if (publishInFlight) return;
+      if (publishInFlight || readingPublicPage || navigator.onLine === false) return;
       
       /* Retryable guard: a few attempts inside a few minutes, then stop
          reloading but KEEP waiting (maintenance stays, no live flash, no
@@ -1330,11 +1317,9 @@ export function checkStaleBuild(): Promise<void> {
           } catch {}
         }
       } catch {}
-      /* Warm the entry document past the HTTP cache, then reload onto it. */
-      try {
-        await fetch(window.location.href, { cache: "reload" } as RequestInit);
-      } catch {}
-      window.location.reload();
+      /* Never unload for a sleeping host, a failed probe, or an active reader. */
+      const response = await fetch(window.location.href, { cache: "reload", signal: AbortSignal.timeout(5000) });
+      if (response.ok && !publishInFlight && !readingPublicPage && canReloadForUpdate()) window.location.reload();
     } catch {
       /* dev runs and hosts without version.json simply skip */
     } finally {
@@ -2826,11 +2811,16 @@ async function syncFromFeed() {
     }
   }
   feedSyncing = true;
+  let firstFeedStampChanged = false;
   try {
-    if (feedSpec === undefined) feedSpec = await bakedFeedSpec();
+    if (!feedSpec) feedSpec = await bakedFeedSpec();
     if (!feedSpec) return;
     const seed = await peekSeed(feedSpec, 5000);
     if (!seed) return;
+    if (!hasFeedStamp && typeof (seed as FeedSeed).notes === "number") {
+      hasFeedStamp = true;
+      firstFeedStampChanged = true;
+    }
     /* A clean deploy never resurfaces the last publish (office request): while
        this copy stages clean (fresh deploy, welcome-home only until Recover +
        Publish), a feed seed is adopted ONLY as this deploy's own first publish
@@ -2959,6 +2949,10 @@ async function syncFromFeed() {
     /* the feed stays a best effort */
   } finally {
     feedSyncing = false;
+    if (!firstFeedCheck || firstFeedStampChanged) {
+      firstFeedCheck = true;
+      notify();
+    }
   }
 }
 let feedStarted = false;
@@ -4192,12 +4186,11 @@ async function pollPublishHttp(): Promise<void> {
     if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
     if (publishPollRunning) return;
     publishPollRunning = true;
-    const baseUrls: string[] = [];
-    try {
-      const remote = serverUrl();
-      if (remote) baseUrls.push(remote + "/__cms/contentRev");
-    } catch {}
-    baseUrls.push("/__cms/contentRev");
+    const remote = serverUrl();
+    const sameOrigin = window.location.origin + "/__cms/contentRev";
+    const primary = remote ? remote + "/__cms/contentRev" : sameOrigin;
+    const baseUrls = [...new Set([primary, sameOrigin])];
+    const hadPrimaryStamp = hasPrimaryStamp;
     let lifted = false;
     /* Swift lift: the first door that proves the publish drops the notice at
        once instead of waiting for the slowest door — the words follow through
@@ -4251,8 +4244,10 @@ async function pollPublishHttp(): Promise<void> {
       await feedInflight;
       feedInflight = null;
     };
-    const handleStamp = async (r: any): Promise<void> => {
+    const handleStamp = async (r: any, primaryAnswer: boolean): Promise<void> => {
       if (!r || (r as any).ok !== true) return;
+      // A fallback can prove a publish, but cannot declare the primary unpublished.
+      if (primaryAnswer && Number.isFinite(r.notes) && Number.isFinite(r.words)) hasPrimaryStamp = true;
       let synced = false;
       try {
         noteServerVerdict((r as any).notes, (r as any).words, (r as any).at, (r as any).publishDeploy, (r as any).code);
@@ -4285,7 +4280,7 @@ async function pollPublishHttp(): Promise<void> {
          the office review — release even when this deploy first opened
          after the click (no second click needed). */
       try {
-        if (Number.isFinite(notes) && notes === BUILD_NOTES && code && code === runningCode) {
+        if (Number.isFinite(notes) && notes === BUILD_NOTES && Number(r.words) > 0 && code && code === runningCode) {
           setPublishedNotes(BUILD_NOTES);
           blessRunningCode();
           if (deployFromMeta && currentDeployId) markDeployPublished();
@@ -4298,7 +4293,7 @@ async function pollPublishHttp(): Promise<void> {
       }
       /* Swift: the proof is in — drop the notice now; the kicked pull above
          (or the rev branches below) lands the words right behind. */
-      if (lifted) announce();
+      if (lifted || !maintenanceShouldWait()) announce();
       if (syncP) {
         try { await syncP; synced = true; } catch {}
       }
@@ -4324,7 +4319,7 @@ async function pollPublishHttp(): Promise<void> {
         });
         if (!res.ok) return;
         const r = await res.json().catch(() => null);
-        await handleStamp(r);
+        void handleStamp(r, u === primary).catch(() => {});
       } catch { /* this door missed — the fast doors still lift */ }
       finally {
         if (timer) window.clearTimeout(timer as ReturnType<typeof setTimeout>);
@@ -4343,6 +4338,10 @@ async function pollPublishHttp(): Promise<void> {
     jobs.push(liveJob);
     await Promise.allSettled(jobs);
     if (lifted) announce();
+    if (!firstSharedStampCheck || hadPrimaryStamp !== hasPrimaryStamp) {
+      firstSharedStampCheck = true;
+      notify();
+    }
     publishPollRunning = false;
   } catch {
     publishPollRunning = false;
@@ -4538,7 +4537,7 @@ export async function startCms() {
   // stored draft — the office's own unsaved work — is still adopted above, and
   // anything published while offline still flushes; only the old instant-paint
   // is skipped, and the server sync fills the page in behind it.
-  await applySeedOnce();
+  await applySeedOnce().finally(() => { firstBakedSeedCheck = true; notify(); });
   const cached = readJSON<{ rev?: number; overrides?: Snapshot; notes?: number } | null>(CACHE_KEY, null);
   // Paint instantly; edited sections stay as left; the server syncs over below.
   // …on a PROVEN new update's first boot only (note 300: the stored codegen
@@ -5455,18 +5454,7 @@ async function syncFromServerInner() {
       markDeployPublished();
     }
   } catch {}
-/** Host-file attestation (one click clears every device): version.json names
-    the code the host serves — when it names this bundle's word, the host runs
-    this build, so a same-update server publish with real words releases this
-    deploy even if the backend never learned the word. Equality only, like the
-    server word itself; an absent word proves nothing. */
-function hostFileAttestsSameCode(): boolean {
-  try {
-    return !!hostFileCode && !!runningCode && hostFileCode === runningCode;
-  } catch {
-    return false;
-  }
-}
+
   /* Late-join lift (first publish after a new deploy must clear devices that
      opened it AFTER the click): the clock above only releases deploys that
      were already seen, and the same-ID witness only matches a publish stamped
@@ -5485,7 +5473,7 @@ function hostFileAttestsSameCode(): boolean {
       deployFromMeta && currentDeployId &&
       publishedDeployId !== currentDeployId &&
       typeof res.notes === "number" && Math.floor(res.notes) === BUILD_NOTES &&
-      typeof (res as any).code === "string" && (res as any).code && ((res as any).code === runningCode || hostFileAttestsSameCode()) &&
+      typeof (res as any).code === "string" && (res as any).code && (res as any).code === runningCode &&
       Object.keys(server).length > 0
     ) {
       setPublishedNotes(BUILD_NOTES);

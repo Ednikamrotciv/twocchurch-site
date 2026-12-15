@@ -258,3 +258,7 @@ git add .gitignore
 git commit -m "remove committed dependencies"
 git push
 ```
+
+## Vercel production: publish without a maintenance flash
+
+Deploy the repository source (including `vercel.json`), not an old `dist/` folder. The Vercel build must run `npm run build` and serve `dist`; plain Vite skips the deploy and shared CMS metadata. Set the public Render CMS origin in `cms-server.txt` or the Vercel Production environment variable `WOM_CMS_ORIGIN` (origin only, no path or credentials). After deploying, confirm `/version.json` reports notes 442 and `/server.json` is JSON naming that backend. Publish once from the production site, then open the public URL in a fresh private window. If you only redeploy the previous commit, you will still serve the previous code.

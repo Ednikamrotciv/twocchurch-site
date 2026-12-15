@@ -3,7 +3,7 @@ import { useRoute, navigate, ADMIN_PREFIX, lazyPage } from "./lib/router";
 import { Header, Footer, ScrollTop, SkipLink, MaintenanceSite, PreviewBanner } from "./components/layout";
 import { Toaster } from "./components/ui";
 import { SafeFrame } from "./components/SafeFrame";
-import { startCms, useCmsVersion, useCmsReady, useMaintenance, usePreviewingWhileWaiting, useStaleBuild, checkStaleBuild, isCurrentDeployPublishedSync } from "./lib/cms";
+import { startCms, useCmsVersion, useMaintenance, usePreviewingWhileWaiting, useStaleBuild, checkStaleBuild, usePublicPublishCheck, setReadingPublicPage } from "./lib/cms";
 import { mountShaderBackground } from "./lib/shaderbg";
 import { startVisitorClock, useVisitorClock, useVisitorClockRefresh } from "./lib/visitor";
 import { useI18nTick, ensureI18n, setProtectedValues, i18nAsk, chooseLang, dismissAsk } from "./lib/i18n";
@@ -160,6 +160,22 @@ export function App() {
     document.title = ct("site.tabTitle", { church: SITE.name });
   }, [version, clock?.tz]);
 
+  const stale = useStaleBuild();
+  const publishCheck = usePublicPublishCheck();
+  const hasShownPublicPage = React.useRef(false);
+  const forced = forcedMaintenancePreview();
+  const showSite = !forced && (hasShownPublicPage.current || (!stale.waiting && !maintenance));
+  React.useLayoutEffect(() => {
+    if (route.editing) {
+      hasShownPublicPage.current = false;
+      return;
+    }
+    if (!showSite) return;
+    hasShownPublicPage.current = true;
+    setReadingPublicPage(true);
+    return () => setReadingPublicPage(false);
+  }, [route.editing, showSite]);
+
   // #/admin (and everything under it) is the very same site, with the office's
   // tools on top. See src/pages/Admin.tsx.
   if (route.editing)
@@ -177,30 +193,16 @@ export function App() {
       </>
     );
 
-  /* Published deploy fast-path: after this deploy's own Publish (or its 1h
-     total clear, which implies published) never flash notice/splash again —
-     paint the website at once on reload/loading while the sync settles in the
-     background. Unpublished deploys still hold below (splash until settled,
-     then notice until Publish); a newer deploy landing later still takes via
-     the stale gate. /admin never waits (returned above). */
-  /* No blank loading page: paint website or notice at once (sync decision),
-     sync settles in the background. Unpublished deploys show the notice at
-     once until Publish; published deploys show the website at once on every
-     reload/loading with no flash. A newer deploy landing later still takes via
-     the stale gate + reload. */
-  const stale = useStaleBuild();
-  useCmsReady();
-  let publishedHere = false;
-  try {
-    publishedHere = isCurrentDeployPublishedSync();
-  } catch {}
-  if (publishedHere && !stale.waiting) return (
-    <>
-      <SiteApp />
-      <LangAsk />
-    </>
-  );
-  if (stale.waiting || maintenance) return <MaintenanceSite />;
+  if (!showSite) {
+    if (forced || (!stale.waiting && publishCheck === "checked")) return <MaintenanceSite />;
+    return (
+      <main className="boot-splash" aria-live="polite" style={{ padding: "4rem 1rem", textAlign: "center" }}>
+        {publishCheck === "unknown"
+          ? "The site can’t reach its publishing server right now. This page will retry automatically."
+          : "Opening the church website…"}
+      </main>
+    );
+  }
 
   return (
     <>

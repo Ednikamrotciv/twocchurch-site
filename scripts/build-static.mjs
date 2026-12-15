@@ -170,7 +170,7 @@ try {
 try {
   const raw = await readFile(path.join(ROOT, "cms-server.txt"), "utf8").catch(() => "");
   const lines = String(raw).split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
-  const first = lines[0] || "";
+  const first = (process.env.WOM_CMS_ORIGIN || lines[0] || "").trim();
   const url = first && /^https?:\/\/[^/\s]+$/i.test(first.replace(/\/+$/, "")) ? first.replace(/\/+$/, "") : "";
   if (url) {
     await writeFile(path.join(OUT, "server.json"), JSON.stringify({ url }));

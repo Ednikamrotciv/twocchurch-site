@@ -149,6 +149,7 @@ export function lazyPage<T>(name: string, importer: () => Promise<{ default: T }
         return mod;
       },
       (err) => {
+        if (navigator.onLine === false) throw err;
         let seen = "";
         try {
           seen = sessionStorage.getItem(key) || "";
